@@ -166,8 +166,8 @@ struct DDReleaseNotesModifier: ViewModifier {
                     // 先确认读得到说明再弹；读不到下次启动再试
                     let ok = await DDReleaseNotes.fetch(version: v) != nil
                     DYLiveModel.log("DDWHATSNEW v=\(v) notes=\(ok ? 1 : 0)")
-                    if ok { sheet = .whatsNew(v) }
-                    return
+                    // 自己编的版本（如 1.7.5.1）上游没有发行说明：读不到就照常检查更新，不再每次都跳过
+                    if ok { sheet = .whatsNew(v); return }
                 }
                 if let u = await DDUpdateChecker.check() { sheet = .update(u) }
             }

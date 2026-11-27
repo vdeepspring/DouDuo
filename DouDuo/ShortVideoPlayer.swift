@@ -374,7 +374,7 @@ struct PlayerPage: View {
     }
     @Environment(\.dyOfflineVideoPlayback) private var offlineVideoContext
     @Environment(\.duoCleanScreen) private var cleanScreen
-    /// 默认模式首页清屏：只收起画面上的进度条 / 弹幕 / 播放图标 / 角标，不动画中画和声音绑定（那是经典清屏的口径）
+    /// 默认模式首页清屏：只收起画面上的进度条 / 播放图标 / 角标（弹幕照常显示），不动画中画和声音绑定（那是经典清屏的口径）
     @Environment(\.dyFeedCleanScreen) private var feedClean
     @Environment(\.duoContentInsets) private var chromeInsets
     @Environment(\.ddCoverLevel) private var coverLevel
@@ -663,7 +663,7 @@ struct PlayerPage: View {
                     .animation(commentReduceMotion ? nil : .snappy, value: showsVideoAboveComments)
                 }
             }
-            if !feedClean && !cleanScreen && isActive && !touchpadEngaged && (!danmaku.isEmpty || dmStress) {
+            if !cleanScreen && isActive && !touchpadEngaged && (!danmaku.isEmpty || dmStress) {
                 DYDanmakuLayer(items: danmaku, clock: dmClock, topInset: topInset)
             }
             // 手势层铺满整页（含视频上下黑边）：横滑快进 / 单击 / 双击 / 长按，竖滑漏给分页

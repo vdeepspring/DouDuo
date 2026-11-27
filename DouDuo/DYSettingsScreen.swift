@@ -48,8 +48,8 @@ struct DYSettingsScreen: View {
     @State private var showNotes = false
     @AppStorage(DYWebComposer.enabledKey) private var commentViaWebUI = false
 
-    /// 老板 11-24：只留 1 / 5 / 10 三档（提前备的播放器上限就是 10，再多没意义）
-    private static let cacheChoices: [(Int, String)] = [(1, "1 条"), (5, "5 条"), (10, "10 条")]
+    /// 1 / 5 / 10 / 50 四档：提前备的播放器上限是 10，选 50 时多出来的只在 Wi-Fi 下整条下载（总量超 2GB 自动清理）
+    private static let cacheChoices: [(Int, String)] = [(1, "1 条"), (5, "5 条"), (10, "10 条"), (50, "50 条")]
 
     var body: some View {
         NavigationStack {
@@ -332,7 +332,7 @@ struct DYSettingsScreen: View {
     static func trafficSummary(wifiSaver: Bool, cellSaver: Bool, streaming: Bool, count: Int) -> String {
         let n = DYVideoCache.normalized(count)
         guard streaming else { return "边看边缓存已关（高级设置）：Wi-Fi 和流量下都整条下载后面 \(n) 条。" }
-        let wifi = wifiSaver ? "Wi-Fi：后面 \(n) 条只下开头几秒，不播不继续下。" : "Wi-Fi：后面 \(n) 条整条下好，划到即播。"
+        let wifi = wifiSaver ? "Wi-Fi：后面 \(min(n, 10)) 条只下开头几秒，不播不继续下。" : "Wi-Fi：后面 \(n) 条整条下好，划到即播。"
         let cell = cellSaver ? "流量：低一档清晰度，只备下一条的开头。" : "流量：高清，后面 2 条整条下好。"
         return "现在 —— " + wifi + "\n" + cell
     }
@@ -382,14 +382,14 @@ enum DYSettingInfo: String, Identifiable {
         case .danmaku: [("开", "视频上方 1/3 区域显示弹幕。"), ("关", "不显示弹幕，发弹幕仍在播放页菜单里。")]
         case .danmakuDensity: [("说明", "稀疏：最多 2 行、每秒 1 条；标准：4 行、每秒 2 条；密集：6 行、每秒 4 条。")]
         case .keywords: [("说明", "标题或话题标签里含有这个词就不推，例如屏蔽「美食」也会挡住 #美食推荐。只作用于推荐页，搜索、关注、作者主页不受影响。")]
-        case .shortOnly: [("开（选时长）", "推荐里超过所选时长（1 / 3 / 5 分钟）的视频自动跳过；图文和直播间照常出现。抖音网页推荐里长视频较多，选得越短刷新时可能要多等一会儿。"), ("关（默认）", "按抖音推荐原样播放，长视频也会出现。")]
+        case .shortOnly: [("开（选时长）", "推荐里超过所选时长（1 / 3 / 5 分钟）的视频自动跳过；图文和直播间照常出现。横着看（展开内屏或横屏）时只放横屏视频。抖音网页推荐里长视频较多，选得越短刷新时可能要多等一会儿。"), ("关（默认）", "按抖音推荐原样播放，长视频也会出现。")]
         case .hideSeen: [("开", "推荐页划到过的就算看过（按账号分开，记最近 5000 条），抖音再推时自动跳过。"), ("关", "抖音推什么就放什么，可能刷到看过的。清空记录在「高级设置」里。")]
         case .feedLive: [("开", "推荐里会穿插直播间，划到直接看直播。"), ("关", "推荐里不出现直播。")]
         case .feedAds: [("开", "和官方一样保留广告，简介下方标「广告」。"), ("关", "推荐里不再出现广告。")]
         case .feedProduct: [("开", "带货视频上显示商品胶囊。"), ("关", "不显示商品胶囊。")]
         case .wifiSaver: [("开", "连 Wi-Fi 时，后面几条只下开头几秒，够秒开就停；你不播就不继续下。省流量，但快划长视频偶尔要多等一下。"), ("关（默认）", "连 Wi-Fi 时，按「预缓存数量」把后面几条整条下好，划到即播最顺。")]
         case .cellSaver: [("开（默认）", "用流量时自动换低一档清晰度（多为 H.265，画质接近、体积约一半），只备下一条的开头，也不提前连直播。"), ("关", "用流量时也是高清，并把后面 2 条整条下好；流量用得多。")]
-        case .cacheCount: [("说明", "提前备好后面几条：1 / 5 / 10 条。条数越多快划越顺，占内存和流量也越多。Wi-Fi 省流量关时这几条会整条下好；用流量时不看这个设置（省流量开备 1 条，关备 2 条）。")]
+        case .cacheCount: [("说明", "提前备好后面几条：1 / 5 / 10 / 50 条。条数越多快划越顺，占内存和流量也越多。Wi-Fi 省流量关时这几条会整条下好（选 50 条时提前开好的播放器仍最多 10 个，其余只整条下载，总量超 2GB 自动清理）；用流量时不看这个设置（省流量开备 1 条，关备 2 条）。")]
         case .dmNotify: [("开", "在 App 里收到新私信时，屏幕顶部弹一条提醒。"), ("关", "不弹提醒，私信照常在「消息」里。")]
         case .dmDetail: [("开", "提醒里显示对方的会话名称和头像。"), ("关", "提醒里不显示是谁发的，公共场合更隐私。")]
         case .landscapeOnly: [("开", "手机横着拿或展开大屏时，推荐只放横屏视频。"), ("关（默认）", "横着看也按抖音推荐原顺序播放，竖屏视频会带黑边。")]

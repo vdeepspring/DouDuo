@@ -1598,8 +1598,9 @@ final class DYFeedModel: ObservableObject {
     /// 穿插额度（类似 Bresenham）：初值 1 - 目标，保证每次重排后第一条先放竖屏。
     private var mixCredit = 1 - DYFeedModel.portraitTarget
 
-    /// 横屏限定时只要横屏。
-    var landscapeOnlyActive: Bool { screenWide && landscapeWhenWide }
+    /// 横屏限定时只要横屏。开了「只刷短视频」时横着看（展开 / 横屏）也只放横屏，不再竖版视频带黑边
+    /// （键名同 DYFeedExtras.shortOnlyKey，字面量见 withoutDisabledLive 的说明）。
+    var landscapeOnlyActive: Bool { screenWide && (landscapeWhenWide || defaults.integer(forKey: "douyin_short_only_v1") > 0) }
     /// 当前竖屏目标：横屏限定 0；开了「固定 70% 竖屏」为 0.7；关掉为 nil（按推荐原顺序）。
     var targetRatio: Double? { landscapeOnlyActive ? 0 : (portraitMix ? Self.portraitTarget : nil) }
 
@@ -1737,7 +1738,7 @@ extension EnvironmentValues {
     @Entry var duoCleanScreen = false
     /// 默认模式首页推荐：右栏有清屏键（搜索结果、作者页等不带）
     @Entry var dyFeedCleanAvailable = false
-    /// 默认模式首页推荐正处于清屏：视频上的按钮、文字、进度条、弹幕全部收起。
+    /// 默认模式首页推荐正处于清屏：视频上的按钮、文字、进度条全部收起（弹幕照常显示）。
     /// 只管界面，不像经典模式的 duoCleanScreen 那样改画中画 / 声音绑定。
     @Entry var dyFeedCleanScreen = false
 }
@@ -2137,6 +2138,8 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
         .task(id: "\(blockedHashtags)|live=\(feedLiveOn)|ad=\(feedAdsOn)|short=\(shortOnlyMax)") { await applyHashtagFilter() }
         .onChange(of: feed.landscapeWhenWide) { _, _ in remixUpcoming() }
         .onChange(of: feed.portraitMix) { _, _ in remixUpcoming() }
+        // 只刷短视频开关会改变横着看时的选片（只放横屏），后面排好的按新规则重排
+        .onChange(of: shortOnlyMax) { _, _ in remixUpcoming() }
         .onDisappear {
             live.stop()
             preloader.clear()
@@ -3412,6 +3415,8 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
         .task(id: "\(blockedHashtags)|live=\(feedLiveOn)|ad=\(feedAdsOn)|short=\(shortOnlyMax)") { await applyHashtagFilter() }
         .onChange(of: feed.landscapeWhenWide) { _, _ in remixUpcoming() }
         .onChange(of: feed.portraitMix) { _, _ in remixUpcoming() }
+        // 只刷短视频开关会改变横着看时的选片（只放横屏），后面排好的按新规则重排
+        .onChange(of: shortOnlyMax) { _, _ in remixUpcoming() }
         .onDisappear {
             live.stop()
             preloader.clear()
@@ -4345,10 +4350,9 @@ struct DYUpstreamVideoPage: View {
                          tint: collected ? theme.status.warning.color(for: scheme) : fg, "douyin.collect", onCollect)
                 if !chromeMode.usesRail {
                     if feedCleanAvailable && onBack == nil {
-                        // 原来的搜索键换成清屏：一键收起顶栏、右栏、左下信息、进度条和弹幕，轻点屏幕恢复；搜索挪到「更多」里
+                        // 原来的搜索键换成清屏：一键收起顶栏、右栏、左下信息和进度条（弹幕照常），轻点屏幕恢复；搜索挪到「更多」里
                         railItem("eye.slash", "", tint: fg, "douyin.cleanScreen") {
                             withAnimation(.easeOut(duration: 0.2)) { DYFeedCleanScreen.shared.on = true }
-                            onToast?("已清屏 · 轻点屏幕恢复")
                         }
                     } else {
                         railItem("magnifyingglass", "", tint: fg, "douyin.search", onSearch)

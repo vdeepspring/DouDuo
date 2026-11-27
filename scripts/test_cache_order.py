@@ -81,6 +81,8 @@ precondition(plan(true, false, false, 10) == P(lowQuality: false, preload: 2, wh
 precondition(plan(true, true, false, 1) == P(lowQuality: false, preload: 2, whole: 2), "蜂窝不看预缓存数量")
 // 条数夹在 1…10
 precondition(plan(false, false, true, 50).preload == 10 && plan(false, false, true, 0).preload == 1)
+// 选 50 条：播放器仍最多 10 个，整条下载 50 条
+precondition(plan(false, false, true, 50).whole == 50 && plan(false, false, true, 100).whole == 50)
 // 关了边下边播：按条数整条下
 precondition(plan(true, false, true, 5, streaming: false) == P(lowQuality: false, preload: 5, whole: 5))
 print("PASS net policy: wifi/cellular saver x network")

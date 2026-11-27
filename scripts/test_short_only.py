@@ -19,7 +19,7 @@ check(f'defaults.integer(forKey: "{key}")' in model, "推荐模型用同一个�
 check("Self.isShortVideo($0, maxSeconds: shortMax)" in model, "过滤放在 withoutDisabledLive（所有推荐入口共用）")
 fn = model[model.index("static func isShortVideo"):]
 fn = fn[:fn.index("}\n")]
-check("a.live == nil" in fn and "a.images.isEmpty" in fn and "a.duration <= Double(maxSeconds)" in fn, "排除直播间、图文和超时长视频")
+check("a.live != nil || !a.images.isEmpty || a.duration <= Double(maxSeconds)" in fn, "只筛超时长视频，图文、直播间照常保留")
 check(settings.count("@AppStorage(DYFeedExtras.shortOnlyKey) private var shortOnly = 0") == 1, "设置页默认关")
 main = settings[:settings.index("private var advanced: some View")]
 check('Picker("只刷短视频", selection: $shortOnly)' in main and "row(.shortOnly)" in main, "设置 → 推荐与内容 里有「只刷短视频」")

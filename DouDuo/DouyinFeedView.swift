@@ -1556,10 +1556,10 @@ final class DYFeedModel: ObservableObject {
         return items.filter { (live || $0.live == nil) && (ads || $0.isAd != true) && (shortMax <= 0 || Self.isShortVideo($0, maxSeconds: shortMax)) }
     }
 
-    /// 只刷短视频时能放的：是视频（不是图文、不是直播间），且时长不超过上限。
+    /// 只刷短视频时能放的：只按时长筛视频，图文和直播间照常保留（它们不算长视频）。
     /// 接口没给时长（0）的算短视频放行，免得误杀。
     static func isShortVideo(_ a: DYAweme, maxSeconds: Int) -> Bool {
-        a.live == nil && a.images.isEmpty && a.duration <= Double(maxSeconds)
+        a.live != nil || !a.images.isEmpty || a.duration <= Double(maxSeconds)
     }
 
     /// Keep the active video when possible; otherwise prefer the next surviving recommendation.

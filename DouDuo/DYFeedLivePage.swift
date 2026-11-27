@@ -8,7 +8,7 @@ enum DYFeedExtras {
     static let productKey = "douyin_feed_product_v1"
     /// 推荐里显示广告（默认开，和官方一样；关掉后推荐里不再出现广告）
     static let adKey = "douyin_feed_ads_v1"
-    /// 只刷短视频：存时长上限（秒），0 = 关（默认）。开了以后推荐里只放不超过这个时长的视频，图文、直播间都不放
+    /// 只刷短视频：存时长上限（秒），0 = 关（默认）。开了以后推荐里超过这个时长的视频不放，图文、直播间照常保留
     static let shortOnlyKey = "douyin_short_only_v1"
     static let shortOnlyChoices: [(Int, String)] = [(0, "关"), (60, "1 分钟内"), (180, "3 分钟内"), (300, "5 分钟内")]
     static var liveEnabled: Bool { UserDefaults.standard.object(forKey: liveKey) as? Bool ?? true }

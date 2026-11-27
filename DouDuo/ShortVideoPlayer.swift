@@ -374,6 +374,8 @@ struct PlayerPage: View {
     }
     @Environment(\.dyOfflineVideoPlayback) private var offlineVideoContext
     @Environment(\.duoCleanScreen) private var cleanScreen
+    /// 默认模式首页清屏：只收起画面上的进度条 / 弹幕 / 播放图标 / 角标，不动画中画和声音绑定（那是经典清屏的口径）
+    @Environment(\.dyFeedCleanScreen) private var feedClean
     @Environment(\.duoContentInsets) private var chromeInsets
     @Environment(\.ddCoverLevel) private var coverLevel
     let id: String
@@ -623,7 +625,7 @@ struct PlayerPage: View {
                             .scaleEffect(showsVideoAboveComments ? 1 : videoScale)
                             .modifier(DYClosedPortraitAlignment(viewport: geometry.size,
                                                                videoAspect: videoAspect, fills: fillsVideoPlane))
-                        if !cleanScreen && isActive && !isPlaying && (player != nil || vlc != nil) && !seeking {
+                        if !feedClean && !cleanScreen && isActive && !isPlaying && (player != nil || vlc != nil) && !seeking {
                             Image(systemName: "play.fill").font(.system(size: 52 * ui)).foregroundStyle(.white.opacity(0.75))
                         }
                     }
@@ -661,7 +663,7 @@ struct PlayerPage: View {
                     .animation(commentReduceMotion ? nil : .snappy, value: showsVideoAboveComments)
                 }
             }
-            if !cleanScreen && isActive && !touchpadEngaged && (!danmaku.isEmpty || dmStress) {
+            if !feedClean && !cleanScreen && isActive && !touchpadEngaged && (!danmaku.isEmpty || dmStress) {
                 DYDanmakuLayer(items: danmaku, clock: dmClock, topInset: topInset)
             }
             // 手势层铺满整页（含视频上下黑边）：横滑快进 / 单击 / 双击 / 长按，竖滑漏给分页
@@ -690,7 +692,7 @@ struct PlayerPage: View {
             if seeking && !cleanScreen {
                 seekHUD
             }
-            if !usesClassicVideoLayout && !cleanScreen && isActive && !isPlaying && (player != nil || vlc != nil) && !seeking {
+            if !usesClassicVideoLayout && !feedClean && !cleanScreen && isActive && !isPlaying && (player != nil || vlc != nil) && !seeking {
                 Image(systemName: "play.fill").font(.system(size: 52 * ui)).foregroundStyle(.white.opacity(0.9))
                     .themeShadow(.mediaLabel)
                     .allowsHitTesting(false)
@@ -705,7 +707,7 @@ struct PlayerPage: View {
                 .allowsHitTesting(false)
         }
         .overlay(alignment: .bottom) {
-            if isActive && !cleanScreen && !progressOnRail {
+            if isActive && !cleanScreen && !feedClean && !progressOnRail {
                 DDClockReader(clock: clock) { cur in
                 progressBar(cur)
                     .accessibilityElement(children: .ignore)
@@ -1108,7 +1110,8 @@ struct PlayerPage: View {
 
     private var gestures: some View {
         PlayerGestureView(
-            onSingleTap: { togglePlay() },
+            // 默认模式清屏时轻点 = 恢复界面（不暂停）
+            onSingleTap: { if feedClean { DYFeedCleanScreen.shared.exit() } else { togglePlay() } },
             onDoubleTap: { _, _ in onDoubleTap?() },
             onLongPress: { pressing in handleLongPress(pressing) },
             // 下滑：锁住本条视频的 2 倍速（不写设置、不影响下一条）
@@ -1140,7 +1143,7 @@ struct PlayerPage: View {
     }
 
     @ViewBuilder private func playbackBadge(offlinePosition: Int?) -> some View {
-        if !cleanScreen {
+        if !cleanScreen && !feedClean {
             if !rateBoost, !seeking, offlineBadgeVisible || voiceOver,
                let position = offlinePosition, let offlineContext {
                 DYOfflinePlaybackIndicator(position: position, total: offlineContext.total)

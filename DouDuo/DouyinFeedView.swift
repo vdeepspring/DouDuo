@@ -1735,6 +1735,22 @@ extension EnvironmentValues {
     @Entry var duoContentInsets = EdgeInsets()
     @Entry var duoVisibleVideo: Binding<DYAweme?> = .constant(nil)
     @Entry var duoCleanScreen = false
+    /// 默认模式首页推荐：右栏有清屏键（搜索结果、作者页等不带）
+    @Entry var dyFeedCleanAvailable = false
+    /// 默认模式首页推荐正处于清屏：视频上的按钮、文字、进度条、弹幕全部收起。
+    /// 只管界面，不像经典模式的 duoCleanScreen 那样改画中画 / 声音绑定。
+    @Entry var dyFeedCleanScreen = false
+}
+
+/// 默认模式首页的清屏状态（右栏清屏键打开，轻点屏幕恢复）。切频道、换界面模式、划到直播间时自动退出。
+@MainActor
+final class DYFeedCleanScreen: ObservableObject {
+    static let shared = DYFeedCleanScreen()
+    @Published var on = false
+    func exit() {
+        guard on else { return }
+        withAnimation(.easeOut(duration: 0.2)) { on = false }
+    }
 }
 
 
@@ -1751,6 +1767,9 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
         _scrollID = State(initialValue: handoff?.currentID)
     }
     @State private var handoffID: String?
+    /// 默认模式首页清屏（右栏清屏键）：只在推荐页、默认模式、评论没开时生效
+    @ObservedObject private var cleanState = DYFeedCleanScreen.shared
+    private var feedCleanActive: Bool { cleanState.on && tab == .recommend && !chromeMode.usesRail && !commentsOpen }
 
     @State private var followCommentItem: DYAweme?
     // 评论排布与经典同一份（DYCommentStage）；系统铰链状态同一来源（DYHingeStateRoot）
@@ -1849,7 +1868,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             layoutRoot
                 .ignoresSafeArea(edges: [.top, .horizontal])
                 .environment(\.dyRootRailTab, (railMode && tab != .live) ? tab : nil)
-            if !railMode, !(tab == .live && (live.clean || live.entered)), !commentsOpen {
+            if !railMode, !(tab == .live && (live.clean || live.entered)), !commentsOpen, !feedCleanActive {
                 VStack(spacing: 6) {
                     topBar
                 }
@@ -2350,6 +2369,12 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             if tab == .live { selectTab(.recommend) }
         }
         .onChange(of: tab) { _, t in if t != .live { liveFromFeed = false } }
+        // 清屏：切频道 / 换界面模式 / 划到直播间时退出，免得回来找不到按钮
+        .onChange(of: tab) { _, _ in cleanState.exit() }
+        .onChange(of: chromeModeRaw) { _, _ in cleanState.exit() }
+        .onChange(of: currentID) { _, id in
+            if let id, feed.items.first(where: { $0.id == id })?.live != nil { cleanState.exit() }
+        }
         .fullScreenCover(isPresented: $showMine, onDismiss: { DDPlayback.shared.releaseCover() }) {
             DYMineScreen(bridge: bridge,
                          onLogin: { reloadAfterLogin() },
@@ -2740,6 +2765,8 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                            moreExtras: extras,
                            onEnded: { playNext(after: item.id) })
             .environment(\.dyOfflineVideoPlayback, offlinePlaybackContext(for: item))
+            .environment(\.dyFeedCleanAvailable, true)
+            .environment(\.dyFeedCleanScreen, feedCleanActive)
     }
 
     private func rateTitle(_ r: Double) -> String { r == 1 ? "正常速度" : String(format: "%g 倍速", r) }
@@ -3990,6 +4017,8 @@ private extension Double {
 
 struct DYUpstreamVideoPage: View {
     @Environment(\.dyStandaloneBackIdentifier) private var backIdentifier
+    @Environment(\.dyFeedCleanAvailable) private var feedCleanAvailable
+    @Environment(\.dyFeedCleanScreen) private var feedClean
     @Environment(\.dyOfflineVideoPlayback) private var offlinePlayback
     private var usesOfflineFile: Bool { offlinePlayback?.inLibrary == true }
     @Environment(\.horizontalSizeClass) private var hSize
@@ -4103,11 +4132,13 @@ struct DYUpstreamVideoPage: View {
                                musicURL: item.musicURL.flatMap(URL.init(string:)),
                                isActive: isCurrent,
                                muted: muted,
+                               hidesIndex: feedClean,
                                onDoubleTap: {
                                    onDoubleTap()
                                    heart = true
                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { heart = false }
                                })
+                .simultaneousGesture(TapGesture().onEnded { if feedClean { DYFeedCleanScreen.shared.exit() } }, including: feedClean ? .all : .subviews)
             }
 
             if heart {
@@ -4153,8 +4184,10 @@ struct DYUpstreamVideoPage: View {
                         .padding(.bottom, item.images.isEmpty ? 56 : 0)
                 }
                 .padding(.horizontal, chromeSidePadding)
-                .padding(.bottom, max(insets.bottom, 18) + (item.images.isEmpty ? 36 : 24))
-                .opacity(boost.boosting ? 0 : 1)
+                .padding(.bottom, max(insets.bottom, 18) + (item.images.isEmpty ? 20 : 12))
+                .opacity(boost.boosting || feedClean ? 0 : 1)
+                .allowsHitTesting(!feedClean)
+                .accessibilityHidden(feedClean)
                 .animation(.easeOut(duration: 0.15), value: boost.boosting)
             }
         }
@@ -4259,11 +4292,6 @@ struct DYUpstreamVideoPage: View {
                                   secondary: theme.media.onMediaSecondary.color(for: scheme),
                                   hashtagNames: item.hashtagNames ?? [])
             }
-            if !item.music.isEmpty {
-                Label(item.music, systemImage: "music.note")
-                    .font(.caption).lineLimit(1)
-                    .foregroundStyle(theme.media.onMediaSecondary.color(for: scheme))
-            }
         }
         .themeShadow(.mediaLabel)
     }
@@ -4316,7 +4344,15 @@ struct DYUpstreamVideoPage: View {
                 railItem(collected ? "star.fill" : "star", DYFormat.count(item.stats.collect + (collected ? 1 : 0)),
                          tint: collected ? theme.status.warning.color(for: scheme) : fg, "douyin.collect", onCollect)
                 if !chromeMode.usesRail {
-                    railItem("magnifyingglass", "", tint: fg, "douyin.search", onSearch)
+                    if feedCleanAvailable && onBack == nil {
+                        // 原来的搜索键换成清屏：一键收起顶栏、右栏、左下信息、进度条和弹幕，轻点屏幕恢复；搜索挪到「更多」里
+                        railItem("eye.slash", "", tint: fg, "douyin.cleanScreen") {
+                            withAnimation(.easeOut(duration: 0.2)) { DYFeedCleanScreen.shared.on = true }
+                            onToast?("已清屏 · 轻点屏幕恢复")
+                        }
+                    } else {
+                        railItem("magnifyingglass", "", tint: fg, "douyin.search", onSearch)
+                    }
                 }
                 if item.images.isEmpty {
                     // 有些视频铺满后会裁掉边缘，随手切回完整画面
@@ -4397,6 +4433,11 @@ struct DYUpstreamVideoPage: View {
             }
             // 表层：铺满宽度 / 倍速 / 静音 / 听书 / 自动连播。其余全局偏好都在设置页，不重复。
             Section {
+                if feedCleanAvailable && onBack == nil && !chromeMode.usesRail {
+                    // 右栏的搜索键换成了清屏键，搜索放这里
+                    Button("搜索", systemImage: "magnifyingglass") { onSearch() }
+                        .accessibilityIdentifier("douyin.search")
+                }
                 if item.images.isEmpty, DYVideoFit.showsLabeledControl(on: .upstreamMore) {
                     Toggle(isOn: $autoFit) {
                         Label(DYVideoFit.title, systemImage: "arrow.up.left.and.arrow.down.right")
@@ -4726,7 +4767,7 @@ struct DYClassicVideoPage: View {
         visibleVideo.wrappedValue = item
     }
 
-    /// 作者、文案、元数据、音乐；音乐贴近进度条，作者头像归入互动栏。
+    /// 作者、文案、元数据；作者头像归入互动栏。
     private func info(_ fg: Color) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             if let product = item.product { DYProductPill(product: product, foreground: fg) }
@@ -4745,12 +4786,6 @@ struct DYClassicVideoPage: View {
                 .font(.caption2.weight(.regular))
                 .foregroundStyle(fg.opacity(0.62))
                 .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-            if !item.music.isEmpty {
-                Label(item.music, systemImage: "music.note")
-                    .font(.caption2).lineLimit(1)
-                    .foregroundStyle(fg.opacity(0.54))
-                    .accessibilityIdentifier("douyin.video.music")
-            }
         }
         .themeShadow(.mediaLabel)
         .accessibilityElement(children: .contain)

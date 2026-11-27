@@ -2,11 +2,11 @@ import SwiftUI
 import UIKit
 import AVFoundation
 
-/// 后台/失焦立刻停声：用 AppDelegate 回调，比 SwiftUI 的 scenePhase 稳
-/// （实测 Scene 上的 onChange 在部分切后台路径下不触发，声音就漏出去了）
+/// 前后台过渡用 AppDelegate。Scene 的 onChange 在部分切后台路径下不触发。
+/// 短视频仍在这里暂停。直播继续或静音由「后台直播声音」在同一条生命周期里决定。
 final class DouDuoAppDelegate: NSObject, UIApplicationDelegate {
     func applicationWillResignActive(_ application: UIApplication) {
-        DDPlayback.shared.pauseAll()
+        DDPlayback.shared.pauseForInactivity()
     }
     func applicationDidEnterBackground(_ application: UIApplication) {
         DDPlayback.shared.pauseAll()
@@ -21,6 +21,76 @@ final class DouDuoAppDelegate: NSObject, UIApplicationDelegate {
     #endif
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        // 不让 VLC（推荐直播卡）在前台关掉音频会话，否则下一条短视频开播后会被系统停住
+        DDAudioSessionGuard.install()
+        #if DEBUG
+        enum DYVideoCacheProbe {
+            static func anyLocal() -> URL? {
+                let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("dd-videos")
+                return (try? FileManager.default.contentsOfDirectory(at: d, includingPropertiesForKeys: nil))?.first { $0.pathExtension == "mp4" }
+            }
+        }
+        // 播放中直接丢掉 VLC 控制器（模拟离开推荐页时直播卡整页销毁），量主线程被占多久
+        if ProcessInfo.processInfo.environment["DOUDUO_VLCDEINIT_TEST"] == "1", let f = DYVideoCacheProbe.anyLocal() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                var v: VLCPlayerController? = VLCPlayerController()
+                let surface = UIView(frame: CGRect(x: 0, y: 0, width: 160, height: 90))
+                UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.addSubview(surface)
+                v?.mediaPlayer.drawable = surface
+                v?.play(url: f)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                    let playing = v?.isPlaying ?? false
+                    let t0 = Date()
+                    v = nil                                   // 最后一个引用：触发 deinit
+                    let ms = Int(Date().timeIntervalSince(t0) * 1000)
+                    surface.removeFromSuperview()
+                    DYLiveModel.log("DDVLCDEINIT playing=\(playing) mainBlockedMs=\(ms)")
+                }
+            }
+        }
+        if ProcessInfo.processInfo.environment["DOUDUO_AUDIOGUARD_TEST"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                let s = AVAudioSession.sharedInstance()
+                try? s.setCategory(.playback, options: DYLaunchMute.sessionOptions); try? s.setActive(true)
+                let before = DDAudioSessionGuard.blocked
+                try? s.setActive(false, options: .notifyOthersOnDeactivation)   // 模拟 VLC：前台关会话 → 应被拦
+                let blockedVLC = DDAudioSessionGuard.blocked - before
+                var ok = false
+                DDAudioSessionGuard.allowDeactivate { ok = (try? s.setActive(false)) != nil }   // 我们自己关 → 应放行
+                DYLiveModel.log("DDAUDIOGUARD selftest blockedForeign=\(blockedVLC) ownAllowed=\(ok) blockedTotal=\(DDAudioSessionGuard.blocked)")
+                // 真 VLC：播本地视频 3 秒再 stop，看它是否去关会话、有没有被拦
+                if let f = Bundle.main.url(forResource: "vlcprobe", withExtension: "mp4") ?? DYVideoCacheProbe.anyLocal() {
+                    let v = VLCPlayerController()
+                    try? s.setActive(true)
+                    let b0 = DDAudioSessionGuard.blocked
+                    // 没有界面层也得给 VLC 一个渲染目标，否则它不真正开播
+                    let surface = UIView(frame: CGRect(x: 0, y: 0, width: 160, height: 90))
+                    UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.addSubview(surface)
+                    v.mediaPlayer.drawable = surface
+                    v.play(url: f)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                        v.stop()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                            DYLiveModel.log("DDAUDIOGUARD vlc-test file=\(f.lastPathComponent) blockedByVLC=\(DDAudioSessionGuard.blocked - b0) played=\(v.duration)")
+                            _ = v; surface.removeFromSuperview()
+                        }
+                    }
+                } else { DYLiveModel.log("DDAUDIOGUARD vlc-test no local file") }
+            }
+        }
+        #endif
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["DOUDUO_RESET_HASHTAG_FILTER"] == "1" {
+            UserDefaults.standard.removeObject(forKey: DYHashtagFilter.storageKey)
+        }
+        if let appearance = ProcessInfo.processInfo.environment["DOUDUO_APPEARANCE"] {
+            if appearance == "reset" { UserDefaults.standard.removeObject(forKey: DDAppearance.key) }
+            else { UserDefaults.standard.set(appearance, forKey: DDAppearance.key) }
+        }
+        // 自动测试用：DOUDUO_CHROME_MODE=classic|rail|minimal 启动时写入界面模式（不用 -key 启动参数，那会盖住运行时修改）
+        if let m = ProcessInfo.processInfo.environment["DOUDUO_CHROME_MODE"] { UserDefaults.standard.set(m, forKey: "douyin_chrome_mode_v1") }
+        if DYMessageFixture.enabled { UserDefaults.standard.set(0.36, forKey: "douyin_message_sidebar_fraction_v1") }
+        #endif
         #if DEBUG
         // 自动测试用：DOUDUO_ACTTEST=<aweme_id> → 起播后直接打点赞/收藏接口，结果写 ddlog
         if let aid = ProcessInfo.processInfo.environment["DOUDUO_ACTTEST"] {
@@ -79,30 +149,122 @@ final class DouDuoAppDelegate: NSObject, UIApplicationDelegate {
 struct DouDuoApp: App {
     @UIApplicationDelegateAdaptor(DouDuoAppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(DDAppearance.key) private var appearance = DDAppearance.dark.rawValue
+
+    init() {
+        // 信息里的图片/封面都走网页：默认的 URLCache 又小又是内存为主，进聊天每次都要重新下载。
+        // 放大到 512MB 磁盘（跨启动复用），能省掉大部分重复请求。
+        URLCache.shared = URLCache(memoryCapacity: 64 << 20,
+                                   diskCapacity: 512 << 20,
+                                   diskPath: "dd-url-cache")
+        // 自动清理以前版本漏在 tmp 里的视频下载残留（分段目录 / 半截下载），老用户升级后不用手动点清理
+        DYStorageFiles.cleanLeftoversAtLaunch()
+        // 「不再推荐看过的视频」：推荐接口新推来的，划到过就跳过（开关在设置 → 推荐与内容）
+        DYFeedModel.isSeen = { id in DYSeenHistory.enabled && DYSeenHistory.shared.contains(id) }
+        DYLaunchMute.apply()
+        // 后台网页不许登出 + 登录被清掉时提示（老板 11-18：评论发不出就是被退出了，App 还没提示）
+        Task { @MainActor in
+            DYLogoutBlock.prepare()
+            DYKeyStateProbe.log = { DYLiveModel.log($0) }
+            DYPassportVerify.log = { DYLiveModel.log($0) }
+            #if DEBUG
+            DYPassportVerify.runDemoIfRequested()
+            #endif
+            DYSessionWatch.shared.start()
+        }
+    }
 
     var body: some Scene {
         WindowGroup {
-            #if DEBUG
-            if let target = LocalVideoLaunch.target {
-                LocalVideoPlaybackView(url: target.url, fillWidth: target.fill)
-            } else {
+            Group {
+                #if DEBUG
+                if ProcessInfo.processInfo.environment["DOUDUO_SHARE_LAYOUT"] == "1" {
+                    DYForwardLayoutProbe()
+                } else if let rel = ProcessInfo.processInfo.environment["DOUDUO_RELATIONS_PROBE"],
+                          rel == "following" || rel == "followers" {
+                    DYRelationsProbe(kind: rel == "following" ? .following : .followers)
+                } else if ProcessInfo.processInfo.environment["DOUDUO_NOTICE_PROBE"] == "1" {
+                    DYNoticeProbe()
+                } else if ProcessInfo.processInfo.environment["DOUDUO_MESSAGE_LAYOUT"] == "1" {
+                    DYMessageLayoutProbe()
+                } else if ProcessInfo.processInfo.environment["DOUDUO_APPEARANCE_WEB_FIXTURE"] == "1" || ProcessInfo.processInfo.environment["DOUDUO_APPEARANCE_WEB_LIVE"] == "1" {
+                    DDAppearanceWebProbe()
+                } else if ProcessInfo.processInfo.environment["DOUDUO_TITLETEST"] == "1" {
+                    DYTitleLayoutProbe()
+                } else if let target = LocalVideoLaunch.target {
+                    LocalVideoPlaybackView(url: target.url, fillWidth: target.fill)
+                } else {
+                    DouyinFeedScreen()
+                }
+                #else
                 DouyinFeedScreen()
-                    .preferredColorScheme(.dark)
+                #endif
             }
-            #else
-            DouyinFeedScreen()
-                .preferredColorScheme(.dark)
+            .onAppear { DDAppearance.applyToWindows(appearance) }
+            .onChange(of: appearance) { _, value in DDAppearance.applyToWindows(value) }
+            #if DEBUG
+            .overlay(alignment: .topLeading) { DDAppearanceStateProbe() }
             #endif
+            .modifier(DYHingeStateRoot())
+            .modifier(DYCollectPromptHost(owner: .feed))
+            .task(id: scenePhase) {
+                if scenePhase == .active { await DYOfflineDownloads.shared.refreshRetention() }
+            }
         }
-        // 退到后台 / 锁屏 / 来电：立刻停掉所有播放器的声音（不做后台播放）
+        // 退到后台 / 锁屏：短视频按「后台播放」停声。直播走同一条恢复，是否出声看「后台直播声音」。
+        // 回到前台会先经过 inactive。这里如果当成后台，会把刚刚恢复的直播立刻停掉。
         .onChange(of: scenePhase) { _, phase in
             #if DEBUG
             LocalVideoLaunch.log("DDSCENE phase=\(String(describing: phase))")
             #endif
-            switch phase {
-            case .active: DDPlayback.shared.resumeAll()
-            default: DDPlayback.shared.pauseAll()
+            if phase == .active {
+                // 信息页（fullScreenCover）切后台回来，系统会把状态栏（时间/信号）判成隐藏，
+                // 而所有页面都要求显示（真机日志 prefersStatusBarHidden=false）。回前台后让各层重新上报一次。
+                // 真机对照：不刷新时切回 2/2 次时间消失，刷新后 0/2。
+                for delay in [0.3, 1.0] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { DDStatusBarRefresh.run() }
+                }
             }
+            let signal: DYLiveSceneSignal
+            switch phase {
+            case .active: signal = .active
+            case .background: signal = .background
+            case .inactive: signal = .inactive
+            @unknown default: signal = .inactive
+            }
+            switch DYLivePlaybackGate.sceneCommand(signal) {
+            case .pause: DDPlayback.shared.pauseAll()
+            case .resume: DDPlayback.shared.resumeAll()
+            case .none: break
+            }
+        }
+    }
+}
+
+struct DYOfflineAutomaticDownload: ViewModifier {
+    let ready: Bool
+    let candidateSource: (Int) async throws -> [DYAweme]
+
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(DYOfflineDownloads.automaticDownloadKey) private var enabled = false
+    @AppStorage(DYOfflineDownloads.downloadTargetKey) private var target = DYOfflineDownloads.defaultDownloadTarget
+    @ObservedObject private var downloads = DYOfflineDownloads.shared
+
+    private var activeTarget: Int? {
+        guard enabled, ready, scenePhase == .active, downloads.isOnWiFi,
+              !downloads.isOffline, downloads.savedCount < target else { return nil }
+        return target
+    }
+
+    func body(content: Content) -> some View {
+        content.task(id: activeTarget) {
+            guard activeTarget != nil else { return }
+            await downloads.refreshRetention()
+            guard !Task.isCancelled, activeTarget != nil else { return }
+            downloads.startAutomatic(candidateSource: candidateSource)
+        }
+        .onChange(of: enabled) { _, enabled in
+            if !enabled { downloads.stopAutomatic() }
         }
     }
 }
@@ -132,16 +294,23 @@ enum LocalVideoLaunch {
 
 struct LocalVideoPlaybackView: View {
     let url: URL
-    let fillWidth: Bool
+    @State private var fillWidth: Bool
+
+    init(url: URL, fillWidth: Bool) {
+        self.url = url
+        _fillWidth = State(initialValue: fillWidth)
+    }
+
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            Color.ddBackground.ignoresSafeArea()
             PlayerPage.external(id: "local", title: url.lastPathComponent, url: url, durationSec: 20,
                                 isActive: true, topInset: 0, bottomInset: 0, resumePosition: nil,
                                 compactChrome: true, onEnded: nil, onDoubleTap: nil,
-                                onSavePosition: { _ in }, onClose: {}, fillWidth: fillWidth)
+                                onSavePosition: { _ in }, onClose: {}, fillWidth: fillWidth,
+                                onFillWidthChange: { fillWidth = $0 },
+                                videoAspect: Double(ProcessInfo.processInfo.environment["DOUDUO_LOCALASPECT"] ?? "") ?? 0)
         }
-        .preferredColorScheme(.dark)
     }
 }
 #endif
@@ -192,3 +361,21 @@ struct LocalVideoPlaybackView: View {
     }
 }
 #endif
+
+/// 让窗口里从根到最上层的每个控制器重新上报状态栏外观（修信息页切后台回来时间/信号消失）。
+enum DDStatusBarRefresh {
+    @MainActor static func run() {
+        var hidden = false
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+            for window in scene.windows {
+                var vc = window.rootViewController
+                while let current = vc {
+                    current.setNeedsStatusBarAppearanceUpdate()
+                    vc = current.presentedViewController
+                }
+            }
+            hidden = hidden || (scene.statusBarManager?.isStatusBarHidden ?? false)
+        }
+        DYLiveModel.log("DDSTATUSBAR refresh hidden=\(hidden)")
+    }
+}

@@ -1,4 +1,4 @@
-// 主题垫片：DouDuo 只有沉浸式黑底播放界面，用固定配色实现 無為 主题令牌的同名接口，业务代码零改动复用。
+// 页面使用自适应语义颜色；媒体画布和直接叠在视频上的文字保留独立对比色。
 import SwiftUI
 
 struct DDColor {
@@ -12,12 +12,29 @@ struct DDColor {
 enum DDFontSize { case caption, body, headline, title, displayLarge, splash }
 
 struct DDTheme {
+    static let sheetCornerRadius: CGFloat = 32
+    static let shareSheetHeight: CGFloat = 300
+
     struct Media {
         let scrim = DDColor(.black.opacity(0.35))
-        let strongScrim = DDColor(.black)
+        let strongScrim = DDColor(.ddBackground)
         let onMedia = DDColor(.white)
         let onMediaSecondary = DDColor(.white.opacity(0.72))
         let chromeFill = DDColor(.black.opacity(0.35))
+        // Optical calibration from the owner's build84 screenshot: signal x=1215,
+        // rail x=1223, 54pt capsule spans 73px. 8 * 54 / 73 ≈ 6pt leading.
+        // This is not the system column width; runtime geometry still determines that.
+        let expandedRailOpticalInset: CGFloat = 6
+        // 右侧栏统一线框图标；进度环参照系统电量环的实白圆头线条。
+        let actionGlyphStroke: CGFloat = 1.8
+        let actionGlyphSize: CGFloat = 27
+        let moduleGlyphSize: CGFloat = 20
+        let moreGlyphSize: CGFloat = 23
+        let inputInactiveRailOpacity: Double = 0.25
+        let progressRingWidth: CGFloat = 3.2
+        let progressRingTrackOpacity: Double = 0.22
+        let actionItemSpacing: CGFloat = 9     // 原 12，整体缩 1/4
+        let actionGroupSpacing: CGFloat = 12   // 原 16，整体缩 1/4
     }
     struct Status {
         let danger = DDColor(Color(red: 1.0, green: 0.17, blue: 0.33))     // 抖音红
@@ -39,6 +56,16 @@ struct DDTheme {
     let media = Media()
     let status = Status()
     let typography = Typography()
+    /// Shared native/web IM canvas; CSS values stay in the theme, not business scripts.
+    struct Messages {
+        let sidebarTint = Color.ddMessageListBackground
+        let pinnedRow = Color.ddMessagePinnedRow
+        let selectedRow = Color.ddMessagePinnedRow
+        let splitDivider = Color.ddMessageSplitDivider
+        let splitDividerWidth: CGFloat = 1
+        let headerHeight: CGFloat = 60
+    }
+    let messages = Messages()
     let accent = DDColor(Color(red: 1.0, green: 0.17, blue: 0.33))
 }
 
@@ -74,12 +101,13 @@ extension View {
     func ddGlassCircle(_ tint: Color? = nil) -> some View {
         if #available(iOS 26.0, *) {
             if let tint {
-                self.glassEffect(.regular.tint(tint.opacity(0.22)).interactive(), in: .circle)
+                self.foregroundStyle(.primary).glassEffect(.regular.tint(tint.opacity(0.22)).interactive(), in: .circle)
             } else {
-                self.glassEffect(.regular.interactive(), in: .circle)
+                self.foregroundStyle(.primary).glassEffect(.regular.interactive(), in: .circle)
             }
         } else {
             self
+                .foregroundStyle(.primary)
                 .background(tint.map { $0.opacity(0.22) } ?? .clear, in: Circle())
                 .background(.ultraThinMaterial, in: Circle())
         }
@@ -91,10 +119,22 @@ extension View {
     @ViewBuilder
     func ddGlassCapsule() -> some View {
         if #available(iOS 26.0, *) {
-            self.glassEffect(.regular.interactive(), in: .capsule)
+            self.foregroundStyle(.primary).glassEffect(.regular.interactive(), in: .capsule)
         } else {
-            self.background(.ultraThinMaterial, in: Capsule())
+            self.foregroundStyle(.primary).background(.ultraThinMaterial, in: Capsule())
         }
+    }
+}
+
+// Scope the dark appearance to media controls, so sheets and page canvases
+// continue to follow the user's global selection.
+extension View {
+    func ddMediaGlassCircle(_ tint: Color? = nil) -> some View {
+        ddGlassCircle(tint).environment(\.colorScheme, .dark)
+    }
+
+    func ddMediaGlassCapsule() -> some View {
+        ddGlassCapsule().environment(\.colorScheme, .dark)
     }
 }
 
@@ -109,4 +149,13 @@ enum WuWeiDesign {
         static let md: CGFloat = 12
         static let lg: CGFloat = 16
     }
+}
+
+// Only feed pages publish actions to the shared safe-area rail.
+extension EnvironmentValues {
+    @Entry var dyRootRailTab: DYTab? = nil
+    /// 评论面板右侧已经让开系统竖栏（外层按遮挡区缩窄了宽度），面板内不必再给关闭键额外留 88pt。
+    @Entry var dyCommentTrailingCleared: Bool = false
+    /// 系统铰链为 closed（合屏）。由根视图 DYHingeStateRoot 统一下发。
+    @Entry var dyHingeClosed: Bool = false
 }

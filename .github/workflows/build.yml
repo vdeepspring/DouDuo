@@ -1,0 +1,69 @@
+name: 云端编译（未签名 IPA）
+
+on:
+  push:
+    branches: [main, "claude/**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 选用最新 Xcode 26
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          [ -n "$XCODE" ] || XCODE=/Applications/Xcode.app
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+
+      - name: 缓存 VLCKit（约 1GB）
+        id: vlckit
+        uses: actions/cache@v4
+        with:
+          path: Vendor/VLCKit/VLCKit-all.xcframework
+          key: vlckit-3.6.0-5da4747e
+
+      - name: 下载 VLCKit
+        if: steps.vlckit.outputs.cache-hit != 'true'
+        run: ./scripts/fetch-vlckit.sh
+
+      - name: 编译（Release，真机 arm64，不签名）
+        run: |
+          set -o pipefail
+          xcodebuild -project DouDuo.xcodeproj -scheme DouDuo -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build | tee build.log | grep -E "error:|warning: .*DouDuo/|BUILD (SUCCEEDED|FAILED)" || true
+          test -d build/Build/Products/Release-iphoneos/DouDuo.app
+
+      - name: 打包未签名 IPA
+        run: python3 scripts/package_unsigned.py build/Build/Products/Release-iphoneos/DouDuo.app dist
+
+      - name: 上传 IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: DouDuo-unsigned-ipa
+          path: dist/*
+          if-no-files-found: error
+
+      - name: 上传编译日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+
+      - name: 推荐筛选相关脚本测试
+        if: success()
+        run: |
+          for t in test_short_only.py test_settings_layout.py test_hashtags.py test_menu_policy.py test_seen_history.py; do
+            echo "== $t"; python3 "scripts/$t"
+          done

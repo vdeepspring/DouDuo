@@ -32,6 +32,7 @@ struct DYSettingsScreen: View {
     @AppStorage(DYFeedExtras.liveKey) private var feedLive = true
     @AppStorage(DYFeedExtras.adKey) private var feedAds = true
     @AppStorage(DYFeedExtras.productKey) private var feedProduct = true
+    @AppStorage(DYFeedExtras.shortOnlyKey) private var shortOnly = 0
     // 弹幕
     @AppStorage("douyin_danmaku_v1") private var danmakuEnabled = true
     @AppStorage(DYDanmakuPolicy.densityKey) private var density = DYDanmakuPolicy.Density.standard.rawValue
@@ -119,6 +120,12 @@ struct DYSettingsScreen: View {
                             }
                         }
                         .accessibilityIdentifier("douyin.hashtags.manage")
+                    }
+                    row(.shortOnly) {
+                        Picker("只刷短视频", selection: $shortOnly) {
+                            ForEach(DYFeedExtras.shortOnlyChoices, id: \.0) { Text($0.1).tag($0.0) }
+                        }
+                        .accessibilityIdentifier("settings.feed.shortOnly")
                     }
                     row(.hideSeen) {
                         Toggle("不再推荐看过的视频", isOn: $hideSeen).accessibilityIdentifier("settings.hide.seen")
@@ -333,7 +340,7 @@ struct DYSettingsScreen: View {
 
 /// 每个设置项的 ⓘ 说明：开 / 关分别会怎样（老板 11-24）
 enum DYSettingInfo: String, Identifiable {
-    case chrome, ambient, launchMuted, danmaku, danmakuDensity, keywords, hideSeen, feedLive, feedAds, feedProduct
+    case chrome, ambient, launchMuted, danmaku, danmakuDensity, keywords, shortOnly, hideSeen, feedLive, feedAds, feedProduct
     case wifiSaver, cellSaver, cacheCount, dmNotify, dmDetail
     case landscapeOnly, portraitMix, dedupe, autoPiP, replyKeyboard, webComment, streaming
     var id: String { rawValue }
@@ -346,6 +353,7 @@ enum DYSettingInfo: String, Identifiable {
         case .danmaku: "显示弹幕"
         case .danmakuDensity: "弹幕密度"
         case .keywords: "按关键词屏蔽视频"
+        case .shortOnly: "只刷短视频"
         case .hideSeen: "不再推荐看过的视频"
         case .feedLive: "推荐里插入直播间"
         case .feedAds: "推荐里显示广告"
@@ -374,6 +382,7 @@ enum DYSettingInfo: String, Identifiable {
         case .danmaku: [("开", "视频上方 1/3 区域显示弹幕。"), ("关", "不显示弹幕，发弹幕仍在播放页菜单里。")]
         case .danmakuDensity: [("说明", "稀疏：最多 2 行、每秒 1 条；标准：4 行、每秒 2 条；密集：6 行、每秒 4 条。")]
         case .keywords: [("说明", "标题或话题标签里含有这个词就不推，例如屏蔽「美食」也会挡住 #美食推荐。只作用于推荐页，搜索、关注、作者主页不受影响。")]
+        case .shortOnly: [("开（选时长）", "推荐里只放不超过所选时长的视频（1 / 3 / 5 分钟内），长视频、图文和直播间都跳过。抖音网页推荐里长视频较多，选得越短刷新时可能要多等一会儿。"), ("关（默认）", "按抖音推荐原样播放，长视频、图文、直播间都会出现。")]
         case .hideSeen: [("开", "推荐页划到过的就算看过（按账号分开，记最近 5000 条），抖音再推时自动跳过。"), ("关", "抖音推什么就放什么，可能刷到看过的。清空记录在「高级设置」里。")]
         case .feedLive: [("开", "推荐里会穿插直播间，划到直接看直播。"), ("关", "推荐里不出现直播。")]
         case .feedAds: [("开", "和官方一样保留广告，简介下方标「广告」。"), ("关", "推荐里不再出现广告。")]

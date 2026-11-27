@@ -1551,7 +1551,15 @@ final class DYFeedModel: ObservableObject {
         // 键名写死成字面量：标签过滤脚本测试单独编译这段，拿不到 DYFeedExtras
         let live = defaults.object(forKey: "douyin_feed_live_v1") as? Bool ?? true
         let ads = defaults.object(forKey: "douyin_feed_ads_v1") as? Bool ?? true
-        return items.filter { (live || $0.live == nil) && (ads || $0.isAd != true) }
+        // 「只刷短视频」（同 DYFeedExtras.shortOnlyKey）：0 = 关；否则只留时长不超过这么多秒的视频
+        let shortMax = defaults.integer(forKey: "douyin_short_only_v1")
+        return items.filter { (live || $0.live == nil) && (ads || $0.isAd != true) && (shortMax <= 0 || Self.isShortVideo($0, maxSeconds: shortMax)) }
+    }
+
+    /// 只刷短视频时能放的：是视频（不是图文、不是直播间），且时长不超过上限。
+    /// 接口没给时长（0）的算短视频放行，免得误杀。
+    static func isShortVideo(_ a: DYAweme, maxSeconds: Int) -> Bool {
+        a.live == nil && a.images.isEmpty && a.duration <= Double(maxSeconds)
     }
 
     /// Keep the active video when possible; otherwise prefer the next surviving recommendation.
@@ -1698,7 +1706,10 @@ final class DYFeedModel: ObservableObject {
             trimPool()
             DYLiveModel.log("DDMIX added=\(added) pool=\(pool.count) ratio=\(targetRatio.map { String(format: "%.2f", $0) } ?? "off") landscapeOnly=\(landscapeOnlyActive) wide=\(screenWide) recent=\(items.suffix(20).filter(Self.isPortrait).count)/\(min(20, items.count))")
             error = (items.isEmpty && added == 0) ? (DYHashtagFilter(rawValue: defaults.string(forKey: DYHashtagFilter.storageKey) ?? "").tags.isEmpty
-                ? "暂时没刷到推荐，登录后或稍后再试" : "暂时没有符合屏蔽关键词条件的推荐，可调整屏蔽关键词或稍后重试") : nil
+                ? (defaults.integer(forKey: "douyin_short_only_v1") > 0
+                    ? "暂时没刷到符合「只刷短视频」的推荐，可在设置里放宽时长或稍后重试"
+                    : "暂时没刷到推荐，登录后或稍后再试")
+                : "暂时没有符合屏蔽关键词条件的推荐，可调整屏蔽关键词或稍后重试") : nil
         } catch {
             if !offlinePlayback, epoch == offlineEpoch, items.isEmpty { self.error = error.localizedDescription }
         }
@@ -1757,6 +1768,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     @AppStorage(DYHashtagFilter.storageKey) private var blockedHashtags = ""
     @AppStorage(DYFeedExtras.liveKey) private var feedLiveOn = true
     @AppStorage(DYFeedExtras.adKey) private var feedAdsOn = true
+    @AppStorage(DYFeedExtras.shortOnlyKey) private var shortOnlyMax = 0
     @Environment(\.dyHashtagFilterPresented) private var hashtagFilterPresented
     @State private var insets = EdgeInsets()
     @State var preloader = DYPreloader()
@@ -2103,7 +2115,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             Task { await refreshOfflineQueueIfNeeded() }
         }
         .modifier(DYOfflineAutomaticDownload(ready: initialized && !feed.items.isEmpty && !feed.offlinePlayback) { try await offlineCandidates($0) })
-        .task(id: blockedHashtags + (feedLiveOn ? "|live" : "|nolive") + (feedAdsOn ? "|ad" : "|noad")) { await applyHashtagFilter() }
+        .task(id: "\(blockedHashtags)|live=\(feedLiveOn)|ad=\(feedAdsOn)|short=\(shortOnlyMax)") { await applyHashtagFilter() }
         .onChange(of: feed.landscapeWhenWide) { _, _ in remixUpcoming() }
         .onChange(of: feed.portraitMix) { _, _ in remixUpcoming() }
         .onDisappear {
@@ -3086,6 +3098,7 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
     @AppStorage(DYHashtagFilter.storageKey) private var blockedHashtags = ""
     @AppStorage(DYFeedExtras.liveKey) private var feedLiveOn = true
     @AppStorage(DYFeedExtras.adKey) private var feedAdsOn = true
+    @AppStorage(DYFeedExtras.shortOnlyKey) private var shortOnlyMax = 0
     @Environment(\.dyHashtagFilterPresented) private var hashtagFilterPresented
     @State private var insets = EdgeInsets()
     @State var preloader = DYPreloader()
@@ -3369,7 +3382,7 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
             Task { await refreshOfflineQueueIfNeeded() }
         }
         .modifier(DYOfflineAutomaticDownload(ready: initialized && !feed.items.isEmpty && !feed.offlinePlayback) { try await offlineCandidates($0) })
-        .task(id: blockedHashtags + (feedLiveOn ? "|live" : "|nolive") + (feedAdsOn ? "|ad" : "|noad")) { await applyHashtagFilter() }
+        .task(id: "\(blockedHashtags)|live=\(feedLiveOn)|ad=\(feedAdsOn)|short=\(shortOnlyMax)") { await applyHashtagFilter() }
         .onChange(of: feed.landscapeWhenWide) { _, _ in remixUpcoming() }
         .onChange(of: feed.portraitMix) { _, _ in remixUpcoming() }
         .onDisappear {

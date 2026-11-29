@@ -117,6 +117,32 @@ private struct DYDetailShape: Decodable {
 }
 
 extension DouyinBridge {
+    /// 私信头像昵称：同官方私信页的 im/user/info（POST 表单 sec_user_ids=JSON 数组）
+    func imUserInfo(secs: [String]) async throws -> [DYIMUser] {
+        let d = try await call(Self.imUserInfoJS, args: ["secs": secs.joined(separator: ",")], attempts: 1)
+        struct Page: Decodable { let status: Int; let users: [DYIMUser]?; let msg: String? }
+        let p = try JSONDecoder().decode(Page.self, from: d)
+        guard p.status == 200 else { throw DYError.blocked(p.msg ?? "HTTP \(p.status)") }
+        return p.users ?? []
+    }
+
+    static let imUserInfoJS = #"""
+    const ids = String(secs || '').split(',').filter(Boolean);
+    const body = 'sec_user_ids=' + encodeURIComponent(JSON.stringify(ids));
+    const r = await req('POST', '/aweme/v1/web/im/user/info/?' + q({ version_code: '170400' }), body,
+                        { 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8' });
+    const d = parse(r.t) || {};
+    const list = Array.isArray(d.data) ? d.data : [];
+    const users = list.map(u => ({
+      uid: String(u.uid || u.user_id || ''), sec: u.sec_uid || '',
+      name: u.nickname || u.remark_name || '',
+      avatar: ((u.avatar_thumb || u.avatar_small || u.avatar_medium || {}).url_list || [])[0] || '',
+      follow: typeof u.follow_status === 'number' ? u.follow_status : null,
+      follower: typeof u.follower_status === 'number' ? u.follower_status : null
+    })).filter(u => u.uid);
+    return JSON.stringify({ status: r.s, users, msg: d.status_msg || (list.length ? null : ('keys=' + Object.keys(d).join('|'))) });
+    """#
+
     func noticeCounts() async throws -> [DYNoticeCount] {
         let d = try await call(Self.noticeCountJS, args: [:], attempts: 1)
         let p = try JSONDecoder().decode(DYNoticeCountPage.self, from: d)
@@ -250,7 +276,7 @@ extension DouyinBridge {
         // 楼中楼：reply_id = 一级评论 cid（网页 comment/list/reply 实测）；一级评论为 '0'
         // 通知里的 comment 没有 reply_id，楼中楼的一级评论在 n.comment.parent_id（一级评论时为 0 或等于自身）
         const pick = v => (v !== undefined && v !== null && String(v) !== '0' && String(v) !== '') ? String(v) : null;
-        // ⚠️ 一级评论的通知里 parent_id 是「作品 id」不是评论 id（11-19 真机：parent=aweme_id），
+        // ⚠️ 一级评论的通知里 parent_id 是「作品 id」不是评论 id
         // 当成楼中楼去回复 → reply_id=作品 id，抖音回 code=0 但这条挂到不存在的楼下，谁都看不到
         const awemeOf = (c.aweme_id && String(c.aweme_id)) || (n.comment.aweme && n.comment.aweme.aweme_id && String(n.comment.aweme.aweme_id)) || (n.aweme_id ? String(n.aweme_id) : '');
         const notAweme = v => { const x = pick(v); return x && x !== awemeOf ? x : null; };
@@ -335,7 +361,7 @@ extension DouyinBridge {
     const r = await req('GET', '/aweme/v1/web/aweme/detail/?' + q({ aweme_id: id }));
     const d = parse(r.t) || {};
     const a = d.aweme_detail || d.aweme || null;
-    // 诊断（2026-11-21 图文/文字帖）：记下作品类型和图文相关字段，看网页接口怎么给「文字」帖
+    // 诊断：记下作品类型和图文相关字段，看网页接口怎么给「文字」帖
     let shape = null;
     if (a) {
       const v = a.video || {};

@@ -1,7 +1,7 @@
 import SwiftUI
 import AVKit
 import AVFoundation
-// VLC 软解兜底（来自 無為 影库播放器）：AVPlayer 解不了 / 起播失败时接管。依赖 tylerjonesio/vlckit-spm。
+// VLC 软解兜底：AVPlayer 解不了 / 起播失败时接管。依赖 tylerjonesio/vlckit-spm。
 import VLCKitSPM
 
 // MARK: - VLC 播放器 UIKit 包装（软解 HEVC 等苹果硬解不认的格式）
@@ -10,11 +10,13 @@ struct VLCPlayerSurface: UIViewRepresentable {
     let controller: VLCPlayerController
     var fillWidth: Bool = true
     var letterbox: UIColor? = nil
+    var alwaysFill: Bool = false
     func makeUIView(context: Context) -> VLCPlayerUIView {
         let v = VLCPlayerUIView()
         v.controller = controller
         v.fillWidth = fillWidth
-        v.backgroundColor = letterbox ?? .black   // 视频留边纯黑（老板定）
+        v.alwaysFill = alwaysFill
+        v.backgroundColor = letterbox ?? .black   // 视频留边纯黑
         controller.boundSurface = v
         guard !controller.blocksSurfaceAttachment else { return v }
         controller.mediaPlayer.drawable = v
@@ -23,10 +25,12 @@ struct VLCPlayerSurface: UIViewRepresentable {
     }
     /// 页面被拆掉时把 drawable 摘掉：直播切房间后旧页的视图已离屏，不能让新流画到它上面
     static func dismantleUIView(_ uiView: VLCPlayerUIView, coordinator: ()) {
+        guard !uiView.handedOff else { return }
         if let c = uiView.controller, c.mediaPlayer.drawable as? UIView === uiView { c.mediaPlayer.drawable = nil }
         if uiView.controller?.boundSurface === uiView { uiView.controller?.boundSurface = nil }
     }
     func updateUIView(_ uiView: VLCPlayerUIView, context: Context) {
+        guard !uiView.handedOff else { return }
         // ⚠️ 不要每次 updateUIView 都重设 drawable（@State 0.25s 变一次会反复触发，
         // 频繁 attach/detach 视频输出 → 画面冻结）。仅在 drawable 丢失时补挂。
         controller.boundSurface = uiView
@@ -37,6 +41,7 @@ struct VLCPlayerSurface: UIViewRepresentable {
         }
         uiView.controller = controller
         uiView.fillWidth = fillWidth
+        uiView.alwaysFill = alwaysFill
         uiView.backgroundColor = letterbox ?? .black
         uiView.applyFill()   // videoSize 要播起来才有，靠 0.25s 刷新补上
     }
@@ -44,7 +49,9 @@ struct VLCPlayerSurface: UIViewRepresentable {
 
 final class VLCPlayerUIView: UIView {
     weak var controller: VLCPlayerController?
+    var handedOff = false
     var fillWidth = true
+    var alwaysFill = false { didSet { if alwaysFill != oldValue { applyFill() } } }
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .black
@@ -60,14 +67,18 @@ final class VLCPlayerUIView: UIView {
     func applyFill() {
         guard let mp = controller?.mediaPlayer, bounds.width > 1, bounds.height > 1 else { return }
         let vs = mp.videoSize
-        guard vs.width > 1, vs.height > 1 else { layer.transform = CATransform3DIdentity; return }
+        // 放大只作用在子层上（sublayerTransform），本视图的 frame / bounds 不变：
+        // 改 layer.transform 时视图带着缩放被重设 frame（搬进直播间、自动布局），bounds 会被除以倍数，画面越缩越小
+        if !CATransform3DIsIdentity(layer.transform) { layer.transform = CATransform3DIdentity }
+        guard vs.width > 1, vs.height > 1 else { layer.sublayerTransform = CATransform3DIdentity; return }
         // VLC 按等比 fit 渲染（必有黑边）。把渲染层放大到「刚好铺满」即可：竖屏视频按宽度、横屏按高度，
         // 超出屏幕部分看不见（居中缩放，裁切对称）。
         let video = vs.width / vs.height, screen = bounds.width / bounds.height
         // 只在视频和屏幕同向时放大：竖屏看竖屏铺满宽度、横屏看横屏铺满高度；竖屏看横屏保持原样
-        let s = DYVideoFit.vlcScale(fillWidth: fillWidth, videoAspect: video, screenAspect: screen)
+        let s = alwaysFill ? CGFloat(max(screen / video, video / screen))
+            : DYVideoFit.vlcScale(fillWidth: fillWidth, videoAspect: video, screenAspect: screen)
         let t = CATransform3DMakeScale(s, s, 1)
-        if !CATransform3DEqualToTransform(layer.transform, t) { layer.transform = t }
+        if !CATransform3DEqualToTransform(layer.sublayerTransform, t) { layer.sublayerTransform = t }
     }
 }
 
@@ -118,19 +129,16 @@ final class VLCPlayerController: NSObject, VLCMediaPlayerDelegate, ObservableObj
 
     /// 控制器被释放（例如离开推荐页时推荐直播卡整页销毁）时，VLCMediaPlayer 的析构会同步 join 解码/音频线程；
     /// 音频输出 flush 卡住时这一下永远不返回——放在主线程就是整个 App 卡死，10 秒后被系统看门狗杀掉
-    /// （2026-11-21 Duo 两次：播放中点「直播」频道，主线程停在 libvlc_media_player_destroy → pthread_join，
     /// VLC 线程停在 input_Close / ca_Flush）。所以最后一次释放必须交给后台线程，跟 installFreshPlayer 换代时一样。
     deinit {
-        guard let player = mediaPlayer else { return }
         // ⚠️ activePlayer 里还有一份强引用：不先清掉，控制器的成员在 deinit 之后（主线程）才释放，
         // 后台那份先放完时，最后一次释放就落在 activePlayer 上 → 主线程 libvlc_media_player_destroy 卡死
-        // （2026-11-23 14:01 Duo：退后台时直播预热被丢弃，10 秒后控制器析构，主线程卡 20 秒被系统杀）。
         activePlayer.suspendAcceptance()
-        player.delegate = nil
-        player.drawable = nil
         let release = VLCPlayerRelease()
-        release.player = player
+        release.player = mediaPlayer
         mediaPlayer = nil          // 控制器不再持有：此后唯一的引用在 release 里
+        guard release.player != nil else { return }
+        release.detach()
         let done = VLCReleaseFlag()
         VLCPlayerCensus.releaseStarted()
         DispatchQueue.global(qos: .utility).async {
@@ -211,7 +219,7 @@ final class VLCPlayerController: NSObject, VLCMediaPlayerDelegate, ObservableObj
         onInterruptionRebuildFailed = nil
     }
 
-    /// 旧播放器先离开 drawable 和 delegate。新实例立刻成为唯一回调主人。
+    /// 旧播放器先离开 drawable 和 delegate。
     /// 后台释放可以一直不返回；画面和播放不在等它。
     private func installFreshPlayer() {
         guard interruptionRebuild, !handoffInFlight else { return }
@@ -221,13 +229,11 @@ final class VLCPlayerController: NSObject, VLCMediaPlayerDelegate, ObservableObj
         stopWait = nil
         stopInFlight = false
         activePlayer.suspendAcceptance()
-        let retired: VLCMediaPlayer = mediaPlayer
-        retired.delegate = nil
-        retired.drawable = nil
         handoffID &+= 1
         let id = handoffID
         let release = VLCPlayerRelease()
-        release.player = retired
+        release.player = mediaPlayer
+        release.detach()
         let player = Self.makePlayer()
         mediaPlayer = player
         activePlayer.adopt(player, armStaleLog: true)
@@ -278,7 +284,6 @@ final class VLCPlayerController: NSObject, VLCMediaPlayerDelegate, ObservableObj
             // ⚠️ 不要加 --no-drop-late-frames / --no-skip-frames：解码一跟不上就死等 → 进度卡住不走。
             // 默认丢帧才能保持进度持续推进。
         ]
-        // 所有播放器共用同一个 libVLC 实例（老板 11-23 卡死：每建一个播放器就带一整套 libVLC，
         // 刷 8 小时累计 89 套没回收的 VLC 工作线程）。这些选项原来是给每个实例的，现在放进共享实例，效果一样。
         return VLCMediaPlayer(library: VLCPlayerCensus.library(options))
     }
@@ -662,7 +667,6 @@ final class VLCPlayerController: NSObject, VLCMediaPlayerDelegate, ObservableObj
         advanceClock.stamp()
         // ⚠️ 只弱引用回调来源（VLCMediaPlayer 本身）：强引用的话，控制器已放掉播放器时，
         // 这个排在主线程的任务会成为最后一个持有者 → 在主线程析构 → join 解码线程卡死，App 被系统杀
-        //（真机 11-21 18:46 崩溃：main-queue drain → _Block_release → VLCMediaPlayer dealloc → pthread_join）
         let weakSource = VLCWeakBox(source)
         Task { @MainActor in
             guard epoch == callbackEpoch.current, activePlayer.accepts(weakSource.object), mediaPlayer.isPlaying else { return }
@@ -775,6 +779,10 @@ private final class VLCWeakBox: @unchecked Sendable {
 
 private final class VLCPlayerRelease: @unchecked Sendable {
     var player: VLCMediaPlayer?
+    func detach() {
+        player?.delegate = nil
+        player?.drawable = nil
+    }
 }
 
 private struct VLCReplacement {
@@ -842,7 +850,6 @@ private final class VLCCallbackEpoch: @unchecked Sendable {
 
 
 /// VLC 播放器计数 + 共享 libVLC 实例。
-/// 2026-11-23 卡死取证：刷了 8 小时后进程有 623 个线程，其中 89 个是 libVLC 的 worker_thread——
 /// 每个 VLCMediaPlayer(options:) 都会新建一整套 libVLC 实例，释放后实例里的工作线程并不退出。
 /// 改成共享实例后，这类线程不再随播放器数量增长。
 enum VLCPlayerCensus {

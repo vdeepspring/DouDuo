@@ -49,6 +49,10 @@ protocol ObservableObject {}
 }
 
 enum DYLiveModel { static func log(_ message: String) {} }
+// 只测网页输入框路径，原生发送关闭
+enum DYNative { static let imSendEnabled = false }
+enum DYIMError: Error { case noLogin, badResponse(String), rejected(String), unconfirmed }
+@MainActor final class DYNativeIM { static let shared = DYNativeIM(); func sendText(_ t: String, to: String) async throws -> String { throw DYIMError.noLogin } }
 
 @main struct Tests {
     @MainActor static func main() async {

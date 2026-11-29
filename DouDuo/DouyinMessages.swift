@@ -33,7 +33,7 @@ final class DYMessageCache: ObservableObject {
     /// 名字旁的关系标签，文案与抖音网页版关注按钮一致（webpack 常量 vc：
     /// Followed「已关注」/ FollowEach「相互关注」/ FollowByOther「回关」= 对方关注了我、我没关注）。
     /// 消息列表里「回关」读起来像按钮，换成「关注了你」，意思相同；「已关注」不打标（默认情况，打了是噪音）。
-    /// 对方关注了我（follower_status > 0，含互关）→ 头像上的红心（老板 2026-11-20 定：红心 = 别人关注我）
+    /// 对方关注了我（follower_status > 0，含互关）→ 头像上的红心
     func followsMe(_ row: DYConversationRow) -> Bool {
         guard row.kind == 1, let sec = row.sec, !sec.isEmpty else { return false }
         return (follower[sec] ?? 0) > 0 || follow[sec] == 2
@@ -74,6 +74,18 @@ final class DYMessageCache: ObservableObject {
         return follow[sec] == 0
     }
 
+    /// 原生私信列表：关注关系直接用 im/user/info 带回来的（同官方私信页），不再逐个查网页主页
+    func applyFollow(_ pairs: [String: (follow: Int, follower: Int?)]) {
+        guard !pairs.isEmpty else { return }
+        for (sec, v) in pairs {
+            follow[sec] = v.follow
+            if let f = v.follower { follower[sec] = f }
+            followChecked.insert(sec)
+        }
+        snapshot.follow = follow; snapshot.follower = follower; save()
+        DYLiveModel.log("DDSTRANGER follow via=im-user-info n=\(pairs.count) unfollowed=\(pairs.values.filter { $0.follow == 0 }.count) fans=\(pairs.values.filter { ($0.follower ?? 0) > 0 }.count)")
+    }
+
     /// 查单聊对方的关注关系；每次启动每人只查一次（关注关系可能变）
     func resolveFollow(_ secs: [String]) async {
         let need = Array(Set(secs.filter { !$0.isEmpty && !followChecked.contains($0) }))
@@ -98,6 +110,11 @@ final class DYMessageCache: ObservableObject {
             return
         }
         guard scope == account else { return }
+        if pairs.count >= 5, pairs.values.allSatisfy({ $0.first == 0 && ($0.count < 2 || $0[1] <= 0) }) {
+            need.forEach { followChecked.remove($0) }
+            DYLiveModel.log("DDSTRANGER follow suspicious all-zero n=\(pairs.count) → 丢弃（多半是登录失效或被限流）")
+            return
+        }
         let m = pairs.compactMapValues { $0.first }
         let fm = pairs.compactMapValues { $0.count > 1 && $0[1] >= 0 ? $0[1] : nil }
         need.filter { m[$0] == nil }.forEach { followChecked.remove($0) }
@@ -143,6 +160,33 @@ final class DYMessageCache: ObservableObject {
             .appendingPathComponent("message-cache-v3", isDirectory: true).appendingPathComponent(scope + ".json")
     }
     private var scopeCheckedAt = Date.distantPast
+
+    /// 账号缓存目录名：由登录 cookie（sessionid / sessionid_ss / uid_tt）算出，没登录时为 guest 的哈希
+    static func scope(of cookies: [HTTPCookie]) -> String {
+        let identity = cookies.filter { $0.domain.hasSuffix("douyin.com") && ["sessionid", "sessionid_ss", "uid_tt"].contains($0.name) }
+            .sorted { $0.name < $1.name }.map { $0.name + "=" + $0.value }.joined(separator: "|")
+        return SHA256.hash(data: Data((identity.isEmpty ? "guest" : identity).utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// 删掉某个账号在本机的消息相关缓存：通知/会话快照、联系人、原生聊天记录；
+    /// 不分账号存的头像昵称、私信图片缓存也一并清掉
+    static func purge(scope: String) {
+        guard !scope.isEmpty else { return }
+        let fm = FileManager.default
+        let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        try? fm.removeItem(at: support.appendingPathComponent("message-cache-v3/\(scope).json"))
+        try? fm.removeItem(at: support.appendingPathComponent("people-cache-v1/\(scope).json"))
+        let chats = caches.appendingPathComponent("native-chat", isDirectory: true)
+        let prefix = scope.replacingOccurrences(of: "[^A-Za-z0-9_]", with: "_", options: .regularExpression) + "_"
+        for f in (try? fm.contentsOfDirectory(atPath: chats.path)) ?? [] where f.hasPrefix(prefix) {
+            try? fm.removeItem(at: chats.appendingPathComponent(f))
+        }
+        try? fm.removeItem(at: caches.appendingPathComponent("im-users.json"))
+        try? fm.removeItem(at: caches.appendingPathComponent("native-chat-img", isDirectory: true))
+        try? fm.removeItem(at: caches.appendingPathComponent("dd-chat-images", isDirectory: true))
+        DYLiveModel.log("DDACCOUNT purge caches scope=\(scope.prefix(6))")
+    }
     /// 切账号（登录/退出）时调用，下次进信息页重新核对
     func invalidateScope() { scopeCheckedAt = .distantPast }
 
@@ -168,10 +212,8 @@ final class DYMessageCache: ObservableObject {
         let cookies: [HTTPCookie] = await withCheckedContinuation { continuation in
             WKWebsiteDataStore.default().httpCookieStore.getAllCookies { continuation.resume(returning: $0) }
         }
-        let identity = cookies.filter { $0.domain.hasSuffix("douyin.com") && ["sessionid", "sessionid_ss", "uid_tt"].contains($0.name) }
-            .sorted { $0.name < $1.name }.map { $0.name + "=" + $0.value }.joined(separator: "|")
-        let next = SHA256.hash(data: Data((identity.isEmpty ? "guest" : identity).utf8)).map { String(format: "%02x", $0) }.joined()
-        hasSession = !identity.isEmpty
+        let next = Self.scope(of: cookies)
+        hasSession = next != Self.scope(of: [])
         guard next != scope else { DYPeopleCache.shared.activate(scope: scope); return }
         let changingAccount = !scope.isEmpty
         scope = next
@@ -239,12 +281,11 @@ final class DYMessageCache: ObservableObject {
             let fresh = try await bridge.notices(group: group, maxTime: cursor, minTime: boundary)
             guard scope == account else { throw CancellationError() }
             // 翻页游标要停在「已拉到的最后一页」之后：以前只记第 1 页的游标，空缓存首拉 3 页后，
-            // 下滑分页从第 2 页重拉 → 全是已有的 → 列表不增长、转圈不再触发，就卡在第一屏（2026-11-20 老板报）
+            // 下滑分页从第 2 页重拉 → 全是已有的 → 列表不增长、转圈不再触发，就卡在第一屏
             if batch == 0 || old == nil { initialCursor = fresh.maxTime; initialMore = fresh.hasMore }
             incoming.append(contentsOf: fresh.items)
             if !fresh.hasMore || fresh.items.isEmpty || fresh.maxTime == cursor || fresh.items.contains(where: { known.contains($0.id) }) { break }
             // 没有缓存（或缓存不足一页）时也要连拉几页：抖音单页只给 10 条，
-            // 只取首页会出现「消息中心永远只有 10 条」——老板报的「只显示 20 个人」就是这个。
             // 首屏给到 3 页（约 30 条）够填满一屏，再往下由用户下滑分页继续。
             if old == nil && batch >= 2 { break }
             cursor = fresh.maxTime
@@ -259,7 +300,7 @@ final class DYMessageCache: ObservableObject {
     }
     func store(_ page: DYCachedNoticePage, group: Int) { snapshot.pages[String(group)] = page; save() }
     /// 刚标已读的分组 → 时间。抖音标已读后未读数接口要过一会才归零，期间以本地 0 为准，
-    /// 否则返回后角标还在，要再点进别的分类（再触发一次刷新）才清掉（老板 2026-11-20 报）。
+    /// 否则返回后角标还在，要再点进别的分类（再触发一次刷新）才清掉。
     private var justRead: [Int: Date] = [:]
     /// 服务端未读数 → 显示用：刚读过的分组在 30 秒内按 0 显示
     func applyReadMask(_ server: [Int: Int]) -> [Int: Int] {
@@ -409,7 +450,7 @@ enum DYNoticeGroup: Int, CaseIterable, Identifiable {
     case all = 700
     case comment = 2
     case digg = 3
-    /// @我的（网页版 noticeGroupMap 9→6，2026-11-22 从官方 JS 读出）
+    /// @我的
     case at = 6
     case fans = 401
     case system = 961
@@ -531,7 +572,7 @@ struct DYMessagesScreen: View {
     var onMine: (() -> Void)? = nil
     /// 「我的」页内容（简洁/极简模式：跟信息页融合，共用右侧栏，点返回回到信息）
     var mineContent: AnyView? = nil
-    /// 打开时先显示哪一页：点「我的」进来就是「我的」，点「信息」进来就是信息（老板 2026-11-17）
+    /// 打开时先显示哪一页：点「我的」进来就是「我的」，点「信息」进来就是信息
     var startsOnMine = false
     @State private var showingMine = false
     /// 「我的」第一次切过去后就常驻（隐藏而不销毁），之后信息 ⇄ 我的来回切不再重建、不重拉资料和作品
@@ -556,13 +597,21 @@ struct DYMessagesScreen: View {
     @State private var messageTopInset: CGFloat = 0
     @State private var isHalfFolded = false
     @StateObject private var composer = DYChatComposerModel()
+    /// 原生聊天记录（DYNativeChat.enabled 时代替网页显示）
+    @StateObject private var nativeChat = DYNativeChatModel()
+    /// 原生输入框实际高度（多行时会长高）：原生消息列表底部留白跟着它
+    @State private var composerBarHeight: CGFloat = 56
+    /// 原生聊天：后台接输入框的任务（离开会话即取消，不挡界面）
+    @State private var composerAttach: Task<Void, Never>?
+    /// 后台私信网页没接上输入框（会话 id）：显示「重试」而不是一直转圈
+    @State private var composerAttachFailed: String?
     /// 键盘在屏幕上的位置（没弹出时为 nil）与聊天窗格的位置：算键盘盖住聊天窗格多少。
     /// 系统自带的键盘避让在这里只让出一小截（真机 / 模拟器都是输入框和最后几条消息被键盘盖住），
     /// 所以按键盘的真实位置把没让够的部分补上。
     @State private var keyboardFrame: CGRect?
     @State private var chatPaneFrame = CGRect.zero
     /// 右侧栏所在容器的高度：键盘弹出会被缩掉一截，贴底排的栏就跟着上移。
-    /// 记下没键盘时的高度，缩掉多少补回多少，栏就待在原地（老板定：键盘弹起来菜单不要动）。
+    /// 记下没键盘时的高度，缩掉多少补回多少，栏就待在原地。
     /// 底部安全区高度（home 条那段）
     private var keyboardBottomInset: CGFloat {
         chatModel.web?.window?.safeAreaInsets.bottom ?? 0
@@ -678,7 +727,7 @@ struct DYMessagesScreen: View {
                                     .axisBehavior(.verticalPreferred)
                                     .visibilityPriority(.high)
                             }
-                            ToolbarItem(placement: .bottomBar) { classicCategoryCapsule }
+                            ToolbarItem(placement: .bottomBar) { DYVerticalBarOnly { classicCategoryCapsule } }
                                 .sharedBackgroundVisibility(.hidden)
                                 .axisBehavior(.verticalPreferred)
                                 .visibilityPriority(.high)
@@ -745,7 +794,7 @@ struct DYMessagesScreen: View {
                    !Task.isCancelled, snapshot.id == id, navigation.chatID == id {
                     composer.setAccountScope(cache.accountScope)
                     await composer.refresh(web: web, id: id)
-                    await DYChatWebBridge.keepBottomAnchored(web)
+                    if !DYNativeChat.enabled { await DYChatWebBridge.keepBottomAnchored(web) }
                     if var row = cache.selectedChat, row.id == id, row.streak != snapshot.streak {
                         row.streak = snapshot.streak
                         cache.selectedChat = row
@@ -756,7 +805,15 @@ struct DYMessagesScreen: View {
             }
         }
         .onChange(of: navigation.chatID) { _, id in
-            if id == nil { composer.disconnect() }
+            if id == nil { composer.disconnect(); nativeChat.close(); composerAttach?.cancel(); composerAttach = nil; composerAttachFailed = nil }
+        }
+        .onAppear {
+            composer.onSent = { [weak nativeChat] text in
+                guard DYNativeChat.enabled, let nativeChat else { return }
+                nativeChat.appendLocal(text)
+                nativeChat.bumpPolling()
+                Task { try? await Task.sleep(for: .milliseconds(600)); await nativeChat.refreshLatest() }
+            }
         }
         .onChange(of: cache.accountScope) { _, scope in composer.setAccountScope(scope) }
         .onAppear {
@@ -890,17 +947,16 @@ struct DYMessagesScreen: View {
     @ContentBuilder
     private var messageContent: some View {
         if #available(iOS 27.1, *) {
-            // 老板定：整个信息界面靠左，右边一条跟视频页同款的右侧栏（内外屏、横竖屏同一套）。
             // 右侧栏跟视频页一样用 DYAdaptiveActionRail：读系统竖栏那一列的宽度，伸进去居中对齐，
             // 内容区只让出栏本身占的宽度（不再被安全区 + 栏宽挤两次）。
-            // 横屏时系统竖栏会被放到左边（toolbarVerticalEdge = .leading）；老板要右侧栏「横屏也一样」→ 一律放右边
+            // 横屏时系统竖栏会被放到左边（toolbarVerticalEdge =.leading）
             if isClassicChrome {
                 messagePanes
             } else {
             DYAdaptiveActionRail { systemEdge in
                 GeometryReader { safe in
-                    // 全屏时一律放右边（老板定）。分屏且系统竖栏在左（DouDuo 在左半屏）时跟视频页一样进左边那一列，
-                    // 否则左边那一列空着成黑边、侧栏挤在中间（粉丝反馈 11-23，老板截图确认）
+                    // 全屏时一律放右边。分屏且系统竖栏在左（DouDuo 在左半屏）时跟视频页一样进左边那一列
+                    // 否则左边那一列空着成黑边、侧栏挤在中间
                     let edge: HorizontalEdge = systemEdge == .leading && DYWindowSplit.isSplit ? .leading : .trailing
                     // 系统竖栏和侧栏同一边时，栏居中到那一列；不同边时离边 12
                     let column = systemEdge == edge ? (edge == .leading ? safe.safeAreaInsets.leading : safe.safeAreaInsets.trailing) : 0
@@ -915,7 +971,7 @@ struct DYMessagesScreen: View {
                             .allowsHitTesting(!showingMine)
                         if showingMine || mineMounted, let mineContent {
                             // 外层整页忽略了顶部安全区；「我的」自带导航栏，内容要让开状态栏 + 导航栏，
-                            // 否则页头（含「去登录」）被导航栏盖住、点不到（老板 2026-11-17「点击登录无反应」）。
+                            // 否则页头（含「去登录」）被导航栏盖住、点不到。
                             mineContent
                                 .safeAreaPadding(.top, messageTopInset)
                                 .padding(edge == .leading ? .leading : .trailing, reserve)
@@ -955,7 +1011,7 @@ struct DYMessagesScreen: View {
                     root
                         .frame(width: listWidth, height: geo.size.height)
                         .clipped()
-                        // 分栏时联系人和聊天之间画一条明显的竖线（老板要「明显的色差或分割线」）
+                        // 分栏时联系人和聊天之间画一条明显的竖线
                         .overlay(alignment: rtl ? .leading : .trailing) {
                             if split {
                                 theme.messages.splitDivider
@@ -1202,13 +1258,13 @@ struct DYMessagesScreen: View {
                 .accessibilityIdentifier("douyin.conversation.row")
                 .listRowBackground(navigation.chatID == row.id ? theme.messages.selectedRow : row.isPinned == true ? theme.messages.pinnedRow : .clear)
                 .accessibilityAddTraits(navigation.chatID == row.id ? .isSelected : [])
-                // 不再 .disabled：点会话时整列表变「禁用」→ 所有行一起变暗，打开完再变亮（老板说「整个列表闪一下」）。
+                // 不再.disabled：点会话时整列表变「禁用」→ 所有行一起变暗，打开完再变亮。
                 // 防连点由 openConversation / 改会话流程开头的 guard 负责，视觉上不动列表。
                 .accessibilityValue(row.isPinned == true ? "已置顶" : "")
                 .anchorPreference(key: DYMessageRowBoundsKey.self, value: .bounds) {
                     row.isPinned == true ? [row.id: $0] : [:]
                 }
-                // 只保留左滑：右滑会跟左缘右滑返回上一层冲突（老板定），置顶并入左滑菜单
+                // 只保留左滑：右滑会跟左缘右滑返回上一层冲突，置顶并入左滑菜单
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     Button("删除", systemImage: "trash", role: .destructive) { deletingConversation = row }
                     Button("不显示", systemImage: "eye.slash") {
@@ -1224,7 +1280,7 @@ struct DYMessagesScreen: View {
             }
             // Hidden rows still belong to the official list; keep pagination available
             // even when every loaded friend conversation is hidden locally.
-            if !conversations.isEmpty {
+            if !conversations.isEmpty, !DYNativeChat.enabled {
                 Group {
                     if loadingMoreConversations {
                         HStack(spacing: 8) { ProgressView(); Text("正在加载更早的会话…") }
@@ -1319,6 +1375,7 @@ struct DYMessagesScreen: View {
     /// 网页会话列表是虚拟列表，只渲染可视区：必须边滚边读，一次滚 0.8 屏只能读到下一屏。
     /// 粉丝私信多的账号，前面一大段全被归进「陌生人消息」，好友会话排在后面——以前按钮只滚一屏，看着像加载不出来。
     private func loadMoreConversations(minNewFriends: Int, maxSteps: Int = 60) async {
+        if DYNativeChat.enabled { conversationsExhausted = true; return }
         guard !loadingMoreConversations, openingChat == nil, changingConversation == nil,
               !navigation.isChat, let web = chatModel.web else { return }
         let account = cache.accountScope
@@ -1350,11 +1407,18 @@ struct DYMessagesScreen: View {
     }
 
     private func readConversations() async {
-        guard let web = chatModel.web else { return }
         let account = DYMessageCache.shared.accountScope
         guard !account.isEmpty else { return }
-        // 读取与合并都交给 DYConversationSync：后台预热和消息页用的是同一套逻辑
-        let outcome = await DYConversationSync.read(web: web, account: account)
+        let outcome: DYConversationSync.Outcome
+        if DYNativeChat.enabled {
+            // 原生：imapi 直接拉全部会话 + 头像昵称，不等私信网页、不用往下翻
+            // 一次完整同步 1~2 秒（会话多时要翻 4 页），列表页 15 秒刷一次足够；新消息由聊天页自己 2~5 秒轮询
+            outcome = await DYNativeConversationSync.read(account: account, bridge: bridge, minInterval: 15)
+        } else {
+            guard let web = chatModel.web else { return }
+            // 读取与合并都交给 DYConversationSync：后台预热和消息页用的是同一套逻辑
+            outcome = await DYConversationSync.read(web: web, account: account)
+        }
         guard DYMessageCache.shared.accountScope == account else { return }
         if let status = outcome.status { chatStatus = status }
         if !outcome.rows.isEmpty {
@@ -1369,7 +1433,91 @@ struct DYMessagesScreen: View {
         }
     }
 
+    #if DEBUG
+    private static var debugSent = false
+    #endif
+
+    /// 聊天里点分享的视频 → 原生播放器
+    private func openSharedVideo(_ id: String) {
+        Task { @MainActor in
+            do {
+                let item = try await bridge.awemeDetail(id)
+                videoPlay = DYMessagePlay(item: item)
+                DYLiveModel.log("DDMSGVIDEO jump \(id) via=native kind=\(item.images.isEmpty ? "video" : "gallery\(item.images.count)")")
+            } catch {
+                DYLiveModel.log("DDMSGVIDEO detail fail \(id): \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// 原生聊天：点下立刻进聊天、先铺本地缓存的消息再拉最新。
+    /// 私信网页在后台切到这条会话（只为接上输入框发送），完全不挡界面：返回、切分类随时可点，离开就取消。
+    private func openConversationNative(_ row: DYConversationRow) async {
+        composerAttach?.cancel()
+        cache.selectedChat = row
+        chatDOMReady = true
+        chatPlaceholder = nil
+        navigation.openChat(row.id, from: nil)
+        composerAttachFailed = nil
+        composerAttach = Task { await attachComposer(row) }
+        await nativeChat.open(row.id)
+    }
+
+    /// 后台把私信网页切到这条会话并接上原生输入框；页面没准备好就重载一次私信页再试
+    private func attachComposer(_ row: DYConversationRow) async {
+        guard let web = chatModel.web, !row.stranger else { return }
+        let started = Date()
+        var result = await DYChatOpener.open(row, web: web)
+        if case .notReady = result, !Task.isCancelled, navigation.chatID == row.id {
+            let diag = (try? await web.evaluateJavaScript(#"location.pathname + ' items=' + document.querySelectorAll('[data-e2e="conversation-item"]').length + ' store=' + (window.conversationStore ? (window.conversationStore.conversationMap?.size ?? -1) : 'none') + ' ready=' + document.readyState + ' title=' + document.title.slice(0,20) + ' txt=' + JSON.stringify((document.body?.innerText || '').slice(0,60)) + ' scripts=' + document.scripts.length + ' vmok=' + !!window.__VMOK__ + ' pcim=' + Object.keys(window).some(k => k.startsWith('@pc-im')) + ' frozen=' + !!window.__ddFrozen + ' w=' + innerWidth + 'x' + innerHeight"#)) as? String ?? "-"
+            // 私信程序为什么没起来：只记资源加载结果（地址路径、状态、大小）、cookie 名字（不含值）、页面报错
+            let res = (try? await web.evaluateJavaScript(#"""
+            JSON.stringify({
+              res: performance.getEntriesByType('resource').filter(e => /pcim|vmok|imapi|im\/|social/.test(e.name)).slice(-25).map(e => {
+                const u = new URL(e.name); return u.host.split('.')[0] + u.pathname.slice(-48) + ' s=' + (e.responseStatus ?? '?') + ' b=' + e.transferSize + ' ms=' + Math.round(e.duration);
+              }),
+              ck: document.cookie.split(';').map(c => c.split('=')[0].trim()).filter(Boolean).sort().join(','),
+              err: (window.__ddErrs || []).slice(-8),
+              ls: Object.keys(localStorage).filter(k => /im|chat|login|user/i.test(k)).slice(0, 20).join(',')
+            })
+            """#)) as? String ?? "-"
+            DYLiveModel.log("DDNATIVECHAT webdiag \(res)")
+            // 后台私信网页长什么样：截一张存到本机 Documents（只在本机，供排查）
+            if let img = try? await web.takeSnapshot(configuration: nil), let png = img.pngData() {
+                try? png.write(to: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("ddchatweb.png"))
+            }
+            DYLiveModel.log("DDNATIVECHAT attach notReady \(diag) → reload chat page")
+            web.load(URLRequest(url: URL(string: "https://www.douyin.com/chat")!))
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled, navigation.chatID == row.id else { return }
+            result = await DYChatOpener.open(row, web: web)
+        }
+        guard !Task.isCancelled, navigation.chatID == row.id else { return }
+        if case .opened = result {
+            composer.setAccountScope(cache.accountScope)
+            await composer.refresh(web: web, id: row.id)
+            #if DEBUG
+            // 回归：DOUDUO_CHATSEND=<文字> → 进会话后填进原生输入框并走正常发送（同手点「发送」）
+            if let t = ProcessInfo.processInfo.environment["DOUDUO_CHATSEND"], !t.isEmpty, !Self.debugSent {
+                Self.debugSent = true
+                try? await Task.sleep(for: .seconds(2))
+                composer.edit(text: t, selection: NSRange(location: (t as NSString).length, length: 0))
+                try? await Task.sleep(for: .milliseconds(300))
+                await composer.perform(.send)
+                DYLiveModel.log("DDNATIVECHAT debug-send done err=\(composer.error ?? "-")")
+            }
+            #endif
+        }
+        if !composer.isConnected(to: row.id) { composerAttachFailed = row.id }
+        DYLiveModel.log("DDNATIVECHAT attach composer=\(composer.isConnected(to: row.id)) web=\(result) ms=\(Int(Date().timeIntervalSince(started) * 1000))")
+    }
+
     private func openConversation(_ row: DYConversationRow) async {
+        if DYNativeChat.enabled, row.id.hasPrefix("conversation:") {
+            guard openingChat == nil, changingConversation == nil, !composer.working else { return }
+            await openConversationNative(row)
+            return
+        }
         guard openingChat == nil, changingConversation == nil else {
             DYLiveModel.log("DDCHAT open skip busy opening=\(openingChat ?? "-") changing=\(changingConversation ?? "-")"); return
         }
@@ -1383,7 +1531,6 @@ struct DYMessagesScreen: View {
             return
         }
         // 乐观跳转：点下就进聊天界面（原生表头 + 转圈），DOM 切换在后台完成。
-        // 以前要等网页 DOM 切完才跳，那段时间就是老板说的「点了要等很久」。
         chatDOMReady = false
         chatPlaceholder = snapshotKey(for: row.id, web: web).flatMap { DYChatSnapshotCache.shared.image(for: $0) }
         lastOpenUsedSnapshot = chatPlaceholder != nil
@@ -1575,10 +1722,28 @@ struct DYMessagesScreen: View {
                 .padding(.bottom, chatKeyboardOverlap)
                 // 网页是 UIView，跟着键盘动画逐帧改高度会逐帧重排（输入/收起发卡）。这里直接改，不参与动画。
                 .animation(nil, value: chatKeyboardOverlap)
-                .opacity(chatDOMReady ? 1 : 0)
+                // 原生聊天：网页只在后台承载输入框（发送用），不显示、不接触摸
+                .opacity(DYNativeChat.enabled ? 0.001 : (chatDOMReady ? 1 : 0))
+                .allowsHitTesting(!DYNativeChat.enabled)
+                .accessibilityHidden(DYNativeChat.enabled)
                 .accessibilityIdentifier("douyin.messages.chat.detail")
                 .accessibilityValue(lastOpenUsedSnapshot ? "snapshot" : "fresh")
-            if !chatDOMReady, navigation.isChat {
+            if DYNativeChat.enabled, navigation.isChat, let row = selectedChat {
+                Color.ddMessageChatBackground
+                DYNativeChatView(model: nativeChat, row: row,
+                    topInset: messageTopInset + 72,
+                    bottomInset: max(composerBarHeight, composer.height) + composer.bottomInset + 12 + chatKeyboardOverlap,
+                    onVideo: { id in openSharedVideo(id) },
+                    onPhoto: { urls, i in photo = DYPhotoViewerTarget(urls: urls, start: i) },
+                    onPhotoData: { img in
+                        if let d = img.jpegData(compressionQuality: 0.95) {
+                            photo = DYPhotoViewerTarget(urls: [URL(string: "about:blank")!], start: 0, fallbacks: [d])
+                        }
+                    },
+                    onProfile: row.kind == 1 && !(row.sec ?? "").isEmpty
+                        ? { chatAuthor = .init(name: row.name, avatar: row.avatar, secUid: row.sec) } : nil)
+            }
+            if !DYNativeChat.enabled, !chatDOMReady, navigation.isChat {
                 // 打开会话期间：有上次的聊天画面就直接铺上（像微信，点进去立刻有内容），
                 // 没有才用聊天室底色 + 转圈；都不露网页的会话列表
                 ZStack(alignment: .topLeading) {
@@ -1606,8 +1771,29 @@ struct DYMessagesScreen: View {
             }
         }
         .overlay(alignment: .bottom) {
+            if DYNativeChat.enabled, navigation.isChat, !composer.isConnected(to: navigation.chatID) {
+                Group {
+                    if let id = navigation.chatID, composerAttachFailed == id, let row = cache.selectedChat, row.id == id {
+                        Button {
+                            composerAttachFailed = nil
+                            composerAttach?.cancel()
+                            composerAttach = Task { await attachComposer(row) }
+                        } label: {
+                            Label("输入框没连上，点此重试", systemImage: "arrow.clockwise").font(.footnote)
+                        }
+                        .accessibilityIdentifier("douyin.messages.composer.retry")
+                    } else {
+                        HStack(spacing: 8) { ProgressView(); Text("输入框连接中…").font(.footnote).foregroundStyle(.secondary) }
+                    }
+                }
+                    .padding(.horizontal, 16).padding(.vertical, 12)
+                    .glassEffect(.regular, in: .capsule)
+                    .padding(.bottom, composer.bottomInset + chatKeyboardOverlap)
+                    .accessibilityIdentifier("douyin.messages.composer.connecting")
+            }
             if composer.isConnected(to: navigation.chatID) {
                 DYChatComposer(model: composer, active: navigation.isChat && openingChat == nil)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerBarHeight = $0 }
                     .padding(.horizontal, 16).padding(.bottom, composer.bottomInset + chatKeyboardOverlap)
             }
         }
@@ -1724,7 +1910,7 @@ struct DYMessagesScreen: View {
             List {
                 Group {
                     friendStrip
-                    if #unavailable(iOS 27.1) { categoryStrip }
+                    if #unavailable(iOS 27.1) { categoryStrip } else if isClassicChrome { DYHorizontalBarOnly { categoryStrip } }
                     conversationRows
                     if let error, recent.isEmpty {
                         VStack(spacing: 10) {
@@ -1946,7 +2132,7 @@ struct DYMessagesScreen: View {
             conversations = cache.snapshot.conversations.sorted(by: DYConversationRow.byTimeDesc)
         }
         recent = cache.page(700)?.items ?? []
-        // 进信息页的首屏成本：缓存直出花多久（老板要求「打开就不重新加载」）
+        // 进信息页的首屏成本：缓存直出花多久
         DYLiveModel.log("DDMSGROOT cached_ms=\(Int(Date().timeIntervalSince(t0) * 1000)) prepare_ms=\(tPrep) chats=\(conversations.count) recent=\(recent.count)")
         #if DEBUG
         if DYMessageFixture.enabled { return }
@@ -2011,7 +2197,7 @@ struct DYNoticeListScreen: View {
     let isActive: Bool
     let embedded: Bool
     /// 嵌在信息页右侧时外层整页忽略了顶部安全区：标题行要让开状态栏，否则「全部互动」下拉落在系统导航栏底下，点不到
-    /// （老板 2026-11-22：展开大屏竖屏点不了）。跟左侧「消息」标题同一个值，两边顶部对齐。
+    /// 。跟左侧「消息」标题同一个值，两边顶部对齐。
     var topInset: CGFloat = 0
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
@@ -2239,7 +2425,6 @@ struct DYNoticeListScreen: View {
     }
 
     private func startReply(_ n: DYNotice) {
-        // 老板 11-19：通知里直接回复屡次「显示成功却看不到」，评论区里回复一直正常。
         // 有视频和评论 id 的，一律打开那条视频的评论区并进入「回复 @它」，用评论区同一套发送。
         if n.commentFocus != nil {
             DYLiveModel.log("DDNOTICEREPLY via=comment-panel")
@@ -2533,7 +2718,6 @@ struct DYNoticeListScreen: View {
                 } label: {
                     Label(open ? "收起" : "展开", systemImage: open ? "chevron.up" : "chevron.down")
                         .labelStyle(.titleAndIcon)
-                        // 老板 11-23：「展开」常点不到——按钮上下各留 10pt 可点区域，和正文/下一条拉开
                         .padding(.vertical, 10).padding(.trailing, 8)
                         .contentShape(Rectangle())
                 }
@@ -2646,7 +2830,6 @@ enum DYChatOpener {
     enum Result { case opened, notReady, notFound }
 
     /// 等聊天网页「不再动」：消息列表高度、输入框位置连续 3 帧不变才算稳（最多 ~700ms）。
-    /// 揭开前调用——以前一切换就揭开，老板看到的是网页边渲染边挪输入框、挪消息。
     /// 返回 (采样次数, 毫秒)。
     static func settle(_ web: WKWebView) async -> (frames: Int, ms: Int) {
         let js = #"""
@@ -2714,6 +2897,18 @@ enum DYChatOpener {
             if !web.isLoading, let n = (try? await web.evaluateJavaScript(probe)) as? NSNumber, n.intValue > 0 { return true }
             do { try await Task.sleep(for: .milliseconds(50)) } catch { return false }
             waited += 50
+        }
+        return false
+    }
+
+    /// 网页私信 IM 就绪：会话行已渲染，或者网页 IM 的会话仓库已有会话
+    static func waitForIM(_ web: WKWebView, timeoutMS: Int = 12000) async -> Bool {
+        let probe = "(document.querySelectorAll('[data-e2e=\"conversation-item\"]').length || (window.conversationStore?.conversationMap?.size || 0))"
+        var waited = 0
+        while waited < timeoutMS, !Task.isCancelled {
+            if !web.isLoading, let n = (try? await web.evaluateJavaScript(probe)) as? NSNumber, n.intValue > 0 { return true }
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return false }
+            waited += 100
         }
         return false
     }
@@ -2914,7 +3109,10 @@ enum DYChatOpener {
             await collapseStranger(web)
         }
         let s1 = Date()
-        guard await waitFor(web, scope + "[data-e2e=\"conversation-item\"]") else { return .notReady }
+        let ready = DYNativeChat.enabled && !row.stranger
+            ? await waitForIM(web)
+            : await waitFor(web, scope + "[data-e2e=\"conversation-item\"]")
+        guard ready else { return .notReady }
         let s2 = Date()
         defer {
             lastSteps = "collapse=\(Int(s1.timeIntervalSince(s0)*1000)) wait=\(Int(s2.timeIntervalSince(s1)*1000)) js=\(Int(Date().timeIntervalSince(s2)*1000)) loading=\(web.isLoading)"
@@ -2955,9 +3153,19 @@ enum DYChatOpener {
               }
             }
           }
-          if (!row) return 'miss';
           window.__ddOpenT = performance.now();
-          row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+          if (!row) {
+            // 虚拟列表 / 列表没渲染：走网页 IM 的会话仓库切换（与点击会话行同一个入口）
+            const store = window.conversationStore;
+            const cid = id.startsWith('conversation:') ? id.slice('conversation:'.length) : '';
+            const conv = cid && store && (store.conversationMap?.get?.(cid) || store.strangerConversationMap?.get?.(cid));
+            if (!conv || typeof store.setCurConversation !== 'function') return 'miss';
+            store.setCurConversation(conv, 'click_conversation');
+            for (let i = 0; i < 40 && !document.querySelector('[class*="messageMsgInputinputRow"] [contenteditable]'); i++) await new Promise(r => setTimeout(r, 100));
+            if (!document.querySelector('[class*="messageMsgInputinputRow"] [contenteditable]')) return 'miss';
+          } else {
+            row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+          }
           let style = document.getElementById('dd-chat-only');
           if (!style) { style = document.createElement('style'); style.id = 'dd-chat-only'; document.head.append(style); }
           style.textContent = appearanceCSS;
@@ -3015,7 +3223,7 @@ enum DYChatOpener {
     """#
 
     static func collapseStranger(_ web: WKWebView) async {
-        // 实测（2026-11-16 03:21 起）：陌生人面板的表头一直在，收起后也不消失，
+        // 实测：陌生人面板的表头一直在，收起后也不消失
         // 原来每次进聊天都要等满 20×25ms 才放弃 → 每次多卡 ~600ms。
         // 主列表行在就直接跳过；需要收起时最多等 150ms。
         if (try? await web.evaluateJavaScript(mainListReadyJS)) as? Bool == true { return }
@@ -3338,11 +3546,10 @@ struct DYForwardScreen: View {
             NavigationStack {
                 VStack(spacing: 0) {
                 // 自己画的搜索框（不用 .searchable）：转发面板是全屏层里再弹的表单，后面还挂着隐藏网页，
-                // 系统搜索栏在这里点了不出键盘（老板 11-23）。整条可点，点了直接给输入框焦点。
+                // 系统搜索栏在这里点了不出键盘。整条可点，点了直接给输入框焦点。
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.themeTextSecondary)
                     // UIKit 输入框：打开就自己要焦点弹键盘（SwiftUI TextField 在这层叠的弹窗里点了没反应，
-                    // 日志里一次焦点变化都没有——老板 11-23 两次反馈）
                     DYForwardSearchField(text: $query, autoFocus: true)
                         .frame(maxWidth: .infinity)
                         .accessibilityIdentifier("douyin.forward.search.field")
@@ -3576,6 +3783,10 @@ struct DYForwardOfficialScreen: View {
         loading = !cache.hasContactsSnapshot
         message = cache.hasContactsSnapshot ? "已恢复朋友缓存，后台同步变化" : "正在加载分享联系人…"
         DYLiveModel.log("DDPEOPLE restore contacts=\(contacts.count) warm=\(retainedWeb != nil)")
+        if nativeOnly, DYNativeChat.enabled, !layoutFixture {
+            refreshNativeContacts(scope: scope)
+            return
+        }
         if let web, !sending {
             // 官网没有好友变更游标：温上下文仅本地差异扫描，最多每5分钟后台校准一次来源快照。
             if lastRemoteRefresh.map({ Date().timeIntervalSince($0) >= 300 }) ?? true { web.reload() }
@@ -3585,6 +3796,54 @@ struct DYForwardOfficialScreen: View {
     private struct Snapshot: Decodable {
         let state: String; let items: [DYForwardContact]
         let isDelta: Bool?; let removed: [String]?; let revision: String?
+    }
+    private var nativeLoad: Task<Void, Never>?
+    private var nativeConversationIDs: [String: String] = [:]
+    private func refreshNativeContacts(scope: String) {
+        nativeLoad?.cancel()
+        nativeLoad = Task { [weak self] in
+            let t0 = Date()
+            do {
+                let all = try await DYNativeIM.shared.loadConversations(maxPages: 10)
+                guard let self, !Task.isCancelled, self.accountScope == scope else { return }
+                let list = all.filter { !$0.hiddenInMainList && ($0.type == 1 || $0.type == 2) && !$0.onlySystem }
+                    .sorted { ($0.last?.createdMS ?? 0) > ($1.last?.createdMS ?? 0) }
+                var users: [String: DYIMUser] = [:]
+                if let bridge = DouyinBridge.primary {
+                    users = await DYNativeIM.shared.users(list.filter { $0.type == 1 }.map { ($0.peerUID, $0.peerSec) }, bridge: bridge)
+                } else {
+                    for c in list where c.type == 1 { if let u = DYNativeIM.shared.cachedUser(uid: c.peerUID) { users[String(c.peerUID)] = u } }
+                }
+                guard !Task.isCancelled, self.accountScope == scope else { return }
+                var ids: [String: String] = [:]
+                let rows: [DYForwardContact] = list.compactMap { c in
+                    let u = users[String(c.peerUID)]
+                    let name = c.type == 1 ? (u?.name ?? "") : (c.name.isEmpty ? "群聊" : c.name)
+                    guard !name.isEmpty else { return nil }
+                    let id = "\(c.type)|" + (c.type == 1 ? String(c.peerUID) : c.id)
+                    ids[id] = c.id
+                    return DYForwardContact(id: id, name: name, avatar: c.type == 1 ? u?.avatar : (c.avatar.isEmpty ? nil : c.avatar),
+                                            kind: c.type, secUid: c.type == 1 ? (c.peerSec.isEmpty ? u?.sec : c.peerSec) : nil)
+                }
+                self.nativeConversationIDs = ids
+                let cache = DYPeopleCache.shared
+                cache.mergeContacts(rows, scope: scope, complete: true)
+                self.contacts = rows
+                self.loading = false; self.loginRequired = false
+                if !self.sending { self.message = rows.isEmpty ? "还没有可转发的私信朋友" : "选择朋友转发当前作品" }
+                DYLiveModel.log("DDFORWARD native-list n=\(rows.count) convs=\(all.count) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
+            } catch {
+                guard let self, !Task.isCancelled, self.accountScope == scope else { return }
+                self.loading = false
+                if case DYIMError.noLogin = error {
+                    self.loginRequired = true
+                    self.message = "请先登录抖音，再选择朋友"
+                } else {
+                    self.message = self.contacts.isEmpty ? "朋友列表加载失败，请稍后重试" : "已显示朋友缓存"
+                }
+                DYLiveModel.log("DDFORWARD native-list fail \(error.localizedDescription)")
+            }
+        }
     }
     func send(to contact: DYForwardContact, itemURL: URL, note: String = "") async -> DYForwardReceipt? {
         #if DEBUG && targetEnvironment(simulator)
@@ -3688,7 +3947,10 @@ struct DYForwardOfficialScreen: View {
         navigationGeneration = UUID(); readyForSend = false; bridgeFailed = false; opening?.cancel()
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard webView.url?.lastPathComponent == expectedID else { return }
+        guard webView.url?.lastPathComponent == expectedID else {
+            DYLiveModel.log("DDFORWARD finish-mismatch url=\(webView.url?.path ?? "-") expected=\(expectedID.suffix(6))")
+            return
+        }
         lastRemoteRefresh = Date(); openPanel()
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { fail() }
@@ -3696,6 +3958,7 @@ struct DYForwardOfficialScreen: View {
         if (error as NSError).code != NSURLErrorCancelled { fail() }
     }
     private func fail() {
+        DYLiveModel.log("DDFORWARD web-fail url=\(web?.url?.path ?? "-")")
         readyForSend = false; bridgeFailed = true; loading = false
         message = contacts.isEmpty ? "官网加载失败，请关闭后重试" : "已显示朋友缓存，后台同步暂时失败"
     }
@@ -3708,6 +3971,42 @@ struct DYForwardOfficialScreen: View {
             loading = false
         } else { openPanel() }
     }
+    private var captchaAsked = false
+    private func onCaptchaPage() async -> Bool {
+        guard let web else { return false }
+        let title = (try? await web.evaluateJavaScript("document.title") as? String) ?? ""
+        return title.contains("验证码")
+    }
+    private func passCaptcha(generation: UUID, account: String, work: String) async {
+        guard let url = web?.url, !captchaAsked else {
+            loading = false; readyForSend = false; bridgeFailed = true
+            message = "抖音要求安全验证，请稍后再试"
+            DYLiveModel.log("DDFORWARD captcha skip asked=\(captchaAsked)")
+            return
+        }
+        captchaAsked = true
+        message = "抖音要求先完成安全验证"
+        DYLiveModel.log("DDFORWARD captcha present")
+        var lastReload = Date()
+        let ok = await DYCaptchaPage.run(url: url, reason: "读取转发朋友", probe: { [weak self] in
+            guard let self, let web = self.web else { return false }
+            if await self.onCaptchaPage() {
+                if !web.isLoading, Date().timeIntervalSince(lastReload) > 8 { lastReload = Date(); web.reload() }
+                return false
+            }
+            let n = (try? await web.evaluateJavaScript("document.querySelectorAll('[data-e2e]').length") as? Int) ?? 0
+            return n > 0
+        })
+        DYLiveModel.log("DDFORWARD captcha ok=\(ok)")
+        guard navigationGeneration == generation, accountScope == account, expectedID == work else { return }
+        if ok {
+            if await onCaptchaPage() { web?.reload() }
+            openPanel()
+        } else {
+            loading = false; readyForSend = false; bridgeFailed = true
+            message = "需要先完成抖音安全验证才能读取朋友"
+        }
+    }
     private func openPanel() {
         opening?.cancel()
         guard !fullPage else { return }
@@ -3715,27 +4014,50 @@ struct DYForwardOfficialScreen: View {
         loginRequired = false; bridgeFailed = false
         if !sending { message = nativeOnly && !contacts.isEmpty ? "已显示朋友缓存，后台同步变化" : nativeOnly ? "正在加载分享联系人…" : "正在打开抖音官方分享面板…" }
         let generation = navigationGeneration, account = accountScope, work = expectedID
+        DYLiveModel.log("DDFORWARD open-start work=\(work.suffix(6)) web=\(web != nil) inWindow=\(web?.window != nil) url=\(web?.url?.path ?? "-") scope=\(account.isEmpty ? "empty" : "ok") cache=\(DYPeopleCache.shared.scope == account)")
         opening = Task { [weak self] in
-            for _ in 0..<80 {
+            var lastState = ""
+            for round in 0..<80 {
                 guard !Task.isCancelled, let self, let web = self.web,
-                      self.navigationGeneration == generation, self.accountScope == account, self.expectedID == work else { return }
-                if let raw = try? await web.evaluateJavaScript(Self.openPanelJS) as? String,
+                      self.navigationGeneration == generation, self.accountScope == account, self.expectedID == work else {
+                    DYLiveModel.log("DDFORWARD open-abort round=\(round) cancelled=\(Task.isCancelled) web=\(self?.web != nil) gen=\(self?.navigationGeneration == generation) scope=\(self?.accountScope == account) work=\(self?.expectedID == work)")
+                    return
+                }
+                let t0 = CACurrentMediaTime()
+                let raw = try? await web.evaluateJavaScript(Self.openPanelJS) as? String
+                let ms = Int((CACurrentMediaTime() - t0) * 1000)
+                let state = raw.flatMap { $0.data(using: .utf8) }.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: String] }?["state"] ?? "nil"
+                if state != lastState || ms > 1500 {
+                    DYLiveModel.log("DDFORWARD open-state round=\(round) state=\(state) jsMs=\(ms) url=\(web.url?.path ?? "-") inWindow=\(web.window != nil)")
+                    lastState = state
+                }
+                if state != "ready", state != "login", round % 3 == 2, await self.onCaptchaPage() {
+                    await self.passCaptcha(generation: generation, account: account, work: work)
+                    return
+                }
+                if let raw,
                    let data = raw.data(using: .utf8),
                    let response = try? JSONSerialization.jsonObject(with: data) as? [String: String],
                    let state = response["state"], state == "ready" || state == "login" {
                     guard !Task.isCancelled, self.navigationGeneration == generation, self.accountScope == account, self.expectedID == work else { return }
                     if self.nativeOnly {
                         if state == "login" {
+                            DYLiveModel.log("DDFORWARD native login-required")
                             self.readyForSend = false; self.loginRequired = true; self.loading = false
                             self.message = self.contacts.isEmpty ? "登录抖音后显示可转发的朋友" : "已显示朋友缓存，登录抖音后可转发"
                             return
                         }
-                        if let json = try? await web.callAsyncJavaScript("return JSON.stringify(window.__ddNativeForward.read(expected, true));", arguments: ["expected": work], contentWorld: .page) as? String,
-                           let bytes = json.data(using: .utf8), let snapshot = try? JSONDecoder().decode(Snapshot.self, from: bytes),
+                        let json = try? await web.callAsyncJavaScript("return JSON.stringify(window.__ddNativeForward.read(expected, true));", arguments: ["expected": work], contentWorld: .page) as? String
+                        let parsed = json.flatMap { $0.data(using: .utf8) }.flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
+                        if parsed?.state != lastState {
+                            DYLiveModel.log("DDFORWARD read state=\(parsed?.state ?? (json == nil ? "js-nil" : "decode-fail")) items=\(parsed?.items.count ?? -1)")
+                            lastState = parsed?.state ?? "nil"
+                        }
+                        if let snapshot = parsed,
                            snapshot.state == "ready" || snapshot.state == "empty" {
                             guard !Task.isCancelled, self.navigationGeneration == generation, self.accountScope == account, self.expectedID == work else { return }
                             let cache = DYPeopleCache.shared
-                            guard cache.scope == account else { return }
+                            guard cache.scope == account else { DYLiveModel.log("DDFORWARD drop scope-mismatch"); return }
                             if snapshot.isDelta == true, let removed = snapshot.removed, !removed.isEmpty {
                                 let deleted = Set(removed)
                                 cache.mergeContacts(cache.contacts.filter { !deleted.contains($0.id) } + snapshot.items, scope: account, complete: true)
@@ -3748,6 +4070,7 @@ struct DYForwardOfficialScreen: View {
                             if let revision = snapshot.revision {
                                 _ = try? await web.callAsyncJavaScript("return window.__ddNativeForward.ack(revision);", arguments: ["revision": revision], contentWorld: .page)
                             }
+                            self.captchaAsked = false
                             DYLiveModel.log("DDFORWARD native-contacts=\(self.contacts.count) changed=\(snapshot.items.count) removed=\(snapshot.removed?.count ?? 0)")
                             return
                         }
@@ -3761,6 +4084,9 @@ struct DYForwardOfficialScreen: View {
                 try? await Task.sleep(for: .milliseconds(350))
             }
             guard !Task.isCancelled, let self, self.navigationGeneration == generation, self.accountScope == account, self.expectedID == work else { return }
+            if let diag2 = try? await self.web?.evaluateJavaScript("JSON.stringify({ready:document.readyState,title:document.title.slice(0,30),n:document.querySelectorAll('[data-e2e]').length,scripts:document.scripts.length,bodyLen:document.body?document.body.innerHTML.length:-1,text:document.body?document.body.innerText.slice(0,120):'',vw:innerWidth,vh:innerHeight,vis:document.visibilityState})") as? String {
+                DYLiveModel.log("DDFORWARD page=\(diag2) webFrame=\(Int(self.web?.frame.width ?? -1))x\(Int(self.web?.frame.height ?? -1)) inWindow=\(self.web?.window != nil) loading=\(self.web?.isLoading ?? false)")
+            }
             if let diag = try? await self.web?.evaluateJavaScript("JSON.stringify({path:location.pathname,entries:[...document.querySelectorAll('[data-e2e]')].map(e=>e.getAttribute('data-e2e')).filter(s=>/share/.test(s)),props:(()=>{const e=document.querySelector('[data-e2e=video-player-share]');const k=e&&Object.keys(e).find(k=>k.startsWith('__reactProps'));return k?Object.keys(e[k]):[]})(),panel:!!document.querySelector('[data-e2e=video-share-container]')})") as? String {
                 DYLiveModel.log("DDFORWARD diag=\(diag)")
             }
@@ -4200,5 +4526,23 @@ private extension UIView {
         if isFirstResponder { return String(describing: type(of: self)) }
         for sub in subviews { if let n = sub.dyFirstResponderName { return n } }
         return nil
+    }
+}
+
+@available(iOS 27.1, *)
+private struct DYVerticalBarOnly<Content: View>: View {
+    @Environment(\.toolbarVerticalEdge) private var edge
+    @ViewBuilder var content: () -> Content
+    var body: some View {
+        if edge != nil { content() }
+    }
+}
+
+@available(iOS 27.1, *)
+private struct DYHorizontalBarOnly<Content: View>: View {
+    @Environment(\.toolbarVerticalEdge) private var edge
+    @ViewBuilder var content: () -> Content
+    var body: some View {
+        if edge == nil { content() }
     }
 }

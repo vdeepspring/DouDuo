@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// 竖屏半折叠（桌面姿态）下半屏：评论 ⇄ 触控板（老板 11-24，照 GuoDuo 操作台）。
+// 竖屏半折叠（桌面姿态）下半屏：评论 ⇄ 触控板。
 // - 划到视频先是评论；评论区 4 秒没人碰（没在打字）就淡成触控板，之后一直保持，换视频也不闪回评论
 // - 触控板：纯黑底 + 上方画面的桌面倒影（DYDeskLight，由评论区那层投过来）+ 四角取景框，弹幕从视频挪到这里飘
 // - 单击：回到评论（再 4 秒没动又变回触控板）
@@ -176,7 +176,7 @@ struct DYTouchpadPane: View {
 private struct DYTouchpadDanmakuLayer: View {
     let items: [DYDanmaku]
     let clock: DYDanmakuClock
-    @AppStorage(DYDanmakuPolicy.deduplicateKey) private var deduplicate = true
+    private let deduplicate = DYDanmakuPolicy.deduplicate
     @AppStorage(DYDanmakuPolicy.densityKey) private var densityRaw = DYDanmakuPolicy.Density.standard.rawValue
     var body: some View {
         GeometryReader { g in
@@ -216,7 +216,7 @@ struct DYCornerBrackets: View {
 
 /// 只「听」触摸、不拦截：评论区里手指按下 / 移动就回调（记「最后一次碰」的时刻）。挂在 window 上按自身范围过滤。
 /// ⚠️ 不能记「按着 / 抬起」这种开关状态：评论区换视频、折叠角度变化时会被重建，按着的那根手指的抬起事件就丢了，
-/// 开关卡在「按着」→ 触控板再也不出来（老板 11-24 实测：第二版装上后「都不会进入触控板模式了」）。
+/// 开关卡在「按着」→ 触控板再也不出来。
 struct DYTouchSniffer: UIViewRepresentable {
     var onTouch: () -> Void
     func makeUIView(context: Context) -> SnifferView {

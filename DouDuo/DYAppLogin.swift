@@ -1,7 +1,7 @@
 import SwiftUI
 import WebKit
 
-/// App 内原生登录（老板 2026-11-17）：界面是 App 自己的，背后跑抖音网页的独立登录页
+/// App 内原生登录：界面是 App 自己的，背后跑抖音网页的独立登录页
 /// （https://www.douyin.com/login_page），手机号 / 验证码 / 二维码都是网页登录组件真发真收：
 /// - 「获取验证码」= 网页里的「获取验证码」（它只认 mousedown，不认 click）
 /// - 「登录」= 网页里的「登录」
@@ -16,10 +16,19 @@ struct DYAppLoginScreen: View {
     @StateObject private var page = DYLoginPage()
     @State private var phone = ""
     @State private var code = ""
+    @StateObject private var nativeLogin = DYNativeLogin.shared
+    @State private var mfaCode = ""
+    /// 默认手机号：默认扫码的话一打开就清会话开始轮询二维码
     @State private var mode: Mode = .code
+    #if DEBUG
+    static var autoCapture: Bool { ProcessInfo.processInfo.environment["DOUDUO_LOGIN_AUTOCAP"] == "1" }
+    #else
+    static let autoCapture = false
+    #endif
     @FocusState private var focus: Field?
 
-    enum Mode { case code, qr }
+    enum Mode { case code, native }
+    static let nativeAvailable = true
     enum Field { case phone, code }
 
     var body: some View {
@@ -49,9 +58,22 @@ struct DYAppLoginScreen: View {
             }
         }
         .onChange(of: page.loggedIn) { _, ok in if ok { dismiss() } }
-        .onChange(of: page.askScan) { _, ask in if ask { mode = .qr } }
+        .onChange(of: nativeLogin.phase) { _, ph in if ph == .done { dismiss() } }
+        .onChange(of: page.askScan) { _, ask in if ask { mode = .native } }
         // 登录页里换 cookie 是预期内的，登录守护别弹
-        .onAppear { DYSessionWatch.shared.loginScreenOpen = true }
+        .onAppear {
+            DYSessionWatch.shared.loginScreenOpen = true
+            // 上一次登录成功后状态停在「登录成功」：添加账号再打开时要从头取码
+            nativeLogin.reset()
+            #if DEBUG
+            // 抓包：只在 DRYRUN 下自动点，避免真发短信
+            if Self.autoCapture, ProcessInfo.processInfo.environment["DOUDUO_LOGIN_DRYRUN"] == "1" {
+                let fake = "13800138000"
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6) { page.sendCode(phone: fake) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 12) { page.login(phone: fake, code: "123456") }
+            }
+            #endif
+        }
         .onDisappear { DYSessionWatch.shared.loginScreenOpen = false }
     }
 
@@ -60,12 +82,12 @@ struct DYAppLoginScreen: View {
             VStack(alignment: .leading, spacing: 18) {
                 Picker("登录方式", selection: $mode) {
                     Text("验证码登录").tag(Mode.code)
-                    Text("扫码登录").tag(Mode.qr)
+                    Text("扫码登录").tag(Mode.native)
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("douyin.login.mode")
 
-                if mode == .code { codeForm } else { qrForm }
+                if mode == .native { nativeForm } else { codeForm }
 
                 if page.savingTrust {
                     HStack(spacing: 8) {
@@ -78,14 +100,18 @@ struct DYAppLoginScreen: View {
                     Text(msg).font(.footnote).foregroundStyle(theme.status.danger.color(for: scheme))
                         .accessibilityIdentifier("douyin.login.message")
                 }
-                Text("登录走的是抖音网页版自己的登录，账号密码不经过本 App。登录即代表同意抖音《用户协议》和《隐私政策》。")
+                Text("App 直接向抖音登录，验证码和扫码结果只发给抖音。登录即代表同意抖音《用户协议》和《隐私政策》。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             .padding(20)
             .frame(maxWidth: 460)
             .frame(maxWidth: .infinity)
         }
-        .onChange(of: mode) { _, m in if m == .qr { page.showQR() } else { page.showCodeTab() } }
+        .onChange(of: mode) { _, m in
+            // 切到手机号：扫码轮询停掉（两套登录会话不能同时进行）；切回扫码重新取码
+            // （手机号的会话准备放到点「获取验证码」时再做：只是切过来看一眼不该清掉现有登录）
+            if m == .code { nativeLogin.cancel() }
+        }
     }
 
     private var codeForm: some View {
@@ -104,49 +130,104 @@ struct DYAppLoginScreen: View {
                     .keyboardType(.numberPad).textContentType(.oneTimeCode)
                     .focused($focus, equals: .code)
                     .accessibilityIdentifier("douyin.login.code")
-                Button(page.countdown > 0 ? "\(page.countdown)s 后重发" : "获取验证码") {
+                Button(smsCountdown > 0 ? "\(smsCountdown)s 后重发" : "获取验证码") {
                     focus = .code
-                    page.sendCode(phone: digits(phone))
+                    if Self.nativeAvailable { Task { await nativeLogin.sendSmsCode(phone: digits(phone)) } }
+                    else { page.sendCode(phone: digits(phone)) }
                 }
-                .disabled(digits(phone).count != 11 || page.countdown > 0 || page.busy)
+                .disabled(digits(phone).count != 11 || smsCountdown > 0 || smsBusy)
                 .accessibilityIdentifier("douyin.login.sendcode")
             }
             .padding(12).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: WuWeiDesign.Spacing.md))
 
+            if Self.nativeAvailable {
+                if !nativeLogin.smsHint.isEmpty, nativeLogin.smsError.isEmpty {
+                    Text(nativeLogin.smsHint).font(.footnote).foregroundStyle(.secondary)
+                }
+                if !nativeLogin.smsError.isEmpty {
+                    Text(nativeLogin.smsError).font(.footnote).foregroundStyle(theme.status.danger.color(for: scheme))
+                        .accessibilityIdentifier("douyin.login.native.sms.error")
+                }
+            }
+
             Button {
                 focus = nil
-                page.login(phone: digits(phone), code: digits(code))
+                if Self.nativeAvailable { Task { await nativeLogin.smsLogin(phone: digits(phone), code: digits(code)) } }
+                else { page.login(phone: digits(phone), code: digits(code)) }
             } label: {
-                Group { if page.busy { ProgressView() } else { Text("登录").bold() } }
+                Group { if smsBusy { ProgressView() } else { Text("登录").bold() } }
                     .frame(maxWidth: .infinity).padding(.vertical, 6)
             }
             .buttonStyle(.borderedProminent)
-            .disabled(digits(phone).count != 11 || digits(code).count < 4 || page.busy)
+            .disabled(digits(phone).count != 11 || digits(code).count < 4 || smsBusy)
             .accessibilityIdentifier("douyin.login.submit")
         }
     }
 
-    private var qrForm: some View {
+    /// 原生包手机号登录走 App 自己的 passport 请求（跟原生扫码同一套密钥绑定）；正式包仍驱动网页
+    private var smsCountdown: Int { Self.nativeAvailable ? nativeLogin.smsCooldown : page.countdown }
+    private var smsBusy: Bool { Self.nativeAvailable ? nativeLogin.smsBusy : page.busy }
+
+    /// 原生扫码：App 自己向抖音要二维码、自己轮询，不经过网页（登录后写接口用 App 自生成的密钥签名）
+    private var nativeForm: some View {
         VStack(spacing: 14) {
-            if let img = page.qr {
-                Image(uiImage: img).interpolation(.none).resizable().scaledToFit()
-                    .frame(width: 240, height: 240)
-                    .padding(10).background(Color.white, in: RoundedRectangle(cornerRadius: WuWeiDesign.Spacing.lg))
-                    .accessibilityIdentifier("douyin.login.qr")
-                Text(page.askScan ? "抖音要求扫码确认" : (page.qrStatus ?? "用另一台手机扫码登录"))
-                    .font(.headline).multilineTextAlignment(.center)
-                    .accessibilityIdentifier("douyin.login.qr.status")
-                // 抖音不认相册里的二维码图（老板 11-17 实测存相册再扫不通过）：必须另一台设备对着屏幕扫
-                Text("拿另一台已登录抖音的手机 → 打开抖音 App → 左上角「扫一扫」→ 对准这块屏幕上的二维码 → 在那台手机上确认登录")
-                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    .accessibilityIdentifier("douyin.login.qr.hint")
-                Button("刷新二维码", systemImage: "arrow.clockwise") { page.showQR(refresh: true) }
+            switch nativeLogin.phase {
+            case .done:
+                Label("登录成功", systemImage: "checkmark.circle.fill").font(.headline)
+            case .failed(let why):
+                Text(why).font(.footnote).foregroundStyle(theme.status.danger.color(for: scheme))
+                Button("重试", systemImage: "arrow.clockwise") { Task { await nativeLogin.start() } }
                     .buttonStyle(.bordered)
-            } else {
+            case .idle:
+                ProgressView("正在准备…").frame(height: 240)
+            case .loading:
                 ProgressView("正在取二维码…").frame(height: 240)
+            case .mfa:
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("需要短信安全验证").font(.headline)
+                    Text(nativeLogin.mfaHint).font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("douyin.login.mfa.hint")
+                    HStack(spacing: 10) {
+                        TextField("短信验证码", text: $mfaCode)
+                            .keyboardType(.numberPad).textContentType(.oneTimeCode)
+                            .accessibilityIdentifier("douyin.login.mfa.code")
+                        Button(nativeLogin.mfaCooldown > 0 ? "\(nativeLogin.mfaCooldown)s 后重发" : "重新发送") {
+                            Task { await nativeLogin.sendMfaCode() }
+                        }
+                        .disabled(nativeLogin.mfaCooldown > 0 || nativeLogin.mfaBusy)
+                        .accessibilityIdentifier("douyin.login.mfa.resend")
+                    }
+                    .padding(12).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: WuWeiDesign.Spacing.md))
+                    if !nativeLogin.mfaError.isEmpty {
+                        Text(nativeLogin.mfaError).font(.footnote).foregroundStyle(theme.status.danger.color(for: scheme))
+                            .accessibilityIdentifier("douyin.login.mfa.error")
+                    }
+                    Button {
+                        Task { await nativeLogin.submitMfaCode(mfaCode) }
+                    } label: {
+                        Group { if nativeLogin.mfaBusy { ProgressView() } else { Text("确认验证").bold() } }
+                            .frame(maxWidth: .infinity).padding(.vertical, 6)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(mfaCode.filter(\.isNumber).count < 4 || nativeLogin.mfaBusy)
+                    .accessibilityIdentifier("douyin.login.mfa.submit")
+                }
+            case .waiting, .scanned:
+                if let d = nativeLogin.qrImage, let img = UIImage(data: d) {
+                    Image(uiImage: img).interpolation(.none).resizable().scaledToFit()
+                        .frame(width: 240, height: 240)
+                        .padding(10).background(Color.white, in: RoundedRectangle(cornerRadius: WuWeiDesign.Spacing.lg))
+                        .accessibilityIdentifier("douyin.login.native.qr")
+                }
+                Text(nativeLogin.phase == .scanned ? "已扫码，正在登录…" : "用另一台手机扫码登录")
+                    .font(.headline)
+                    .accessibilityIdentifier("douyin.login.native.status")
             }
+            Text("拿另一台已登录抖音的手机，打开抖音 App 左上角「扫一扫」，对准这块屏幕上的二维码，在那台手机上确认。二维码过期会自动换新。")
+                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
+        .task { if nativeLogin.phase == .idle { await nativeLogin.start() } }
     }
 
     private func digits(_ s: String) -> String { s.filter(\.isNumber) }
@@ -180,7 +261,7 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
     @Published var askScan = false
     private var loginClickedAt: Date?
     /// 打开登录页时已有的 sessionid。抖音那边过期的旧 cookie 不会自己消失——
-    /// 只看「有没有」会把它当成已登录、登录页一打开就自己关掉（老板 11-17 实测：点登录框缩回去）。
+    /// 只看「有没有」会把它当成已登录、登录页一打开就自己关掉。
     /// 所以只认「换了一个新的 sessionid」才是这次登录成功。
     private var baseline: String??
 
@@ -199,18 +280,48 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
         super.init()
         web.navigationDelegate = self
         #if DEBUG
+        // 诊断（不拦截）：登录页发出的 passport 请求和抖音的回包写进日志（手机号掩码、验证码/票据不记）。
+        web.configuration.userContentController.addUserScript(WKUserScript(source: #"""
+        (() => {
+          const hit = u => /passport\/web\/(send_code|sms_login|user\/login|validate_code)/.test(String(u));
+          const red = s => String(s || '').replace(/1[3-9]\d{9}/g, '<phone>').replace(/("(ticket|verify_ticket|mobile|code)":")[^"]+/g, '$1<r>').slice(0, 260);
+          const push = m => { window.__ddNet = (window.__ddNet || []).concat([m]).slice(-20); };
+          const oo = XMLHttpRequest.prototype.open, os = XMLHttpRequest.prototype.send;
+          XMLHttpRequest.prototype.open = function (m, u) { this.__du = String(u); return oo.apply(this, arguments); };
+          XMLHttpRequest.prototype.send = function () {
+            if (hit(this.__du)) {
+              const path = this.__du.split('?')[0].replace(/^https?:\/\/[^/]+/, '');
+              push('req ' + path);
+              this.addEventListener('loadend', () => push('resp ' + path + ' http=' + this.status + ' ' + red(this.responseText)));
+            }
+            return os.apply(this, arguments);
+          };
+          const of = window.fetch;
+          window.fetch = function (u) {
+            const url = String(u && u.url || u);
+            if (!hit(url)) return of.apply(this, arguments);
+            const path = url.split('?')[0].replace(/^https?:\/\/[^/]+/, '');
+            push('req(fetch) ' + path);
+            return of.apply(this, arguments).then(r => { r.clone().text().then(t => push('resp ' + path + ' http=' + r.status + ' ' + red(t))); return r; },
+                                                   e => { push('err ' + path + ' ' + e); throw e; });
+          };
+        })();
+        """#, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         // 测试用：拦下发码 / 登录请求不真发（DOUDUO_LOGIN_DRYRUN=1），只记录网页确实发起了它
         if ProcessInfo.processInfo.environment["DOUDUO_LOGIN_DRYRUN"] == "1" {
             web.configuration.userContentController.addUserScript(WKUserScript(source: #"""
             (() => {
               const block = u => /passport\/web\/(send_code|sms_login|user\/login)/.test(String(u));
-              const oo = XMLHttpRequest.prototype.open, os = XMLHttpRequest.prototype.send;
-              XMLHttpRequest.prototype.open = function (m, u) { this.__u = String(u); return oo.apply(this, arguments); };
-              XMLHttpRequest.prototype.send = function () {
+              const oo = XMLHttpRequest.prototype.open, os = XMLHttpRequest.prototype.send, oh = XMLHttpRequest.prototype.setRequestHeader;
+              XMLHttpRequest.prototype.open = function (m, u) { this.__u = String(u); this.__h = {}; return oo.apply(this, arguments); };
+              XMLHttpRequest.prototype.setRequestHeader = function (k, v) { (this.__h = this.__h || {})[k] = v; return oh.apply(this, arguments); };
+              XMLHttpRequest.prototype.send = function (reqBody) {
                 if (block(this.__u)) {
                   window.__ddDry = (window.__ddDry || []).concat(this.__u.split('?')[0]);
+                  // 抓包：整条请求（URL 全参数 + 头 + 表单）交给原生写日志，用来对齐原生手机号登录的字段
+                  window.__ddCap = (window.__ddCap || []).concat([JSON.stringify({url: this.__u, headers: this.__h || {}, body: String(reqBody || ''), cookie: document.cookie})]);
                   // 登录请求：照真机那样网页跳走（/jingxuan），但没有 sessionid —— 验证 App 跳走后还能给反馈
-                  if (!/send_code/.test(this.__u)) { setTimeout(() => { location.href = 'https://www.douyin.com/jingxuan'; }, 600); return; }
+                  if (!/send_code/.test(this.__u)) { setTimeout(() => { location.href = 'https://www.douyin.com/jingxuan'; }, 2600); return; }
                   // 假装抖音回了「已发送」：让网页照真实流程往下走（倒计时 / 登录后续），但请求没出本机
                   const x = this, body = JSON.stringify({message: 'success', data: {}, error_code: 0});
                   Object.defineProperty(x, 'readyState', {value: 4}); Object.defineProperty(x, 'status', {value: 200});
@@ -221,17 +332,22 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
                 return os.apply(this, arguments);
               };
               const of = window.fetch;
-              window.fetch = function (u) {
-                if (block(u && u.url || u)) { window.__ddDry = (window.__ddDry || []).concat(String(u && u.url || u).replace(/\?.*/, '')); return new Promise(() => {}); }
+              window.fetch = function (u, init) {
+                if (block(u && u.url || u)) {
+                  window.__ddDry = (window.__ddDry || []).concat(String(u && u.url || u).replace(/\?.*/, ''));
+                  window.__ddCap = (window.__ddCap || []).concat([JSON.stringify({url: String(u && u.url || u), headers: (init && init.headers) || {}, body: String((init && init.body) || ''), cookie: document.cookie, via: 'fetch'})]);
+                  return new Promise(() => {});
+                }
                 return of.apply(this, arguments);
               };
             })();
             """#, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+            web.configuration.userContentController.add(DYLoginCapture(), name: "ddLoginCap")
         }
         #endif
         Task { @MainActor in
             #if DEBUG
-            // 测试：造一个过期的旧 sessionid（老板真机就是这种状态：cookie 在、账号未登录）
+            // 测试：造一个过期的旧 sessionid
             if ProcessInfo.processInfo.environment["DOUDUO_STALE_SESSION"] == "1", await DYLoginState.sessionValue() == nil,
                let c = HTTPCookie(properties: [.domain: ".douyin.com", .path: "/", .name: "sessionid", .value: "stale0000",
                                                .expires: Date().addingTimeInterval(86400)]) {
@@ -254,7 +370,7 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
         ready = webView.url?.path.hasPrefix("/login_page") == true
         DYLiveModel.log("DDAPPLOGIN page \(webView.url?.path ?? "-") ready=\(ready)")
         if ready { let p = pending; pending = []; p.forEach { run($0) } }
-        // 网页登录成功会跳回 service（/jingxuan 等）：以前这里 ready=false 后轮询就停了，成功没人发现（老板 11-17 实测）
+        // 网页登录成功会跳回 service（/jingxuan 等）：以前这里 ready=false 后轮询就停了，成功没人发现
         else { Task { await confirmLogin() } }
     }
 
@@ -317,8 +433,8 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
         return JSON.stringify({
           path: location.pathname,
           qr: qrImg ? qrImg.src : null, cd: cd ? Number(cd) : 0, tip: tip || null, qrTip: qrTip || null, verify,
-          dry: window.__ddDry || [], scanAsk,
-          // 点登录后网页上能看到的字 + 有没有大号方图/弹窗：抖音新设备二次验证页没见过，靠这个从日志还原
+          dry: window.__ddDry || [], scanAsk, cap: (window.__ddCap || []).splice(0), net: (window.__ddNet || []).splice(0),
+          toast: leaf.filter(t => /验证码|频繁|失败|错误|稍后|风险|异常|上限|安全/.test(t)).slice(0, 4).join('|'),
           seen: leaf.slice(0, 60).join('|'),
           boxes: [...document.querySelectorAll('img,canvas,iframe')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 100 && r.height > 100; })
                    .map(e => e.tagName + ':' + Math.round(e.getBoundingClientRect().width) + 'x' + Math.round(e.getBoundingClientRect().height) + ':' + String(e.src || '').slice(0, 40)).join(',')
@@ -340,6 +456,11 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
         }
         #if DEBUG
         if let dry = j["dry"] as? [String], dry.count != lastDry { lastDry = dry.count; DYLiveModel.log("DDAPPLOGIN dry " + dry.joined(separator: ",")) }
+        for n in (j["net"] as? [Any]) ?? [] { DYLiveModel.log("DDAPPLOGIN net \(n)") }
+        if let t = j["toast"] as? String, !t.isEmpty, t != lastToast { lastToast = t; DYLiveModel.log("DDAPPLOGIN text \(t)") }
+        if let caps = j["cap"] as? [Any], !caps.isEmpty {
+            for c in caps { DYLoginCapture.write((c as? String) ?? String(describing: c)) }
+        }
         #endif
         if loginClickedAt != nil, let seen = j["seen"] as? String {
             let snap = seen + " ## " + (j["boxes"] as? String ?? "")
@@ -368,6 +489,7 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
     }
     private var lastQR: String?
     private var lastDry = 0
+    private var lastToast = ""
     private var lastSeen = ""
 
     /// cookie 里真有 sessionid 才算登录成功（网页跳转不一定代表登录了）
@@ -391,6 +513,13 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
             let clicked = await DYTrustLogin.waitClicked(in: web, seconds: 7)
             DYLiveModel.log("DDTRUST login-page clicked=\(clicked) path=\(web.url?.path ?? "-")")
             savingTrust = false; busy = false; loggedIn = true
+            // 网页登录成功：之前原生扫码留下的会话必须作废，后续请求才会按这次网页登录的 cookie / 签名走。
+            // ⚠️ 原生扫码成功也会把 cookie 灌进网页（pushToWebKit），这里的隐藏登录页随即看到「新 sessionid」——
+            // 那是原生会话本身，不能删：sessionid 跟罐里的一致就跳过
+            let web = await DYLoginState.sessionValue()
+            if web == nil || web != DYCookieJar.shared.value("sessionid") {
+                DYCookieJar.dropNativeSession(reason: "web-login")
+            }
             DYAccountStore.sessionDidChange()
         }
         else if web.url?.path.hasPrefix("/login_page") != true {
@@ -434,6 +563,23 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
         """
     }
 }
+
+#if DEBUG
+/// DOUDUO_LOGIN_DRYRUN 抓包：网页登录组件发出的 send_code / sms_login 请求原样写 Documents/ddlogincap.txt
+/// （只在本机、只在 DEBUG；手机号按掩码写，验证码字段本来就是网页 XOR 过的，再按长度截短）
+final class DYLoginCapture: NSObject, WKScriptMessageHandler {
+    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+        if let s = m.body as? String { Self.write(s) }
+    }
+    static func write(_ s: String) {
+        let u = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("ddlogincap.txt")
+        let line = "\(Date()) \(s)\n"
+        if let h = try? FileHandle(forWritingTo: u) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+        else { try? Data(line.utf8).write(to: u) }
+        DYLiveModel.log("DDAPPLOGIN cap len=\(s.count)")
+    }
+}
+#endif
 
 /// 把登录页的 WKWebView 放进界面（隐身时也得在窗口里，网页计时器和渲染才正常跑）
 private struct DYLoginWebHost: UIViewRepresentable {

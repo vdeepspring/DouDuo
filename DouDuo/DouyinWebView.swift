@@ -8,6 +8,8 @@ import SwiftUI
 import WebKit
 
 enum DouyinWeb {
+    /// 当前的私信网页（官方 /chat 页：带安全 SDK 与 IM 长连接）。原生发私信时在它里面发请求。
+    @MainActor static weak var chatWeb: WKWebView?
     static let home = URL(string: "https://www.douyin.com/?recommend=1")!
     static let zoomKey = "douyin_web_zoom_v1"
     static let zoomSteps: [Double] = [0.8, 0.9, 1.0, 1.1, 1.25]
@@ -417,7 +419,7 @@ private let ddVideoTapHookJS = #"""
         const id = pick(payload?.itemId) || pick(payload?.item_id)
           || pick(payload?.aweme_info?.aweme_id) || pick(payload?.aweme_info?.item_id);
         if (typeof id !== 'string' || !/^\d{15,25}$/.test(id)) return null;
-        // 11055：私聊里的同款视频卡（11-18 真机：keys=aweme_info,cover_url,item_id…），以前没认出来就交给网页自己播
+        // 11055：私聊里的同款视频卡，以前没认出来就交给网页自己播
         if ([11054, 11055].includes(Number(payload?.aweType)) && (payload?.item_id || payload?.aweme_info)) return id;
         // 800 = 分享视频；图文（笔记）分享的 aweType 是 0，payload 里带 image_count / is_slides /
         // awemeType=68。只认「确实是作品卡」的 payload，避免把普通消息里的 id 当作品 id。
@@ -544,6 +546,8 @@ struct DouyinWebContainer: UIViewRepresentable {
         #endif
         cfg.allowsInlineMediaPlayback = true
         cfg.mediaTypesRequiringUserActionForPlayback = []
+        // 从直播间点「礼物」打开官网直播间：App 自己已经在播这一路，网页别再自动播（iPhone 上会弹系统播放器挡住页面）
+        if start.host == "live.douyin.com" { cfg.mediaTypesRequiringUserActionForPlayback = .all }
         #if DEBUG
         // Inspect the live page while paused; autoplay promotions can otherwise
         // cover XCTest's controls with the system video presenter.
@@ -559,13 +563,21 @@ struct DouyinWebContainer: UIViewRepresentable {
             WKUserScript(source: DouyinWeb.bootstrapJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         cfg.userContentController.addUserScript(
             WKUserScript(source: DouyinWeb.bootstrapJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        if includeProbe {
+            // 私信页排查：记页面报错（只留前 160 字，供 DDNATIVECHAT webdiag）
+            cfg.userContentController.addUserScript(WKUserScript(source: """
+            (() => { const L = window.__ddErrs = window.__ddErrs || []; const add = m => { if (L.length < 40) L.push(String(m).slice(0, 160)); };
+              addEventListener('error', e => add((e.message || (e.target && (e.target.src || e.target.href)) || 'err') + ''), true);
+              addEventListener('unhandledrejection', e => add('rej ' + (e.reason && (e.reason.message || e.reason)))); })();
+            """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         DYTrustLogin.install(in: cfg)   // 网页版里登录后弹「是否保存登录信息？」也默认点「保存」
         // 聊天页点分享视频 → 抽 aweme_id 发给 App（只在 /chat 页生效）
         cfg.userContentController.addUserScript(
             WKUserScript(source: ddVideoTapHookJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         // 信息里的图片本地缓存：ddimg:// 由 App 供图，键只认路径（签名变化也能命中）
         if isChat {
-            // 实证：后台私信页开页 2 秒内自己发了 passport/web/logout（11-18 19:04:39），App 原生没有调用登出
+            // 实证：后台私信页开页 2 秒内自己发了 passport/web/logout，App 原生没有调用登出
             DYLogoutBlock.install(in: cfg)
             cfg.setURLSchemeHandler(DYChatImageSchemeHandler(), forURLScheme: DYChatImageCache.scheme)
             cfg.userContentController.addUserScript(
@@ -578,6 +590,7 @@ struct DouyinWebContainer: UIViewRepresentable {
                 WKUserScript(source: DYChatImagePreviewClose.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
             // 仅 DEBUG：只读记录私信网页的数据来源与消息状态字段（DDIMPROBE），不改网页行为
             DYIMProbe.install(in: cfg)
+            DYIMSendCapture.install(in: cfg)
             // 点头像/昵称交给 App 开原生作者主页（只装在私信网页；网页版照常跳网页主页）
             cfg.userContentController.addUserScript(
                 WKUserScript(source: ddUserLinkHookJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -631,6 +644,7 @@ struct DouyinWebContainer: UIViewRepresentable {
             return wv
         }
         #endif
+        if isChat { DouyinWeb.chatWeb = wv }
         wv.load(URLRequest(url: start))
         return wv
     }

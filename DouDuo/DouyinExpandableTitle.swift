@@ -26,7 +26,7 @@ private enum DYCaptionText {
     }
 
     /// Wrap with the same system font as the rendered text, reserving space for the inline action.
-    static func truncated(_ text: String, hashtags: [String], width: CGFloat, pointSize: CGFloat) -> String? {
+    static func truncated(_ text: String, hashtags: [String], width: CGFloat, pointSize: CGFloat, maxLines: Int = 3) -> String? {
         guard width > 0 else { return nil }
         let font = UIFont.systemFont(ofSize: pointSize)
         let bold = UIFont.boldSystemFont(ofSize: pointSize)
@@ -45,7 +45,7 @@ private enum DYCaptionText {
             let glyphs = manager.glyphRange(for: container)
             var lines = 0
             manager.enumerateLineFragments(forGlyphRange: glyphs) { _, _, _, _, _ in lines += 1 }
-            return lines <= 3 && NSMaxRange(glyphs) == manager.numberOfGlyphs
+            return lines <= maxLines && NSMaxRange(glyphs) == manager.numberOfGlyphs
         }
 
         guard !fits(styled) else { return nil }
@@ -120,7 +120,7 @@ struct DYClassicExpandableTitle: View {
             .font(.system(size: pointSize))
             .foregroundStyle(foreground)
             .tint(foreground)
-            .lineLimit(expanded ? nil : 3)
+            .lineLimit(expanded ? nil : 2)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -137,7 +137,7 @@ struct DYClassicExpandableTitle: View {
             .onChange(of: previewLayout, initial: true) { old, layout in
                 if old.text != layout.text { expanded = false }
                 truncatedText = DYCaptionText.truncated(layout.text, hashtags: layout.hashtags,
-                                                        width: layout.width, pointSize: layout.pointSize)
+                                                        width: layout.width, pointSize: layout.pointSize, maxLines: 2)
             }
     }
 }
@@ -296,7 +296,7 @@ struct DYExpandableTitle: View {
     var body: some View {
         HStack(alignment: .bottom, spacing: 6) {
             Text(caption)
-                .lineLimit(expanded ? nil : 1)   // 老板定：默认只显示一行，点「展开」看全部
+                .lineLimit(expanded ? nil : 1)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
@@ -307,7 +307,6 @@ struct DYExpandableTitle: View {
                         .hidden().accessibilityHidden(true)
                 }
                 .accessibilityIdentifier("douyin.description")
-                // 老板 11-23：「展开」两个字太小常点不到——点标题正文本身也展开/收起（话题链接仍是搜索，SwiftUI 链接优先吃掉点按）
                 .contentShape(Rectangle())
                 .onTapGesture { if canExpand { withAnimation(.snappy) { expanded.toggle() } } }
             ZStack {

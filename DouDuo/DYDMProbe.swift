@@ -2,7 +2,7 @@ import Foundation
 import WebKit
 import SwiftUI
 
-/// Foreground DM monitoring. Off unless the user turns on in-app notifications.
+/// Foreground DM monitoring for in-app notifications.
 enum DYDMProbe {
     static var enabled: Bool { DYDMNotificationSettings.notificationsOn && !blocksFixture }
     /// Direct opening uses the same user switch. It does not reveal sender identity.
@@ -917,7 +917,6 @@ final class DYChatWebSession {
             await cache.prepare()
             if cache.scopeGeneration > 0 { settled = true }
         }
-        // 老板要求「进信息页不用重新加载」：只要已登录就把聊天网页常驻挂着，
         // 跟「私信通知」开关无关；开关只管横幅和轮询。
         if cache.chatModel.web == nil, cache.hasSession || DYDMProbe.enabled { ensureWeb(cache.chatModel) }
         place()

@@ -60,7 +60,7 @@ print("PASS cache order: long current never downloaded (no bandwidth fight); nex
         print(r.stdout.strip())
 
     def test_net_policy(self):
-        """11-24 老板定：Wi-Fi / 蜂窝各一个省流量开关，按开关 × 网络决定清晰度 / 提前备几条 / 整条下几条（把正式代码编出来真跑）"""
+        """"""
         src = (ROOT / "DouDuo/DYStreamCache.swift").read_text()
         a = src.index("enum DYNetPolicy {"); b = src.index("    static var current: Plan {", a)
         fn = src[a:b] + "}\n"
@@ -83,6 +83,8 @@ precondition(plan(true, true, false, 1) == P(lowQuality: false, preload: 2, whol
 precondition(plan(false, false, true, 50).preload == 10 && plan(false, false, true, 0).preload == 1)
 // 选 50 条：播放器仍最多 10 个，整条下载 50 条
 precondition(plan(false, false, true, 50).whole == 50 && plan(false, false, true, 100).whole == 50)
+// 选 50 条时 Wi-Fi 省流量开着也整条下 50 条（2.0.0 起 Wi-Fi 省流量固定开）
+precondition(plan(false, true, true, 50) == P(lowQuality: false, preload: 10, whole: 50))
 // 关了边下边播：按条数整条下
 precondition(plan(true, false, true, 5, streaming: false) == P(lowQuality: false, preload: 5, whole: 5))
 print("PASS net policy: wifi/cellular saver x network")

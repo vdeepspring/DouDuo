@@ -150,8 +150,11 @@ struct DouDuoApp: App {
     @UIApplicationDelegateAdaptor(DouDuoAppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(DDAppearance.key) private var appearance = DDAppearance.dark.rawValue
+    /// 进直播间隐藏时间 / 信号：只能挂在根上才生效（直播页嵌在分页容器里，它自己的 statusBarHidden 传不到窗口）
+    @ObservedObject private var statusBar = DDStatusBarPolicy.shared
 
     init() {
+        DispatchQueue.main.async { DYDebugSeed.applyIfPresent() }
         // 信息里的图片/封面都走网页：默认的 URLCache 又小又是内存为主，进聊天每次都要重新下载。
         // 放大到 512MB 磁盘（跨启动复用），能省掉大部分重复请求。
         URLCache.shared = URLCache(memoryCapacity: 64 << 20,
@@ -159,10 +162,10 @@ struct DouDuoApp: App {
                                    diskPath: "dd-url-cache")
         // 自动清理以前版本漏在 tmp 里的视频下载残留（分段目录 / 半截下载），老用户升级后不用手动点清理
         DYStorageFiles.cleanLeftoversAtLaunch()
-        // 「不再推荐看过的视频」：推荐接口新推来的，划到过就跳过（开关在设置 → 推荐与内容）
+        // 推荐接口新推来的，划到过就跳过
         DYFeedModel.isSeen = { id in DYSeenHistory.enabled && DYSeenHistory.shared.contains(id) }
         DYLaunchMute.apply()
-        // 后台网页不许登出 + 登录被清掉时提示（老板 11-18：评论发不出就是被退出了，App 还没提示）
+        // 后台网页不许登出 + 登录被清掉时提示
         Task { @MainActor in
             DYLogoutBlock.prepare()
             DYKeyStateProbe.log = { DYLiveModel.log($0) }
@@ -191,6 +194,9 @@ struct DouDuoApp: App {
                     DDAppearanceWebProbe()
                 } else if ProcessInfo.processInfo.environment["DOUDUO_TITLETEST"] == "1" {
                     DYTitleLayoutProbe()
+                } else if ProcessInfo.processInfo.environment["DOUDUO_LOGIN_AUTOCAP"] == "1" {
+                    // 真机抓手机号登录请求：直接打开登录页，自动填假号码点「获取验证码」「登录」（配合 DRYRUN，请求不出本机）
+                    DYAppLoginScreen()
                 } else if let target = LocalVideoLaunch.target {
                     LocalVideoPlaybackView(url: target.url, fillWidth: target.fill)
                 } else {
@@ -202,6 +208,7 @@ struct DouDuoApp: App {
             }
             .onAppear { DDAppearance.applyToWindows(appearance) }
             .onChange(of: appearance) { _, value in DDAppearance.applyToWindows(value) }
+            .statusBarHidden(statusBar.liveRoom)
             #if DEBUG
             .overlay(alignment: .topLeading) { DDAppearanceStateProbe() }
             #endif
@@ -209,6 +216,12 @@ struct DouDuoApp: App {
             .modifier(DYCollectPromptHost(owner: .feed))
             .task(id: scenePhase) {
                 if scenePhase == .active { await DYOfflineDownloads.shared.refreshRetention() }
+            }
+            // 我的反馈：回到前台拉一次处理进度（有进行中的反馈才请求）
+            .task(id: scenePhase) {
+                guard scenePhase == .active else { return }
+                try? await Task.sleep(for: .seconds(8))
+                await FCFeedbackStore.shared.refresh()
             }
         }
         // 退到后台 / 锁屏：短视频按「后台播放」停声。直播走同一条恢复，是否出声看「后台直播声音」。
@@ -361,6 +374,59 @@ struct LocalVideoPlaybackView: View {
     }
 }
 #endif
+
+#if DEBUG
+/// 搜索分类探针：DOUDUO_SEARCHCAT=1，在隐藏网页里跑各分类搜索接口，只记形状（键名/条数/业务码），不记内容
+@MainActor enum DDSearchCatProbe {
+    static func run(_ b: DouyinBridge) async {
+        try? await Task.sleep(nanoseconds: 8_000_000_000)
+        let pre = #"""
+        const shape = (name, r) => {
+          const d = parse(r.t) || {};
+          const arr = d.data || d.user_list || d.aweme_list || [];
+          const first = Array.isArray(arr) && arr[0] ? arr[0] : {};
+          const fk = Object.keys(first).slice(0, 12).join('|');
+          const sub = first.aweme_info ? 'aweme_info' : first.user_info ? 'user_info' : first.lives ? 'lives' : first.aweme_mix_info ? 'mix' : first.card_info ? 'card' : '-';
+          const types = Array.isArray(arr) ? [...new Set(arr.map(x => x && x.type))].join(',') : '-';
+          const nil = d.search_nil_info ? (d.search_nil_info.search_nil_type || '') : '-';
+          return name + ' http=' + r.s + ' code=' + d.status_code + ' n=' + (Array.isArray(arr) ? arr.length : -1) + ' more=' + d.has_more + ' cur=' + d.cursor + ' nil=' + nil + ' types=' + types + ' sub=' + sub + ' fk=' + fk + ' top=' + Object.keys(d).slice(0, 16).join('|');
+        };
+        const sb = { keyword: '无为', search_source: 'normal_search', query_correct_type: '1', is_filter_search: '0', from_group_id: '', offset: '0', count: '10', need_filter_settings: '1', list_type: 'single' };
+        """#
+        let tests: [(String, String)] = [
+            ("l-raw", """
+             const d = parse((await req('GET', '/aweme/v1/web/live/search/?' + q({ ...sb, search_channel: 'aweme_live' }))).t) || {};
+             const l = ((d.data || [])[0] || {}).lives || {};
+             const raw = typeof l.rawdata === 'string' ? (parse(l.rawdata) || {}) : (l.rawdata || {});
+             const su = raw.stream_url || {};
+             return 'l rawType=' + typeof l.rawdata + ' raw=' + Object.keys(raw).join('|') + ' || owner=' + Object.keys(raw.owner || {}).join('|').slice(0, 300) + ' || su=' + Object.keys(su).join('|') + ' hls=' + Object.keys(su.hls_pull_url_map || {}).join(',') + ' flv=' + Object.keys(su.flv_pull_url || {}).join(',') + ' || author=' + Object.keys(l.author || {}).filter(k => /nick|avatar|sec_uid|room/.test(k)).join(',');
+            """),
+            ("guide", """
+             const d = parse((await req('GET', '/aweme/v1/web/search/item/?' + q({ ...sb, search_channel: 'aweme_video_web' }))).t) || {};
+             return 'guide ' + (d.guide_search_words || []).slice(0, 5).map(w => JSON.stringify({ w: w.word, t: w.type, a: w.attached_text })).join(' ');
+            """),
+        ]
+        for (name, body) in tests {
+            let r = await withTaskGroup(of: String.self) { g -> String in
+                g.addTask { await b.probe(pre + body) }
+                g.addTask { try? await Task.sleep(nanoseconds: 30_000_000_000); return "TIMEOUT" }
+                let first = await g.next() ?? "?"
+                g.cancelAll()
+                return first
+            }
+            DYLiveModel.log("DDSCAT \(r.prefix(700))")
+        }
+        DYLiveModel.log("DDSCAT done")
+    }
+}
+#endif
+
+/// 状态栏要不要藏：只有进了直播间才藏（官方同款，横屏时时间 / 信号会盖住右上角的在线人数）
+@MainActor
+final class DDStatusBarPolicy: ObservableObject {
+    static let shared = DDStatusBarPolicy()
+    @Published var liveRoom = false
+}
 
 /// 让窗口里从根到最上层的每个控制器重新上报状态栏外观（修信息页切后台回来时间/信号消失）。
 enum DDStatusBarRefresh {

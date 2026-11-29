@@ -86,7 +86,7 @@ enum DYCollectSub: String, CaseIterable, Identifiable {
 }
 
 enum DYListKind: String, CaseIterable, Identifiable {
-    // 「私密作品」单独一栏（老板 11-23，网页版同款：作品 / 私密作品 / …，接口 /aweme/v1/web/private/aweme/）
+    // 「私密作品」单独一栏
     case post, secret, like, collect, history, later
     var id: String { rawValue }
     /// 网页版「批量管理」在作品 / 私密作品 / 喜欢 / 收藏
@@ -121,7 +121,13 @@ private struct DYSugResp: Decodable { let status: Int; let items: [DYSug] }
 extension DouyinBridge {
     /// 列表通用：喜欢 / 收藏 / 历史 / 稍后再看 / 关注 / 搜索，统一回 (items, cursor, hasMore)
     private func list(_ js: String, _ args: [String: Any]) async throws -> (items: [DYAweme], cursor: String, hasMore: Bool) {
-        let d = try await call(js, args: args)
+        let d: Data
+        if js == Self.searchJS {
+            let key = "video|\(args["kw"] ?? "")|\(args["cursor"] ?? "")"
+            d = try await DYSearchGate.fetch(key: key) { [self] in try await self.call(js, args: args) }
+        } else {
+            d = try await call(js, args: args)
+        }
         let p = try JSONDecoder().decode(DYListPage.self, from: d)
         if p.code == 8 || p.code == 2483 || (p.msg ?? "").contains("未登录") || (p.msg ?? "").contains("请先登录") {
             throw DYError.bad("抖音未登录：请在「我的」中登录后重试")
@@ -130,6 +136,7 @@ extension DouyinBridge {
             throw DYError.bad(p.status == -2 || p.status == -3 ? "搜索请求超时，请稍后重试" : "搜索连接失败，请稍后重试")
         }
         guard p.status == 200 else { throw DYError.blocked("HTTP \(p.status)") }
+        if js == Self.searchJS, let m = p.msg, m.hasPrefix("DIAG ") { DYLiveModel.log("DDSEARCH tab=video empty \(m)") }
         if js == Self.searchJS, let code = p.code, code != 0 {
             let message = p.msg.flatMap { $0.isEmpty ? nil : $0 } ?? "搜索暂不可用（\(code)）"
             throw DYError.bad(message)
@@ -148,7 +155,7 @@ extension DouyinBridge {
         let d = try await call(Self.selfJS, args: [:])
         let r = try JSONDecoder().decode(DYUserResp.self, from: d)
         if let u = r.user, !u.secUid.isEmpty { return u }
-        // 只有抖音明确回了「未登录」才说未登录（工单 B17）：以前超时 / 断网 / 403 / 风控空包也报「抖音未登录」，
+        // 只有抖音明确回了「未登录」才说未登录：以前超时 / 断网 / 403 / 风控空包也报「抖音未登录」
         // 「我的」据此自动弹登录页、评论恢复页判成登录作废——隔天冷启动网络一慢，用户就以为每天都被退出了
         if r.status < 0 { throw DYError.bad("读取账号资料超时或网络不通，请稍后重试") }
         guard r.status == 200 else { throw DYError.blocked("HTTP \(r.status)") }
@@ -226,12 +233,11 @@ extension DouyinBridge {
         return (p.items, p.cursor, p.hasMore)
     }
 
-    /// 搜索：网页接口只给第一页（翻第二页安全 SDK 直接压住不返回，换参数 / search_id 都一样）
-    /// → 只拉一次、hasMore 置 false，免得底部一直转圈或报「拦截」
+    /// 视频分类搜索：在隐藏网页里跑（DYNativeJS.isPageOnly），按 cursor 翻页
     func search(_ kw: String, offset: String) async throws -> (items: [DYAweme], cursor: String, hasMore: Bool) {
-        guard offset == "0" else { return ([], offset, false) }
-        let r = try await list(Self.searchJS, ["kw": kw, "cursor": "0"])
-        return (r.items, r.cursor, false)
+        let r = try await list(Self.searchJS, ["kw": kw, "cursor": offset])
+        DYLiveModel.log("DDSEARCH tab=video off=\(offset.split(separator: "|").first ?? "") sid=\(offset.contains("|") ? 1 : 0) n=\(r.items.count) more=\(r.hasMore)")
+        return r
     }
 
     /// 抖音热搜
@@ -301,51 +307,10 @@ extension DouyinBridge {
 
 
 
-    /// 返回 nil = 网页评论框这一步没把评论发出去（确定没发），可以退回接口方式；
-    /// 只要点过发送且结果不明，就抛「未确认」，绝不再用别的方式补发，免得重复评论。
-    private func publishViaWebUI(_ awemeID: String, text: String, replyID: String?, replyToReplyID: String?, op: String) async throws -> DYComment? {
-        let target = replyToReplyID ?? replyID
-        DYLiveModel.log("DDSEND comment op=\(op) phase=web-ui-submit reply=\(replyID == nil ? 0 : 1)/\(replyToReplyID == nil ? 0 : 1)")
-        let o: DYWebComposer.Outcome
-        do { o = try await DYWebComposer.shared.publish(awemeID: awemeID, text: text, top: replyID, replyTo: target, host: web.superview) }
-        catch {
-            DYLiveModel.log("DDSEND comment op=\(op) phase=web-ui-error")
-            return nil
-        }
-        DYLiveModel.log("DDSEND comment op=\(op) phase=web-ui-\(o.state) stage=\(o.stage ?? "-") status=\(o.status.map(String.init) ?? "nil") code=\(o.code.map(String.init) ?? "nil") diag=\(o.diagnostic ?? "-")")
-        switch o.state {
-        case "sent":
-            if let c = o.comment, Self.isServerCommentID(c.id) { return c }
-            throw DYCommentUnconfirmed(message: "抖音回了成功但没给评论编号；先刷新评论区核对")
-        case "blocked":
-            // 与接口方式一致：403 后服务端常常同时作废登录，交给恢复页核验
-            throw DYLoginExpired()
-        case "rejected":
-            if o.code == 8 { throw DYLoginExpired() }
-            throw DYError.bad(o.msg?.isEmpty == false ? o.msg! : "评论被拒绝（\(o.code ?? -1)），草稿已保留")
-        case "unconfirmed":
-            // 已点发送但回执读不到：和接口方式一样，限时回评论区找自己刚发的这条
-            let identity = try? await selfProfile()
-            if let mine = await Self.firstWithin(Self.reconcileTimeout, { [weak self] in
-                await self?.findMySentComment(awemeID, text: text, replyID: replyID, replyToReplyID: replyToReplyID,
-                                              imageSentAt: Date().timeIntervalSince1970 - 30, identity: identity, hasImage: false)
-            }) {
-                DYLiveModel.log("DDSEND comment op=\(op) phase=web-ui-verified")
-                return mine
-            }
-            DYLiveModel.log("DDSEND comment op=\(op) phase=web-ui-reconcile-miss")
-            throw DYCommentUnconfirmed(message: o.msg ?? "结果未确认，可能已发出；先刷新评论区核对")
-        case "logged-out":
-            throw DYLoginExpired()
-        case "busy":
-            throw DYError.bad("上一条评论还在发送，稍等再发；草稿已保留")
-        default:
-            // not-ready / not-found / compose-error / not-sent：确定没有发出请求
-            return nil
-        }
-    }
 
     func fetchReplies(_ id: String, commentID: String, cursor: Int) async throws -> (items: [DYComment], cursor: Int, hasMore: Bool) {
+        if DYNative.enabled, let p = await DYNative.replies(id, commentID: commentID, cursor: cursor) { return p }
+        if DYNative.nativeOnly { throw DYError.bad("原生接口失败：回复") }
         let d = try await call(Self.replyJS, args: ["id": id, "cid": commentID, "cursor": String(cursor)], attempts: 1)
         let p = try JSONDecoder().decode(DYReplyPage.self, from: d)
         guard p.status == 200 else { throw DYError.blocked(p.msg ?? "HTTP \(p.status)") }
@@ -362,12 +327,68 @@ extension DouyinBridge {
                                    "imgH": String(image?.height ?? 0), "imgFmt": image?.format ?? ""]
         let operationID = UUID().uuidString
         DYLiveModel.log("DDSEND comment op=\(operationID) phase=prepare")
-        // 纯文字（含回复/楼中楼）走「真人方式」：抖音网页自己的评论框 + 发送按钮。带图仍走接口。
-        if image == nil, DYWebComposer.enabled {
-            if let c = try await publishViaWebUI(awemeID, text: text, replyID: replyID, replyToReplyID: replyToReplyID, op: operationID) {
+        // 原生直发（纯文字/回复）：自己签 a_bogus + 登录票据，不等签名页 SDK。
+        // 只有「确定没发出去」才回落网页；明确拒绝、结果不明都不再发第二次。
+        if image == nil, DYNative.enabled, DYNative.writeEnabled {
+            let identity = try? await selfProfile()
+            let t0 = Date().timeIntervalSince1970
+            switch await DYNative.publishComment(awemeID, text: text, replyID: replyID, replyToReplyID: replyToReplyID,
+                                                 ticketWeb: web, op: operationID) {
+            case .sent(let c):
+                DYLiveModel.log("DDSEND comment op=\(operationID) phase=acknowledged via=native")
                 return c
+            case .rejected(let code, let msg):
+                DYLiveModel.log("DDSEND comment op=\(operationID) phase=rejected via=native code=\(code)")
+                if code == 8 { throw DYLoginExpired() }
+                throw DYError.bad(msg?.isEmpty == false ? msg! : "评论被拒绝（\(code)），草稿已保留")
+            case .unknown:
+                DYLiveModel.log("DDSEND comment op=\(operationID) phase=reconcile via=native")
+                if let mine = await Self.firstWithin(Self.reconcileTimeout, { [weak self] in
+                    await self?.findMySentComment(awemeID, text: text, replyID: replyID, replyToReplyID: replyToReplyID,
+                                                  imageSentAt: t0, identity: identity, hasImage: false)
+                }) {
+                    DYLiveModel.log("DDSEND comment op=\(operationID) phase=verified via=native")
+                    return mine
+                }
+                throw DYCommentUnconfirmed(message: "结果未确认，可能已发出；先刷新评论区核对")
+            case .needsVerify(let decision):
+                // 抖音风控要求身份验证（短时间评论多了常见）。先回查确认确实没收下，再弹官方验证，通过后原生再发一次
+                DYLiveModel.log("DDSEND comment op=\(operationID) phase=verify-required via=native")
+                if let mine = await Self.firstWithin(Self.reconcileTimeout, { [weak self] in
+                    await self?.findMySentComment(awemeID, text: text, replyID: replyID, replyToReplyID: replyToReplyID,
+                                                  imageSentAt: t0, identity: identity, hasImage: false)
+                }) {
+                    DYLiveModel.log("DDSEND comment op=\(operationID) phase=verified via=native")
+                    return mine
+                }
+                switch await DYPassportVerify.run(decision: decision) {
+                case .passed:
+                    switch await DYNative.publishComment(awemeID, text: text, replyID: replyID, replyToReplyID: replyToReplyID,
+                                                         ticketWeb: web, op: operationID) {
+                    case .sent(let c):
+                        DYLiveModel.log("DDSEND comment op=\(operationID) phase=acknowledged via=native-after-verify")
+                        return c
+                    case .rejected(let code, let msg):
+                        if code == 8 { throw DYLoginExpired() }
+                        throw DYError.bad(msg?.isEmpty == false ? msg! : "评论被拒绝（\(code)），草稿已保留")
+                    case .needsVerify:
+                        DYLiveModel.log("DDSEND comment op=\(operationID) phase=verify-again via=native")
+                        throw DYError.bad("验证通过了，但抖音仍要求验证，这条没发出去；草稿已保留，稍后再试")
+                    case .unknown, .notSent:
+                        throw DYCommentUnconfirmed(message: "结果未确认，可能已发出；先刷新评论区核对")
+                    }
+                case .cancelled:
+                    throw DYError.bad("已取消身份验证，这条没发出去；草稿已保留")
+                case .failed(let why):
+                    throw DYError.bad("身份验证没完成（\(why)），这条没发出去；草稿已保留")
+                }
+            case .notSent(let why):
+                if DYNative.nativeOnly {
+                    DYLiveModel.log("DDSEND comment op=\(operationID) phase=native-not-sent native-only")
+                    throw DYError.bad("原生发评论没发出（\(why)），草稿已保留")
+                }
+                DYLiveModel.log("DDSEND comment op=\(operationID) phase=native-fallback-web")
             }
-            DYLiveModel.log("DDSEND comment op=\(operationID) phase=web-ui-fallback")
         }
         guard await ensureWriteReady() else {
             DYLiveModel.log("DDSEND comment op=\(operationID) phase=not-ready")
@@ -432,7 +453,7 @@ extension DouyinBridge {
             DYLiveModel.log("DDSEND comment op=\(operationID) phase=rejected")
             throw DYError.bad(r.msg?.isEmpty == false ? r.msg! : "评论被拒绝（\(code)），草稿已保留")
         }
-        // 回查有总时限：读接口在风控期间可能被安全 SDK 压住十几秒，界面不能一直转圈（老板 11-18 实测卡约 30 秒）。
+        // 回查有总时限：读接口在风控期间可能被安全 SDK 压住十几秒，界面不能一直转圈。
         DYLiveModel.log("DDSEND comment op=\(operationID) phase=reconcile")
         let started = Date()
         let mine = await Self.firstWithin(Self.reconcileTimeout) { [weak self] in
@@ -569,6 +590,9 @@ extension DouyinBridge {
     """#
 
     // 网页版同款：params 放 app_name/enter_from，body 放 aweme_id/text（安全 SDK 会自动补签名头）
+    #if DEBUG
+    static var capturePublishJS: String { publishJS }
+    #endif
     static let publishJS = cmap + #"""
     // 网页版写接口带这几个身份参数（只在 cookie 里）：msToken / webid / verifyFp(=fp=s_v_web_id)
     const ck = n => { const c = (typeof document !== 'undefined' && document.cookie) || ''; const m = c.match(new RegExp('(?:^|;\\s*)' + n + '=([^;]*)')); return m ? decodeURIComponent(m[1]) : ''; };
@@ -672,9 +696,9 @@ extension DouyinBridge {
     static let postJS = listTail + #"""
     const r = await req('GET', '/aweme/v1/web/aweme/post/?' + qPost({ sec_user_id: sec, max_cursor: cursor, locate_query: 'false', show_live_replay_strategy: '1', need_time_list: '1', time_list_query: '0', whale_cut_token: '', cut_version: '1', count: '18' }));
     const d = parse(r.t) || {};
-    // 自己的作品：origin_cover 是全黑占位图（2026-11-16 实测 360×721 全 0），改用 cover
+    // 自己的作品：origin_cover 是全黑占位图，改用 cover
     (d.aweme_list || []).forEach(a => { if (a) a.__ddSelfList = true; });
-    // 私密作品单独在「私密作品」栏，这里不再混着显示（老板 11-23）。
+    // 私密作品单独在「私密作品」栏，这里不再混着显示。
     // status.private_status：0 公开 / 1 私密 / 2 好友可见（网页版枚举）；好友可见仍留在「作品」
     const list = (d.aweme_list || []).filter(a => !(a && a.status && Number(a.status.private_status) === 1));
     return pack(r, d, list, d.max_cursor, d.has_more);
@@ -748,11 +772,16 @@ extension DouyinBridge {
     """#
 
     static let searchJS = listTail + #"""
-    const r = await req('GET', '/aweme/v1/web/search/item/?' + q({ search_channel: 'aweme_video_web', keyword: kw, search_source: 'normal_search',
-      query_correct_type: '1', is_filter_search: '0', from_group_id: '', offset: cursor, count: '24', need_filter_settings: cursor === '0' ? '1' : '0', list_type: 'single' }));
+    // 游标「offset|search_id」：第二页起带第一页的 search_id（同网页版翻页），否则抖音回 verify_check
+    const [off, sid] = String(cursor || '0').split('|');
+    const r = await req('GET', '/aweme/v1/web/search/item/?' + q(Object.assign({ search_channel: 'aweme_video_web', keyword: kw, search_source: 'normal_search',
+      query_correct_type: '1', is_filter_search: '0', from_group_id: '', offset: off, count: off === '0' ? '20' : '10',
+      need_filter_settings: off === '0' ? '1' : '0', list_type: 'single' }, sid ? { search_id: sid } : {})));
     const d = parse(r.t) || {};
     const arr = (d.data || []).map(x => x && (x.aweme_info || x.aweme)).filter(Boolean);
-    return pack(r, d, arr, d.cursor, d.has_more);
+    const nilT = (d.search_nil_info && (d.search_nil_info.search_nil_type || d.search_nil_info.search_nil_item)) || '';
+    if (!arr.length) return JSON.stringify({ status: r.s, code: d.status_code ?? null, msg: 'DIAG nil=' + (nilT || '-') + ' len=' + (r.t || '').length + ' keys=' + Object.keys(d).slice(0, 10).join('|'), items: [], cursor: String(cursor), hasMore: false });
+    return pack(r, d, arr, String(d.cursor ?? 0) + '|' + (sid || (d.log_pb && d.log_pb.impr_id) || (d.extra && d.extra.logid) || ''), d.has_more);
     """#
 
     static let hotJS = #"""
@@ -837,7 +866,7 @@ extension DouyinBridge {
         if whilePlaying { releasedAt = Date() }
     }
 
-    /// 同一条视频的播放器被 SwiftUI 重建（内屏开关侧栏评论时 DDClipIf 换视图身份，#52-2 / 工单 B13）：
+    /// 同一条视频的播放器被 SwiftUI 重建
     /// 新实例建好时外层的 resume 还是旧值（旧实例 onDisappear 才回写），直接接旧实例的实时进度，否则从头播。
     static func handoff(_ id: String, to instance: UUID) -> Double? {
         guard self.id == id, time.isFinite, time > 0 else { return nil }
@@ -854,7 +883,8 @@ enum DYDanmakuPolicy {
     static let laneHeight: CGFloat = 28
     static let gap: CGFloat = 28
     static let densityKey = "douyin_video_danmaku_density_v1"
-    static let deduplicateKey = "douyin_video_danmaku_deduplicate_v1"
+    /// 10 秒内重复弹幕去重：固定开
+    static let deduplicate = true
 
     enum Density: Int, CaseIterable, Identifiable {
         case sparse = 0, standard = 1, dense = 2
@@ -998,7 +1028,7 @@ struct DYDanmakuLayer: View {
     let clock: DYDanmakuClock
     let topInset: CGFloat
     @AppStorage(DYDanmakuPolicy.densityKey) private var densityRaw = DYDanmakuPolicy.Density.standard.rawValue
-    @AppStorage(DYDanmakuPolicy.deduplicateKey) private var deduplicate = true
+    private let deduplicate = DYDanmakuPolicy.deduplicate
 
     private var renderItems: [DYDanmaku] {
         #if DEBUG
@@ -1104,8 +1134,11 @@ struct DYGrid: View {
     var onRefresh: (() async -> Void)? = nil
     /// 批量管理：非 nil 时进入多选，点格子切换勾选，不再打开播放
     var selection: Binding<Set<String>>? = nil
+    /// 搜索用：只有用户手指拖动过、且底部进入可视区才翻页（不在列表刚出来时自动拉下一页）
+    var loadOnlyOnUserScroll = false
     private let cols = [GridItem(.adaptive(minimum: 140), spacing: 2)]
     @State private var focusVisible = false
+    @State private var userScrolled = false
 
     @ViewBuilder
     private func gridButton(_ i: Int, _ a: DYAweme) -> some View {
@@ -1142,7 +1175,7 @@ struct DYGrid: View {
 
     var body: some View {
         // 底部哨兵只在真正滚进可视区时才翻页：ScrollView 的非惰性子视图会立刻 onAppear，
-        // 直接 onAppear 会一页接一页把作者作品全拉下来（2026-11-07 实测）。
+        // 直接 onAppear 会一页接一页把作者作品全拉下来。
         GeometryReader { outer in
           ScrollViewReader { proxy in
             ScrollView {
@@ -1171,7 +1204,15 @@ struct DYGrid: View {
             .coordinateSpace(name: "ddgrid")
             .modifier(DYOptionalRefresh(action: onRefresh))
             .onPreferenceChange(DYBottomYKey.self) { y in
-                if y < outer.size.height - 16 { onLoadMore() }
+                guard y < outer.size.height - 16 else { return }
+                if loadOnlyOnUserScroll {
+                    guard userScrolled else { return }
+                    userScrolled = false
+                }
+                onLoadMore()
+            }
+            .onScrollPhaseChange { _, phase in
+                if loadOnlyOnUserScroll, phase == .interacting { userScrolled = true }
             }
             .overlay(alignment: .bottom) {
                 if let focusID, !focusVisible, items.contains(where: { $0.id == focusID }) {
@@ -1323,7 +1364,7 @@ struct DYListPlayer: View {
     /// 打开时外面已经盖了几层遮罩（信息页 / 我的）：这个播放器就在那一层之上，可以照常播
     @State private var coverLevel = DDPlayback.shared.coverDepth
     /// 点头像时作者页由播放器自己弹在上面。播放器是全屏页：交给底下的页面弹，会被播放器盖住，
-    /// 要返回关掉播放器后才看到（老板 11-16 报：搜索出来的视频点头像不跳，返回才跳）
+    /// 要返回关掉播放器后才看到
     let presentsAuthor: Bool
     @State private var authorSheet: DYAweme.Author?
     let offlineLibrary: Bool
@@ -1416,7 +1457,7 @@ struct DYListPlayer: View {
                 return
             }
             preloader.update(playback.items, current: i)
-            // 不再预解首帧：界面已不用首帧图顶替（老板要纯黑直出），省 CPU 和解码
+            // 不再预解首帧：界面已不用首帧图顶替，省 CPU 和解码
             if i >= playback.items.count - 4, let loadMore, !playback.loadingMore {
                 playback.loadingMore = true
                 Task {
@@ -1444,8 +1485,7 @@ struct DYListPlayer: View {
         }
         .environment(\.dyOpenSettings, { if !offlineLibrary { showSettings = true } })
         .sheet(isPresented: $showSettings, onDismiss: { DDPlayback.shared.releaseCover() }) {
-            DYSettingsScreen(onOpenWeb: { showSettings = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { web = DYWebTarget(url: DouyinWeb.home) } })
+            DYSettingsScreen()
                 .onAppear { DDPlayback.shared.pauseAll(reason: .cover) }   // 设置页也停掉视频
         }
         .fullScreenCover(item: $web) { t in DouyinWebScreen(start: t.url) }
@@ -1543,7 +1583,7 @@ struct DYListPlayer: View {
     }
 
     /// 「自动连播」打开时播完切下一条；到尾部先拉下一页
-    /// 自动连播翻页带滑动动画（议题 #21-4）；分页代理没接上时退回直接切
+    /// 自动连播翻页带滑动动画；分页代理没接上时退回直接切
     private func advance(from: String, to: String) {
         if !DYPagerAdvance.request(from: from, to: to) { withAnimation { playback.currentID = to } }
     }
@@ -1694,6 +1734,7 @@ struct DYSearchScreen: View {
 
     @FocusState private var focused: Bool
     @Environment(\.dySearchInSplitPane) private var edgeIsSplitDivider
+    @Environment(\.dyOpenLiveRoom) private var openLiveRoom
     @AppStorage("douyin_search_history_v1") private var historyRaw = ""
 
     private var history: [String] { historyRaw.split(separator: "\n").map(String.init) }
@@ -1738,11 +1779,8 @@ struct DYSearchScreen: View {
             .padding(.horizontal, 20)
             .padding(.top, 18).padding(.bottom, 12)
 
-            if let model = state.model {
-                DYSearchResults(model: model, onOpen: { i in
-                    state.presentsVideo = true
-                    open = DYListTarget(title: "搜索：\(state.keyword)", items: model.items, start: i, model: model)
-                })
+            if state.model != nil {
+                resultsSection
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -1826,6 +1864,117 @@ struct DYSearchScreen: View {
         }
     }
 
+    private var tabs: [DYSearchTab] {
+        openLiveRoom == nil ? [.general, .video, .user] : DYSearchTab.allCases
+    }
+
+    /// 搜索结果：分类标签 + 细分词 + 当前分类的列表（官方同款排布）
+    @ViewBuilder private var resultsSection: some View {
+        VStack(spacing: 8) {
+            DYSearchTabBar(tabs: tabs, selected: Binding(get: { state.tab }, set: { selectTab($0) }))
+            if !state.guide.isEmpty, state.tab == .general || state.tab == .video {
+                DYSearchChips(words: state.guide, selected: Binding(get: { state.chip }, set: { selectChip($0) }))
+            }
+        }
+        .padding(.bottom, 4)
+        switch state.tab {
+        case .general:
+            if let model = state.model {
+                generalResults(model)
+            }
+        case .video:
+            if let model = state.videos {
+                DYSearchResults(model: model, onOpen: { i in openVideo(model, i) })
+            }
+        case .user:
+            if let pager = state.users {
+                DYSearchUserList(pager: pager) { u in onAuthor(DYSearchAuthorStub.aweme(u.author)) }
+            }
+        case .live:
+            if let pager = state.lives {
+                DYSearchLiveList(pager: pager) { room in
+                    DYLiveModel.log("DDSEARCH open-live room=\(room.id)")
+                    openLiveRoom?(room)
+                }
+            }
+        }
+    }
+
+    /// 综合：用户卡在最上（同官方「用户」块），下面是视频网格
+    @ViewBuilder private func generalResults(_ model: DYPagedModel) -> some View {
+        VStack(spacing: 0) {
+            if let u = state.generalUsers.first {
+                Button { onAuthor(DYSearchAuthorStub.aweme(u.author)) } label: { DYSearchUserRow(user: u) }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("douyin.search.general.user")
+                Divider().opacity(0.3)
+            }
+            DYSearchResults(model: model, onOpen: { i in openVideo(model, i) })
+        }
+    }
+
+    private func openVideo(_ model: DYPagedModel, _ i: Int) {
+        state.presentsVideo = true
+        open = DYListTarget(title: "搜索：\(state.keyword)", items: model.items, start: i, model: model)
+    }
+
+    /// 实际发给抖音的关键词：选了细分词就是「关键词 细分词」（官方点胶囊也是这样拼）
+    private var effectiveKeyword: String {
+        guard let c = state.chip, !c.isEmpty else { return state.lastRun }
+        return state.lastRun + " " + c
+    }
+
+    private func selectTab(_ t: DYSearchTab) {
+        guard t != state.tab else { return }
+        state.tab = t
+        DYLiveModel.log("DDSEARCH tab-select \(t)")
+        prepareTab(t)
+    }
+
+    private func selectChip(_ c: String?) {
+        guard c != state.chip else { return }
+        state.chip = c
+        // 细分词只影响综合 / 视频；用户、直播按原关键词
+        state.videos = nil
+        startGeneral(keepGuide: true)
+        if state.tab == .video { prepareTab(.video) }
+    }
+
+    private func prepareTab(_ t: DYSearchTab) {
+        let w = effectiveKeyword
+        switch t {
+        case .general: if state.model == nil { startGeneral(keepGuide: true) }
+        case .video:
+            if state.videos == nil {
+                let m = DYPagedModel { [bridge] cur in try await bridge.search(w, offset: cur) }
+                state.videos = m
+                Task { await m.loadMore() }
+            }
+        case .user:
+            if state.users == nil { let kw = state.lastRun; state.users = DYSearchPager { [bridge] cur in try await bridge.searchUsers(kw, offset: cur) } }
+        case .live:
+            if state.lives == nil { let kw = state.lastRun; state.lives = DYSearchPager { [bridge] cur in try await bridge.searchLive(kw, offset: cur) } }
+        }
+    }
+
+    /// 综合第一页顺带拿用户卡和细分词；之后翻页只追加视频
+    private func startGeneral(keepGuide: Bool) {
+        let w = effectiveKeyword
+        let session = state
+        let m = DYPagedModel { [bridge] cur in
+            let r = try await bridge.searchGeneral(w, offset: cur)
+            if cur == "0" {
+                await MainActor.run {
+                    session.generalUsers = r.users
+                    if !keepGuide || session.guide.isEmpty { session.guide = r.guide }
+                }
+            }
+            return (r.items, r.cursor, r.hasMore)
+        }
+        state.model = m
+        Task { await m.loadMore() }
+    }
+
     private var hotSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("抖音热搜").font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary)
@@ -1863,9 +2012,24 @@ struct DYSearchScreen: View {
         var h = history.filter { $0 != w }
         h.insert(w, at: 0)
         historyRaw = h.prefix(15).joined(separator: "\n")
-        let m = DYPagedModel { [bridge] cur in try await bridge.search(w, offset: cur) }
-        state.model = m
-        Task { await m.loadMore() }
+        state.chip = nil
+        state.guide = []
+        state.generalUsers = []
+        state.videos = nil
+        state.users = nil
+        state.lives = nil
+        if !tabs.contains(state.tab) { state.tab = .general }
+        startGeneral(keepGuide: false)
+        if state.tab != .general { prepareTab(state.tab) }
+    }
+}
+
+/// 用户结果转成作者页入口（作者页只用 author 字段）
+enum DYSearchAuthorStub {
+    static func aweme(_ a: DYAweme.Author) -> DYAweme {
+        DYAweme(id: "search-user-" + (a.secUid ?? a.name), desc: "", width: 0, height: 0, duration: 0, play: nil,
+                cover: nil, images: [], author: a, stats: .init(digg: 0, comment: 0, collect: 0, share: 0),
+                music: "", userDigged: nil, isCollect: nil)
     }
 }
 
@@ -1874,7 +2038,7 @@ private struct DYSearchResults: View {
     let onOpen: (Int) -> Void
     var body: some View {
         DYGrid(items: model.items, hasMore: model.hasMore, loading: model.loading, error: model.error,
-               onLoadMore: { Task { await model.loadMore() } }, onOpen: onOpen)
+               onLoadMore: { Task { await model.loadMore() } }, onOpen: onOpen, loadOnlyOnUserScroll: true)
     }
 }
 
@@ -1945,7 +2109,7 @@ struct DYMineScreen: View {
     @State private var manageMsg: String?
     @State private var confirmClearHistory = false
     @State private var clearingHistory = false
-    /// App 内登录页（DYAppLoginScreen）；检测到未登录时进「我的」先弹它（老板 2026-11-17）
+    /// App 内登录页（DYAppLoginScreen）；检测到未登录时进「我的」先弹它
     @State private var showLogin = false
     @State private var showAccounts = false
     /// 发布作品：开抖音创作者中心的上传页（DYUploadScreen），关掉后刷新作品列表
@@ -1979,7 +2143,6 @@ struct DYMineScreen: View {
                     if !embedded && chromeModeRaw != DDChromeMode.duoClassic.rawValue {
                         ToolbarItem(placement: .navigation) { Button("返回", systemImage: "chevron.backward") { dismiss() } }
                     }
-                    // 「网页版 / 登录」按钮已按老板要求去掉：未登录时页内仍有「去登录」入口，功能不受影响
                     // 嵌在信息页（简洁 / 极简）时「账号」在右侧栏，顶栏不放，免得跟返回键挤在一起
                     if !embedded {
                         ToolbarItem(placement: .primaryAction) {
@@ -2171,7 +2334,7 @@ struct DYMineScreen: View {
             #endif
             DYLiveModel.log("DDMINE appear cachedUser=\(user != nil) lists=\(models.count)")
             // 未登录：进「我的」先弹登录。看共享 cookie 有没有 sessionid，不等资料接口——
-            // 真机上签名页没加载好时接口报的是「页面还没加载好 / 被拦截」，不是「未登录」，以前因此不弹（老板 11-17）
+            // 真机上签名页没加载好时接口报的是「页面还没加载好 / 被拦截」，不是「未登录」，以前因此不弹
             #if DEBUG
             let selfFixture = ProcessInfo.processInfo.environment["DOUDUO_SELF_FIXTURE"] == "1"
             #else
@@ -2237,7 +2400,7 @@ struct DYMineScreen: View {
         }
     }
 
-    /// 下拉刷新（老板 2026-11-21）：资料（粉丝 / 获赞 / 作品数）和当前这一栏一起重拉；
+    /// 下拉刷新：资料（粉丝 / 获赞 / 作品数）和当前这一栏一起重拉
     /// 其它栏的缓存作废，切过去时再拉新的。拉不到就保留原内容。
     private func pullRefresh(_ m: DYPagedModel) async {
         DYLiveModel.log("DDMINE pull-refresh kind=\(kind.rawValue)")

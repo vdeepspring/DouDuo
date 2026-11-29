@@ -97,14 +97,130 @@ struct DYHomeReselectionGuard: UIViewControllerRepresentable {
 /// column runs out of room. The expanded selector remains a native TabView.
 struct DYSystemTabBar: ViewModifier {
     var hidden = false
+    var owner: DYMainTab? = nil
     @AppStorage(DDChromeMode.key) private var mode = DDChromeMode.classic.rawValue
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 27.1, *), mode == DDChromeMode.duoClassic.rawValue {
-            content.toolbarVisibility(hidden ? .hidden : .visible, for: .tabBar)
-                .toolbarVerticalCompressionBehavior(.prefersToolbarItems)
+            content.toolbarVisibility(.hidden, for: .tabBar)
+                .toolbarVerticalBehavior(.disabled)
                 .toolbarBackgroundVisibility(.hidden, for: .bottomBar)
-                .tabBarMinimizeBehavior(.never)
+                .safeAreaPadding(.bottom, hidden || owner == nil ? 0 : DYClassicBottomBarHeight)
+                .onChange(of: hidden, initial: true) { _, h in
+                    if let owner { DYClassicBarState.shared.set(owner, hidden: h) }
+                }
         } else { content }
+    }
+}
+
+@MainActor @Observable
+final class DYClassicBarState {
+    static let shared = DYClassicBarState()
+    private(set) var hidden: Set<DYMainTab> = []
+    var immersive = false
+    func set(_ tab: DYMainTab, hidden h: Bool) {
+        if h { hidden.insert(tab) } else { hidden.remove(tab) }
+    }
+}
+
+let DYClassicBottomBarHeight: CGFloat = 50
+
+@available(iOS 27.1, *)
+struct DYClassicBottomBar<More: View>: View {
+    static var height: CGFloat { DYClassicBottomBarHeight }
+    let tab: DYMainTab
+    let unread: Int
+    let immersive: Bool
+    let onSelect: (DYMainTab) -> Void
+    let onImmersive: () -> Void
+    @ViewBuilder let more: () -> More
+    @Environment(\.appTheme) private var theme
+    @Environment(\.colorScheme) private var scheme
+
+    private var overVideo: Bool { tab == .home }
+    private var ink: Color { overVideo ? .white : Color.primary }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if !immersive {
+                item("首页", .home)
+                Menu { more() } label: { label("更多", selected: false) }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("douyin.more")
+            }
+            immersiveButton
+            if !immersive {
+                item("消息", .messages, badge: unread)
+                item("我", .mine)
+            }
+        }
+        .frame(height: Self.height)
+        .padding(.horizontal, 6)
+        .frame(maxWidth: .infinity)
+        .ignoresSafeArea(.container, edges: .horizontal)
+        .background {
+            if immersive {
+                Color.clear
+            } else if overVideo {
+                Color.clear
+            } else {
+                Rectangle().fill(.bar).ignoresSafeArea(edges: .bottom)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: immersive)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("douyin.bottomBar")
+    }
+
+    private func label(_ title: String, selected: Bool) -> some View {
+        Text(title)
+            .font(.system(size: 17, weight: selected ? .semibold : .regular))
+            .foregroundStyle(ink.opacity(selected ? 1 : 0.6))
+            .frame(maxWidth: .infinity, minHeight: Self.height)
+            .contentShape(Rectangle())
+            .shadow(color: .black.opacity(overVideo ? 0.45 : 0), radius: 3, y: 1)
+    }
+
+    private func item(_ title: String, _ target: DYMainTab, badge: Int = 0) -> some View {
+        Button { onSelect(target) } label: {
+            Text(title)
+                .font(.system(size: 17, weight: tab == target ? .semibold : .regular))
+                .foregroundStyle(ink.opacity(tab == target ? 1 : 0.6))
+                .shadow(color: .black.opacity(overVideo ? 0.45 : 0), radius: 3, y: 1)
+                .overlay(alignment: .topTrailing) {
+                    if badge > 0 {
+                        Text(badge > 99 ? "99+" : String(badge))
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5)
+                            .frame(minWidth: 17, minHeight: 17)
+                            .background(Capsule().fill(theme.status.danger.color(for: scheme)))
+                            .fixedSize()
+                            .offset(x: 12, y: -8)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: Self.height)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("douyin.tab.\(target)")
+        .accessibilityValue(tab == target ? "已选择" : "")
+    }
+
+    private var immersiveButton: some View {
+        Button(action: onImmersive) {
+            Image(systemName: immersive ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(ink.opacity(immersive ? 0.7 : 1))
+                .frame(width: 40, height: 28)
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(ink.opacity(immersive ? 0.5 : 0.95), lineWidth: 2))
+                .padding(.bottom, 14)
+                .frame(maxWidth: immersive ? nil : .infinity, minHeight: Self.height)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(immersive ? "退出沉浸" : "沉浸模式")
+        .accessibilityIdentifier("douyin.immersive")
     }
 }
 
@@ -191,7 +307,6 @@ struct DYNativeVideoActions: View {
     private func standaloneControls(_ onBack: @escaping () -> Void) -> some View {
         VStack(spacing: 4) {
             backButton(onBack)
-            if actions != nil { cleanButton }
         }
     }
 
@@ -204,14 +319,6 @@ struct DYNativeVideoActions: View {
                     .padding(.leading, 8)
                     .padding(.top, 8)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            } else if showsInlineCleanControl, actions != nil {
-                cleanButton
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular, in: .circle)
-                    .padding(.trailing, 17)
-                    .padding(.top, DYDuoMetrics.isDuoHardware ? 8 : max(inlineTopInset ?? DYDuoMetrics.windowSafeTop, 8) + 52)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                    .ignoresSafeArea(.container, edges: DYDuoMetrics.isDuoHardware ? [] : .top)
             } else {
                 Color.clear.frame(width: 0, height: 0).allowsHitTesting(false)
             }
@@ -231,7 +338,7 @@ struct DYNativeVideoActions: View {
             }
             .axisBehavior(.verticalPreferred)
             .visibilityPriority(.high)
-            .hidden(onBack == nil ? actions == nil || showsInlineCleanControl : verticalEdge == nil)
+            .hidden(onBack == nil || verticalEdge == nil)
 
             // The stable controls anchor is independent of this group's size.
             // A new item identity invalidates the native cached fitting size.
@@ -371,5 +478,28 @@ struct DYAuthorFollowMark: View {
         .overlay {
             if busy { ProgressView().controlSize(.mini).tint(.white) }
         }
+    }
+}
+
+@available(iOS 27.1, *)
+struct DYClassicBottomBarHost<More: View>: View {
+    let tab: DYMainTab
+    let unread: Int
+    let immersive: Bool
+    let onSelect: (DYMainTab) -> Void
+    let onImmersive: () -> Void
+    @ViewBuilder let more: () -> More
+    var body: some View {
+        GeometryReader { g in
+            DYClassicBottomBar(tab: tab, unread: unread, immersive: immersive, onSelect: onSelect,
+                               onImmersive: onImmersive, more: more)
+                .padding(.leading, g.safeAreaInsets.leading)
+                .frame(width: g.size.width + g.safeAreaInsets.leading + g.safeAreaInsets.trailing)
+                .offset(x: -g.safeAreaInsets.leading)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+        }
+        .frame(height: DYClassicBottomBarHeight)
+        .padding(.bottom, 4)
+        .ignoresSafeArea(.container, edges: .bottom)
     }
 }

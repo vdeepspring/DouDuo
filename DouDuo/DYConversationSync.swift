@@ -77,7 +77,6 @@ enum DYConversationSync {
 }
 
 /// 信息板块后台预热：刷视频时就把私信网页挂起来、列表读好。
-/// 老板要求「进信息页完全不用重新加载」——靠的就是这里在后台把 DOM 和缓存都准备好。
 /// 只在 App 前台、且消息页没打开时工作；进后台立刻停，不白耗电。
 @MainActor
 final class DYChatPrewarm {
@@ -100,11 +99,17 @@ final class DYChatPrewarm {
         }
         let cache = DYMessageCache.shared
         guard cache.hasSession, !cache.accountScope.isEmpty else { return }
-        guard let web, !web.isLoading else { return }
-        guard now.timeIntervalSince(lastRead) >= interval else { return }
-        lastRead = now
+        guard now.timeIntervalSince(lastRead) >= (DYNativeChat.enabled ? 20 : interval) else { return }
+        let out: DYConversationSync.Outcome
         let t0 = Date()
-        let out = await DYConversationSync.read(web: web, account: cache.accountScope)
+        if DYNativeChat.enabled, let bridge = DouyinBridge.primary {
+            lastRead = now
+            out = await DYNativeConversationSync.read(account: cache.accountScope, bridge: bridge, minInterval: 15)
+        } else {
+            guard let web, !web.isLoading else { return }
+            lastRead = now
+            out = await DYConversationSync.read(web: web, account: cache.accountScope)
+        }
         reads += 1
         rows = out.rows.count
         if now.timeIntervalSince(lastLog) > 60 {

@@ -13,8 +13,8 @@ def check(ok, msg):
 page = feed[feed.index("struct DYUpstreamVideoPage: View"):feed.index("struct DYClassicVideoPage: View")]
 classic = feed[feed.index("struct DYClassicVideoPage: View"):feed.index("enum DYFormat")]
 host = feed[feed.index("struct DYUpstreamFeedScreen: DYRecommendFeedHost"):feed.index("struct DYWebTarget")]
-check('railItem("eye.slash", "", tint: fg, "douyin.cleanScreen")' in page, "右栏有清屏键")
-check("feedCleanAvailable && onBack == nil" in page and 'railItem("magnifyingglass", "", tint: fg, "douyin.search", onSearch)' in page,
+check('DYRailSlot(id: "douyin.cleanScreen", icon: "eye.slash"' in page, "右栏有清屏键")
+check("feedCleanAvailable && onBack == nil" in page and 'DYRailSlot(id: "douyin.search", icon: "magnifyingglass", tint: fg, action: onSearch)' in page,
       "只在首页换成清屏，带返回键的页面仍是搜索")
 check('Button("搜索", systemImage: "magnifyingglass") { onSearch() }' in page, "搜索挪进「更多」")
 check(".opacity(boost.boosting || feedClean ? 0 : 1)" in page and ".allowsHitTesting(!feedClean)" in page, "清屏时右栏和左下信息收起且点不到")

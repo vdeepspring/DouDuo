@@ -1849,6 +1849,8 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     /// 顶栏「我的」按钮用的账号头像
     @State private var myUser: DYUser?
     @State private var authorTarget: DYAweme.Author?
+    /// 视频上左滑打开的作者主页：全屏（点头像打开的 authorTarget 仍是半屏弹出）
+    @State private var authorFullTarget: DYAweme.Author?
     @Environment(\.horizontalSizeClass) private var hSize
     @State private var showMessages = false
     /// 从模块菜单「我的」打开信息页时直接停在「我的」
@@ -1858,7 +1860,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     /// 先弹页面、动画走完再让视频页退场；弹出时外层视频已经由 pauseAll(.cover) 暂停，不会漏声。
     @State private var messagesCovering = false
     /// 盖在视频上的页面（我的/信息/搜索/作者）打开时，所有视频和直播都停
-    private var overlayOpen: Bool { hashtagFilterPresented || (showSearch && (!searchIsSplit || searchSession?.presentsVideo == true)) || showMine || messagesCovering || authorTarget != nil }
+    private var overlayOpen: Bool { hashtagFilterPresented || (showSearch && (!searchIsSplit || searchSession?.presentsVideo == true)) || showMine || messagesCovering || authorTarget != nil || authorFullTarget != nil }
     @AppStorage(DDChromeMode.key) private var chromeModeRaw = DDChromeMode.classic.rawValue
     private var chromeMode: DDChromeMode { DDChromeMode(rawValue: chromeModeRaw) ?? .classic }
     /// 半折叠/合屏：顶栏要整体左移躲开前摄挖孔，间距也收紧（默认模式用）
@@ -2366,6 +2368,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             } else if tab == .follow {
                 DYFollowFeed(bridge: bridge, insets: insets, active: tab == .follow && web == nil && !overlayOpen,
                              onAuthor: { a in authorTarget = a.author },
+                             onAuthorFull: { a in authorFullTarget = a.author },
                              onLogin: { showAppLogin = true },
                              onToast: { showToast($0) }, onComments: { item in
                                  followCommentItem = item; showComments = true
@@ -2427,6 +2430,14 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             }
                 .presentationDetents([.medium, .large])
                 .presentationBackground(Color.ddBackground)
+        }
+        // 左滑进作者主页：全屏，左上返回键 / 左缘右滑返回
+        .fullScreenCover(item: $authorFullTarget, onDismiss: { DDPlayback.shared.releaseCover() }) { a in
+            NavigationStack {
+                DYAuthorScreen(bridge: bridge, author: a, onWeb: { u in authorFullTarget = nil; web = DYWebTarget(url: u) })
+            }
+            .background(Color.ddBackground)
+            .onAppear { DDPlayback.shared.pauseAll(reason: .cover) }
         }
 
     }
@@ -2829,7 +2840,9 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                            onToast: { showToast($0) },
                            onDislike: { dislike(item.id) },
                            moreExtras: extras,
-                           onEnded: { playNext(after: item.id) })
+                           onEnded: { playNext(after: item.id) },
+                           // 左滑：全屏打开作者主页（点头像仍是半屏弹出）
+                           onNavigateLeft: { authorFullTarget = item.author })
             .environment(\.dyOfflineVideoPlayback, offlinePlaybackContext(for: item))
     }
 
@@ -3106,7 +3119,8 @@ struct DYVideoPage: View {
                     liked: liked, collected: collected, onLike: onLike, onCollect: onCollect,
                     onDoubleTap: onDoubleTap, onComments: onComments, onSearch: onSearch, onAuthor: onAuthor,
                     onSavePosition: onSavePosition, preloader: preloader, bridge: bridge, onToast: onToast,
-                    onDislike: onDislike, moreExtras: moreExtras, onEnded: onEnded, onBack: onBack ?? standaloneBack)
+                    onDislike: onDislike, moreExtras: moreExtras, onEnded: onEnded, onBack: onBack ?? standaloneBack,
+                    onSwipeLeft: onNavigateLeft)
             }
         }
         .modifier(DYForwardFeedbackPresentation(bottomInset: insets.bottom, isCurrent: isCurrent))
@@ -4145,13 +4159,16 @@ struct DYUpstreamVideoPage: View {
     @StateObject private var boost = DYBoostControl()
     private var immersive: DYImmersiveState { DYImmersiveState.shared }
     private var immersed: Bool { immersive.on && onBack == nil }
+    /// 视频上左滑：进作者主页（首页推荐 / 关注给的是全屏主页；其余页面没给就跟点头像一样）。
+    /// 横滑不再拖进度（自改）；拖进度用底部进度条。右滑不做事。
+    var onSwipeLeft: (() -> Void)? = nil
 
     init(item: DYAweme, isCurrent: Bool, insets: EdgeInsets, resume: Double?, liked: Bool, collected: Bool,
          onLike: @escaping () -> Void, onCollect: @escaping () -> Void, onDoubleTap: @escaping () -> Void,
          onComments: @escaping () -> Void, onSearch: @escaping () -> Void, onAuthor: @escaping () -> Void, onSavePosition: @escaping (Double) -> Void,
          preloader: DYPreloader, bridge: DouyinBridge? = nil, onToast: ((String) -> Void)? = nil,
          onDislike: (() -> Void)? = nil, moreExtras: AnyView = AnyView(EmptyView()),
-         onEnded: (() -> Void)? = nil, onBack: (() -> Void)? = nil) {
+         onEnded: (() -> Void)? = nil, onBack: (() -> Void)? = nil, onSwipeLeft: (() -> Void)? = nil) {
         self.item = item; self.isCurrent = isCurrent; self.insets = insets; self.resume = resume
         self.liked = liked; self.collected = collected
         self.onLike = onLike; self.onCollect = onCollect; self.onDoubleTap = onDoubleTap
@@ -4161,6 +4178,7 @@ struct DYUpstreamVideoPage: View {
         self.moreExtras = moreExtras
         self.onEnded = onEnded
         self.onBack = onBack
+        self.onSwipeLeft = onSwipeLeft
     }
 
     var body: some View {
@@ -4173,7 +4191,7 @@ struct DYUpstreamVideoPage: View {
                 // AVFoundation 会直接报 -11828（实测长横屏视频因此黑屏 14–28 秒）。
                 // 长视频：整条缓存好了本地播，没缓存好就走重定向地址流播（1–2 秒起播）。
                 let url = usesOfflineFile ? source : (DYVideoCache.localURL(item.id) ?? source)
-                // 复用影库播放器：横滑快进（带预览缩略图）、双击、长按 2 倍速、竖滑切视频、底部可拖进度条、VLC 兜底
+                // 复用影库播放器：左滑进作者主页（不再横滑快进）、双击、长按 2 倍速、竖滑切视频、底部可拖进度条、VLC 兜底
                 PlayerPage.external(id: item.id, title: item.desc, url: url, durationSec: item.duration,
                                     isActive: isCurrent && !shareCoversOfflineVideo, topInset: insets.top, bottomInset: insets.bottom,
                                     resumePosition: resume, compactChrome: true,
@@ -4195,6 +4213,7 @@ struct DYUpstreamVideoPage: View {
                                     videoAspect: item.height > 0 ? item.width / item.height : 0,
                                     headEndSeconds: nil,
                                     continuationURL: nil,
+                                    onSwipeLeft: { if !boost.blocksTap { (onSwipeLeft ?? onAuthor)() } },
                                     boost: boost)
                     .environment(\.dyImmersiveVideo, immersed)
             } else if usesOfflineFile {

@@ -2951,6 +2951,8 @@ struct DYFollowFeed: View {
     let insets: EdgeInsets
     let active: Bool
     let onAuthor: (DYAweme) -> Void
+    /// 视频上左滑进作者主页（全屏）；没给就跟点头像一样
+    var onAuthorFull: ((DYAweme) -> Void)? = nil
     let onLogin: () -> Void
     let onToast: (String) -> Void
     let onComments: (DYAweme) -> Void
@@ -3010,7 +3012,8 @@ struct DYFollowFeed: View {
                                         onDoubleTap: { like(item.id, force: true) }, onComments: { onComments(item) },
                                         onAuthor: { onAuthor(item) }, onSavePosition: { resume[item.id] = $0 },
                                         preloader: preloader, bridge: bridge, onToast: onToast,
-                                        onNavigateLeft: onChannelDrag == nil ? onShowRecommendations : nil,
+                                        onNavigateLeft: onChannelDrag == nil
+                                            ? (onShowRecommendations ?? onAuthorFull.map { full in { full(item) } }) : nil,
                                         onChannelDrag: onChannelDrag, onChannelDragEnd: onChannelDragEnd)
                     })
                     .scrollTargetLayout()

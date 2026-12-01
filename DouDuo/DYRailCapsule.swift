@@ -33,9 +33,14 @@ struct DYRailCapsule: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.horizontalSizeClass) private var hSize
     @Environment(\.verticalSizeClass) private var vSize
-    static let columnWidth: CGFloat = 54
-    static let width: CGFloat = 44
-    static func width(_ hSize: UserInterfaceSizeClass?) -> CGFloat { width }
+    /// 胶囊宽度跟系统侧栏状态区（显示时间 / Wi-Fi 那颗）一样宽（自改，见 DYSystemCapsule）；量不到时 44pt
+    static let defaultWidth: CGFloat = 44
+    static var width: CGFloat { DYSystemCapsule.current ?? defaultWidth }
+    static func width(_ hSize: UserInterfaceSizeClass?) -> CGFloat {
+        DYSystemCapsule.width(regular: hSize == .regular) ?? defaultWidth
+    }
+    /// 外面这一列至少比胶囊宽 10pt（原来 44 → 54）
+    static var columnWidth: CGFloat { max(54, width + 10) }
 
     private var railWidth: CGFloat { Self.width(hSize) }
     /// 横屏矮屏（外屏横放等）：收紧行距和带数字的行高，整列不顶出屏幕上沿

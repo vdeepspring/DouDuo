@@ -84,7 +84,7 @@ struct DYSettingsScreen: View {
                 }
 
                 Section {
-                    DDSettingRow(icon: "sun.max.fill", tint: .orange, title: "环境光", subtitle: "视频没铺满时四周跟随画面颜色") {
+                    DDSettingRow(icon: "sun.max.fill", tint: .orange, title: "环境光", subtitle: "视频没铺满时，两侧用画面镜像 + 模糊填满") {
                         Toggle("环境光", isOn: ambientOn).labelsHidden().tint(accent)
                             .accessibilityIdentifier("settings.ambient")
                     }

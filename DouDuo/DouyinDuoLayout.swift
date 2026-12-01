@@ -1000,9 +1000,67 @@ final class DYWindowInsets {
         pending = true
         DispatchQueue.main.async { [self] in
             pending = false
-            let v = UIApplication.shared.connectedScenes
-                .compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets ?? .zero
-            if v != insets { insets = v }
+            let window = UIApplication.shared.connectedScenes
+                .compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+            let v = window?.safeAreaInsets ?? .zero
+            if v != insets { insets = v; DYSystemCapsule.measure(in: window) }
+            else if !measuredOnce { measuredOnce = true; DYSystemCapsule.measure(in: window) }
         }
+    }
+    @ObservationIgnored private var measuredOnce = false
+}
+
+/// iPhone Duo 把状态栏（时间 / Wi-Fi）和工具栏、标签栏挪到侧边时，系统那颗状态胶囊的实际宽度。
+/// 右侧点赞 / 评论那一列胶囊照它画，看起来和上面的时间胶囊一样宽（自改）。
+/// Apple「Designing for iPhone Duo」没给固定数值，要求「Avoid fixed widths」、按系统实际布局走，所以运行时量：
+/// 1. 状态栏在侧边时 statusBarFrame 是竖长条，取它的宽；
+/// 2. 取不到就找窗口里系统标签栏胶囊（TabBarItemPlatterView，经典模式有），取它的宽；
+/// 都没有（普通 iPhone、内屏竖放状态栏在顶上）就不改，胶囊保持 44pt。外屏 / 内屏分开存，落盘下次直接用。
+enum DYSystemCapsule {
+    private static func key(_ regular: Bool) -> String { "douduo_system_capsule_w_" + (regular ? "regular" : "compact") }
+    nonisolated(unsafe) private static var cache: [Bool: CGFloat] = [:]
+    /// 最近一次量到的那一边（当前窗口）
+    nonisolated(unsafe) private static var lastRegular: Bool?
+
+    static func width(regular: Bool) -> CGFloat? {
+        if let w = cache[regular] { return w }
+        let w = UserDefaults.standard.double(forKey: key(regular))
+        guard w > 0 else { return nil }
+        cache[regular] = CGFloat(w)
+        return CGFloat(w)
+    }
+
+    static var current: CGFloat? { lastRegular.flatMap { width(regular: $0) } }
+
+    @MainActor static func measure(in window: UIWindow?) {
+        guard let window, window.bounds.width > 1 else { return }
+        let regular = window.traitCollection.horizontalSizeClass == .regular
+        lastRegular = regular
+        var source = "statusbar"
+        var found: CGRect?
+        if let f = window.windowScene?.statusBarManager?.statusBarFrame, f.height > f.width * 1.5, f.width >= 30, f.width <= 80 {
+            found = f
+        } else {
+            source = "tabbar"
+            func walk(_ v: UIView, depth: Int) {
+                guard depth < 40, !v.isHidden, v.alpha > 0.01 else { return }
+                if NSStringFromClass(type(of: v)).contains("TabBarItemPlatterView") {
+                    let f = v.convert(v.bounds, to: window)
+                    // 竖向胶囊：高 > 宽、贴右边、宽在 30~80
+                    if f.height > f.width, f.width >= 30, f.width <= 80, f.maxX > window.bounds.width * 0.7 {
+                        if found == nil || f.width < found!.width { found = f }
+                    }
+                }
+                for sub in v.subviews { walk(sub, depth: depth + 1) }
+            }
+            walk(window, depth: 0)
+        }
+        guard let found else { return }
+        // 太窄 / 太宽都不像状态胶囊：夹在 44~64
+        let w = min(64, max(44, (found.width * 2).rounded() / 2))
+        guard cache[regular] != w else { return }
+        cache[regular] = w
+        UserDefaults.standard.set(Double(w), forKey: key(regular))
+        DYLiveModel.log("DDCAPSULE w=\(w) regular=\(regular) source=\(source) frame=\(found)")
     }
 }

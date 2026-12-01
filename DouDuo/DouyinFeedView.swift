@@ -2569,10 +2569,11 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             GeometryReader { safeGeometry in
                 let columnInset = edge == .leading ? safeGeometry.safeAreaInsets.leading : safeGeometry.safeAreaInsets.trailing
                 // Preserve the theme's optical inset so the circles align with system status glyphs.
-                let outerPadding = columnInset > 0 ? max(0, (columnInset - 54) / 2 + theme.media.expandedRailOpticalInset) : 12
+                let col = DYRailCapsule.columnWidth
+                let outerPadding = columnInset > 0 ? max(0, (columnInset - col) / 2 + theme.media.expandedRailOpticalInset) : 12
                 GeometryReader { geometry in
-                    let railX = edge == .leading ? outerPadding : geometry.size.width - outerPadding - 54
-                    let railFrame = CGRect(x: railX, y: geometry.size.height - 92 - railHeight, width: 54, height: railHeight)
+                    let railX = edge == .leading ? outerPadding : geometry.size.width - outerPadding - col
+                    let railFrame = CGRect(x: railX, y: geometry.size.height - 92 - railHeight, width: col, height: railHeight)
                     let cameraDrop: CGFloat = {
                         guard short, #available(iOS 27.1, *) else { return 0 }
                         return DYReservedNudge.mirroredBottomDrop(
@@ -2596,7 +2597,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                             }
                         }
                     }
-                    .frame(width: 54, height: railHeight, alignment: .top)
+                    .frame(width: col, height: railHeight, alignment: .top)
                     .modifier(DYRailReservedNudge(railEdge: edge, verticalSpace: (-max(0, geometry.size.height - railHeight - 92))...92))
                     .offset(y: cameraDrop)
                     .padding(.horizontal, outerPadding)
@@ -2656,7 +2657,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     private var layoutAModuleButton: some View {
         let place = DYLiveLayoutToggle.layoutAModuleFrame(
             interaction: layoutAModuleAnchor.pane,
-            button: CGSize(width: 54, height: DDRailMetrics.entryDiameter),
+            button: CGSize(width: DYRailCapsule.columnWidth, height: DDRailMetrics.entryDiameter),
             compact: layoutAModuleAnchor.compact,
             safeBottom: layoutAModuleAnchor.safeBottom,
             safeTrailing: layoutAModuleAnchor.safeTrailing)
@@ -2682,7 +2683,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
         }
         // 占位固定：入口总高 50 + 下方间距，让入口到胶囊的距离和「胶囊到更多」一致（见 DDRailMetrics）
         .frame(width: DDRailMetrics.entryDiameter, height: DDRailMetrics.entryDiameter)
-        .frame(width: 54)
+        .frame(width: DYRailCapsule.columnWidth)
     }
 
     /// 入口按钮：
@@ -2919,7 +2920,7 @@ private struct DDRailProgressRing: View {
 }
 
 enum DDRailMetrics {
-    static let entryDiameter: CGFloat = DYRailCapsule.width
+    static var entryDiameter: CGFloat { DYRailCapsule.width }
 }
 
 /// 按住 ≥ threshold 秒算「长按」，抬手前一直保持；不满 threshold 抬手算「单击」。
@@ -4135,8 +4136,8 @@ struct DYUpstreamVideoPage: View {
     private var usesOfflineFile: Bool { offlinePlayback?.inLibrary == true }
     @Environment(\.horizontalSizeClass) private var hSize
     @Environment(\.verticalSizeClass) private var vSize
-    private var railWidth: CGFloat { hSize == .compact ? 50 : 54 }
-    private var actionColumnWidth: CGFloat { 54 }
+    private var railWidth: CGFloat { DYRailCapsule.width(hSize) }
+    private var actionColumnWidth: CGFloat { DYRailCapsule.columnWidth }
     /// 右侧按钮列离底部的额外抬高：横屏矮屏只留一点，否则整列顶出屏幕上沿
     private var actionsLift: CGFloat {
         guard item.images.isEmpty else { return 0 }

@@ -3,8 +3,9 @@ import AVFoundation
 import CoreImage
 import UIKit
 
-/// 视频环境光：从正在播的 AVPlayerItem 取帧（AVPlayerItemVideoOutput），缩成 48px 宽、模糊后铺满背景再压暗。
-/// 主色保持黑，颜色跟着画面实时变（TikTok 式）。替代原来的「模糊封面」静态背景。
+/// 视频环境光：从正在播的 AVPlayerItem 取帧（AVPlayerItemVideoOutput），缩小、模糊后铺满背景再压暗。
+/// 视频两侧（或上下）留出的空白里放画面的镜像 + 模糊（小红书式，自改：镜像清楚可见、轻微压暗，
+/// 原来只有靠缝 40% 再淡到 0、整体偏暗）；角落等镜像盖不到的地方仍是压暗的色光。
 /// 试过放弃的两条路（2026-11 Duo 真机实测）：
 /// - 同一个 AVPlayer 再挂第二个 AVPlayerLayer：第二层一直不出帧（isReadyForDisplay=false）。
 /// - 系统 UIBackgroundExtensionView：是把画面边缘镜像拉伸出去，出竖条色带，不是环境光。
@@ -204,11 +205,15 @@ final class DYAmbientFrameView: UIView {
             let base = smoothed ?? small
             let glow = base.clampedToExtent().applyingGaussianBlur(sigma: 4).cropped(to: base.extent)
                 .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0.8])
-            let mirror = base.clampedToExtent().applyingGaussianBlur(sigma: 3.2).cropped(to: base.extent)
-                .applyingFilter("CIGammaAdjust", parameters: ["inputPower": 1.3])
+            // 镜像单独用 160px 宽的图：比环境光那张清楚，模糊半径约为画面宽的 4%（小红书式的「看得出是什么、但是糊的」）
+            let mscale = 160 / max(src.extent.width, 1)
+            var msrc = src.transformed(by: CGAffineTransform(scaleX: mscale, y: mscale))
+            msrc = msrc.transformed(by: CGAffineTransform(translationX: -msrc.extent.minX, y: -msrc.extent.minY))
+            let mirror = msrc.clampedToExtent().applyingGaussianBlur(sigma: 6.5).cropped(to: msrc.extent)
+                .applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -0.45])
                 .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.05])
             let cg = Self.ci.createCGImage(glow, from: base.extent)
-            let mg = Self.ci.createCGImage(mirror, from: base.extent)
+            let mg = Self.ci.createCGImage(mirror, from: msrc.extent)
             let proj = desk ? DYDeskProjection.render(src, ci: Self.ci) : nil
             let aspect = src.extent.width / max(src.extent.height, 1)
             DispatchQueue.main.async {
@@ -272,7 +277,8 @@ final class DYAmbientMirror: UIView {
         guard !isHidden else { return }
         frame = gap
         fade.frame = bounds
-        let strong = UIColor(white: 1, alpha: 0.4).cgColor, mid = UIColor(white: 1, alpha: 0.12).cgColor, none = UIColor(white: 1, alpha: 0).cgColor
+        // 小红书式：靠缝处镜像几乎完整（与画面无缝衔接），越往外只稍微淡一点，不再淡到看不见
+        let strong = UIColor(white: 1, alpha: 0.96).cgColor, mid = UIColor(white: 1, alpha: 0.88).cgColor, none = UIColor(white: 1, alpha: 0.72).cgColor
         switch side {
         case .left: fade.startPoint = CGPoint(x: 1, y: 0.5); fade.endPoint = CGPoint(x: 0, y: 0.5)
         case .right: fade.startPoint = CGPoint(x: 0, y: 0.5); fade.endPoint = CGPoint(x: 1, y: 0.5)

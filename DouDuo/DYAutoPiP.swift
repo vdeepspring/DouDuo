@@ -1,6 +1,5 @@
 import Foundation
 
-/// Short-video preference; clean-screen mode retains its existing PiP behavior.
 enum DYAutoPiP {
     static let storageKey = "douyin_auto_pip_v1"
 
@@ -8,8 +7,8 @@ enum DYAutoPiP {
         defaults.bool(forKey: storageKey)
     }
 
-    static func shortVideoWantsAutomaticPiP(preference: Bool, cleanScreen: Bool, isActive: Bool) -> Bool {
-        isActive && (cleanScreen || preference)
+    static func shortVideoWantsAutomaticPiP(preference: Bool, cleanScreen _: Bool, isActive: Bool) -> Bool {
+        isActive && preference
     }
 
     /// System PiP controls the AVPlayer audio track, including pause/resume.

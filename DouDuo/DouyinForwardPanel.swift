@@ -29,6 +29,7 @@ struct DYClassicNativeForwardPanel: View {
     var composer: AnyView? = nil
     /// 朋友横排滑到最后的「更多」：打开搜索全部朋友（官方同款）
     var onMore: (() -> Void)? = nil
+    var contactOverride: AnyView? = nil
 
     @ScaledMetric(relativeTo: .subheadline) private var itemWidth: CGFloat = 84
     private let avatarSize: CGFloat = 54
@@ -38,7 +39,9 @@ struct DYClassicNativeForwardPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             header
 
-            if contacts.isEmpty {
+            if let contactOverride {
+                contactOverride
+            } else if contacts.isEmpty {
                 contactStatus
                     .frame(maxWidth: .infinity, minHeight: avatarSize + inset * 2)
                     .padding(.horizontal, inset)
@@ -241,6 +244,7 @@ struct DYUpstreamNativeForwardPanel: View {
     var composer: AnyView? = nil
     /// 朋友横排滑到最后的「更多」：打开搜索全部朋友（官方同款）
     var onMore: (() -> Void)? = nil
+    var contactOverride: AnyView? = nil
 
     @ScaledMetric(relativeTo: .subheadline) private var itemWidth: CGFloat = 84
     private let avatarSize: CGFloat = 60
@@ -250,7 +254,9 @@ struct DYUpstreamNativeForwardPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             header
 
-            if contacts.isEmpty {
+            if let contactOverride {
+                contactOverride
+            } else if contacts.isEmpty {
                 contactStatus
                     .frame(maxWidth: .infinity, minHeight: avatarSize + inset * 2)
                     .padding(.horizontal, inset)
@@ -445,14 +451,15 @@ struct DYNativeForwardPanel: View {
     var composer: AnyView? = nil
     /// 朋友横排滑到最后的「更多」：打开搜索全部朋友（官方同款）
     var onMore: (() -> Void)? = nil
+    var contactOverride: AnyView? = nil
     @AppStorage(DDChromeMode.key) private var mode = DDChromeMode.classic.rawValue
     var body: some View {
         if #available(iOS 27.1, *), mode == DDChromeMode.duoClassic.rawValue {
             DYClassicNativeForwardPanel(contacts: contacts, loading: loading, status: status, actions: actions,
-                                       onContact: onContact, onAction: onAction, onClose: onClose, selectedID: selectedID, composer: composer, onMore: onMore)
+                                       onContact: onContact, onAction: onAction, onClose: onClose, selectedID: selectedID, composer: composer, onMore: onMore, contactOverride: contactOverride)
         } else {
             DYUpstreamNativeForwardPanel(contacts: contacts, loading: loading, status: status, actions: actions,
-                                        onContact: onContact, onAction: onAction, onClose: onClose, selectedID: selectedID, composer: composer, onMore: onMore)
+                                        onContact: onContact, onAction: onAction, onClose: onClose, selectedID: selectedID, composer: composer, onMore: onMore, contactOverride: contactOverride)
         }
     }
 }

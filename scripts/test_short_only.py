@@ -24,8 +24,6 @@ check(settings.count("@AppStorage(DYFeedExtras.shortOnlyKey) private var shortOn
 check('Picker("只刷短视频", selection: $shortOnly)' in settings and 'title: "只刷短视频"' in settings, "设置 → 推荐 里有「只刷短视频」")
 check(feed.count("@AppStorage(DYFeedExtras.shortOnlyKey) private var shortOnlyMax = 0") == 2, "两套推荐根视图都监听开关")
 check(feed.count("|short=\\(shortOnlyMax)\") { await applyHashtagFilter() }") == 2, "切换时长后立即重筛当前列表")
-check(feed.count(".onChange(of: portraitMixOn) { _, _ in remixUpcoming() }") == 2, "切换竖屏 70% 竖版后重排后面的")
-check('@AppStorage("douyin_portrait_mix_v1") var portraitMix = false' in feed and 'portraitMixKey = "douyin_portrait_mix_v1"' in extras, "竖屏 70% 竖版开关键名一致")
 check('var landscapeOnlyActive: Bool { screenWide && (landscapeWhenWide || defaults.integer(forKey: "douyin_short_only_v1") > 0) }' in model,
       "只刷短视频时横着看只放横屏")
 check(feed.count(".onChange(of: shortOnlyMax) { _, _ in remixUpcoming() }") == 2, "切换只刷短视频后重排后面的")

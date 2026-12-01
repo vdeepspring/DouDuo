@@ -97,6 +97,19 @@ enum DYStreamPlan {
         return min(shape.total, max(byTime, shape.mediaStart + max(minimumHeadBytes, minimumMediaBytes)))
     }
 
+    static func pickResolution(_ available: [Int], target: Int) -> Int? {
+        let usable = available.filter { $0 > 0 }
+        return usable.filter { $0 <= target }.max() ?? usable.min()
+    }
+
+    static func topUp(base: Int64, fedEnd: Int64?, buffered: Double?, shape: Shape, cellular: Bool) -> Int64 {
+        guard let fedEnd, let buffered, buffered.isFinite else { return base }
+        let short = (cellular ? lookaheadCellular : lookaheadWiFi) - max(0, buffered)
+        guard short > 0 else { return base }
+        let extra = fedEnd + Int64(shape.bytesPerSecond * short * 1.5)
+        return min(shape.total, max(base, extra))
+    }
+
     /// 跳着读（拖进度 / 尾部 moov）给的临时窗口
     static func jumpWindow(from start: Int64, shape: Shape) -> Range<Int64> {
         let bytes = max(Int64(shape.bytesPerSecond * jumpWindowSeconds), 1024 * 1024)

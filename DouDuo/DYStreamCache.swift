@@ -15,6 +15,42 @@ import UIKit
 /// - 还没划到的条只下开头几秒（秒开够用）；
 /// - 正在看的条只比播放位置多下十几到三十秒；
 /// - 划走就停，没看的部分一个字节都不下；看完的自然拼成完整文件，下次离线也能播。
+enum DYVideoQuality: String, CaseIterable, Identifiable {
+    case auto
+    case p1080 = "1080"
+    case p720 = "720"
+    case p540 = "540"
+
+    static let wifiKey = "douduo_quality_wifi_v1"
+    static let cellularKey = "douduo_quality_cellular_v1"
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .auto: "自动"
+        case .p1080: "1080p"
+        case .p720: "720p"
+        case .p540: "540p"
+        }
+    }
+    var target: Int? { self == .auto ? nil : Int(rawValue) }
+
+    static func stored(cellular: Bool) -> DYVideoQuality {
+        UserDefaults.standard.string(forKey: cellular ? cellularKey : wifiKey).flatMap(DYVideoQuality.init(rawValue:)) ?? .auto
+    }
+    static var current: DYVideoQuality { stored(cellular: DYNetPath.shared.cellular) }
+
+    static func pick(_ gears: [DYAweme.Gear], target: Int) -> DYAweme.Gear? {
+        DYStreamPlan.pickResolution(gears.map(\.res), target: target).flatMap { r in gears.first { $0.res == r } }
+    }
+
+    static func choice(for item: DYAweme) -> (res: Int, url: URL)? {
+        guard let target = current.target, let gears = item.gears, let g = pick(gears, target: target),
+              let url = URL(string: g.url), url.absoluteString != item.play else { return nil }
+        return (g.res, url)
+    }
+}
+
 enum DYStream {
     static let scheme = "ddstream"
 
@@ -155,6 +191,7 @@ final class DYStreamEntry: @unchecked Sendable {
     var pumping = false
     /// 正在下载中的区间：别的请求要这段就等它写进来，不重复下
     var inflight: [Range<Int64>] = []
+    var fedEnd: Int64?
     /// 第一次拿文件大小（多个请求同时来只发一次）
     var infoTask: Task<Void, Error>?
     let lock = NSLock()
@@ -238,6 +275,7 @@ final class DYStreamStore: @unchecked Sendable {
     private var items: [String: DYAweme] = [:]
     private var currentID: String?
     private var playhead: [String: Double] = [:]
+    private var buffered: [String: Double] = [:]
     /// 当前条播放位置最后一次推进的时间：一直不动 = 还没起播 / 卡住等数据
     private var advancedAt = Date.distantPast
     /// 本次运行网络总下载量（日志对比用）
@@ -246,13 +284,14 @@ final class DYStreamStore: @unchecked Sendable {
     /// 登记一条并返回缓存 key。省流量模式（用流量时）优先用低一档的地址（抖音给的 H.265 档通常一半码率）
     @discardableResult
     func register(_ item: DYAweme, remote: URL) -> String {
-        let saver = DYStream.saving ? item.playSaver.flatMap(URL.init(string:)) : nil
-        let key = saver != nil ? item.id + "~s" : item.id
-        var sources = [saver, remote, item.play.flatMap(URL.init(string:)), item.playAlt.flatMap(URL.init(string:))].compactMap { $0 }
+        let chosen = DYVideoQuality.choice(for: item)
+        let key = chosen.map { item.id + "~" + String($0.res) } ?? item.id
+        var sources = [chosen?.url, remote, item.play.flatMap(URL.init(string:)), item.playAlt.flatMap(URL.init(string:))].compactMap { $0 }
         var seen = Set<URL>(); sources = sources.filter { seen.insert($0).inserted }
         lock.lock(); defer { lock.unlock() }
         items[item.id] = item
         if let e = entries[key] { e.item = item; e.sources = sources; e.lastUsed = Date(); return key }
+        DYLiveModel.log("DDQUALITY \(item.id.suffix(6)) want=\(DYVideoQuality.current.rawValue) cellular=\(DYNetPath.shared.cellular) pick=\(chosen.map { String($0.res) } ?? "auto") gears=\((item.gears ?? []).map { String($0.res) }.joined(separator: ","))")
         let e = DYStreamEntry(key: key, item: item, sources: sources)
         e.loadMeta()
         entries[key] = e
@@ -324,7 +363,7 @@ final class DYStreamStore: @unchecked Sendable {
     private func logLeave(_ list: [DYStreamEntry]) {
         for e in list {
             e.lock.lock(); let got = e.fetched, total = e.total ?? 0, have = DYStreamPlan.covered(e.ranges); e.lock.unlock()
-            DYLiveModel.log("DDSTREAM leave \(e.id.suffix(6)) key=\(e.key == e.id ? "hd" : "saver") net=\(got / 1024)KB have=\(have / 1024)KB total=\(total / 1024)KB watched=\(Int(position(e.id) ?? 0))/\(Int(e.item.duration))s session=\(sessionBytes / 1024 / 1024)MB")
+            DYLiveModel.log("DDSTREAM leave \(e.id.suffix(6)) key=\(e.key == e.id ? "auto" : String(e.key.dropFirst(e.id.count + 1))) net=\(got / 1024)KB have=\(have / 1024)KB total=\(total / 1024)KB watched=\(Int(position(e.id) ?? 0))/\(Int(e.item.duration))s session=\(sessionBytes / 1024 / 1024)MB")
         }
     }
 
@@ -352,7 +391,7 @@ final class DYStreamStore: @unchecked Sendable {
         e.lock.lock(); defer { e.lock.unlock() }
         func kb(_ r: Range<Int64>) -> String { "\(r.lowerBound / 1024)-\(r.upperBound / 1024)" }
         let total = e.total.map { "\($0 / 1024)KB" } ?? "?"
-        return "key=\(e.key == e.id ? "hd" : "saver") total=\(total) moovEnd=\(e.mediaStart.map { "\($0 / 1024)KB" } ?? "?") have=[\(e.ranges.map(kb).joined(separator: ","))] inflight=[\(e.inflight.map(kb).joined(separator: ","))] horizon=\(horizon) starving=\(starving) pumping=\(e.pumping) windows=\(e.windows.count)"
+        return "key=\(e.key == e.id ? "auto" : String(e.key.dropFirst(e.id.count + 1))) total=\(total) moovEnd=\(e.mediaStart.map { "\($0 / 1024)KB" } ?? "?") have=[\(e.ranges.map(kb).joined(separator: ","))] inflight=[\(e.inflight.map(kb).joined(separator: ","))] horizon=\(horizon) starving=\(starving) pumping=\(e.pumping) windows=\(e.windows.count)"
     }
     func position(_ id: String) -> Double? { lock.lock(); defer { lock.unlock() }; return playhead[id] }
 
@@ -360,15 +399,41 @@ final class DYStreamStore: @unchecked Sendable {
 
     /// 这条现在最多允许下到哪个字节
     func horizon(_ e: DYStreamEntry) -> Int64? {
-        e.lock.lock(); let shape = e.shape; e.lock.unlock()
+        e.lock.lock(); let shape = e.shape, fed = e.fedEnd; e.lock.unlock()
         guard let shape else { return nil }
-        return DYStreamPlan.horizon(shape: shape, playhead: position(e.id), current: isCurrent(e.id),
-                                    cellular: DYNetPath.shared.cellular)
+        let current = isCurrent(e.id), cellular = DYNetPath.shared.cellular
+        let base = DYStreamPlan.horizon(shape: shape, playhead: position(e.id), current: current, cellular: cellular)
+        guard current else { return base }
+        lock.lock(); let ahead = buffered[e.id]; lock.unlock()
+        let out = DYStreamPlan.topUp(base: base, fedEnd: fed, buffered: ahead, shape: shape, cellular: cellular)
+        #if DEBUG
+        lock.lock(); let due = Date().timeIntervalSince(topUpLogged) > 2; if due { topUpLogged = Date() }; lock.unlock()
+        if due { DYLiveModel.log("DDSTREAMTOPUP \(e.id.suffix(6)) pos=\(String(format: "%.1f", position(e.id) ?? -1)) buf=\(ahead.map { String(format: "%.1f", $0) } ?? "-") fed=\((fed ?? 0) / 1024)KB base=\(base / 1024)KB out=\(out / 1024)KB") }
+        #endif
+        return out
+    }
+    private var topUpLogged = Date.distantPast
+
+    func setBuffered(_ id: String, _ seconds: Double) {
+        guard seconds.isFinite else { return }
+        lock.lock(); buffered[id] = seconds; lock.unlock()
+    }
+
+    func noteSeek(_ id: String) {
+        lock.lock(); buffered[id] = nil; let list = entries.values.filter { $0.id == id }; lock.unlock()
+        for e in list { e.lock.lock(); e.fedEnd = nil; e.lock.unlock() }
+    }
+
+    func noteFed(_ e: DYStreamEntry, upTo offset: Int64) {
+        e.lock.lock()
+        let inWindow = e.windows.contains { $0.contains(max(0, offset - 1)) }
+        if !inWindow { e.fedEnd = max(e.fedEnd ?? 0, offset) }
+        e.lock.unlock()
     }
 
     /// 下完整条：硬链接成正式缓存（DYVideoCache 的 <id>.mp4，不多占空间），之后直接本地播
     func finishIfComplete(_ e: DYStreamEntry) {
-        e.lock.lock(); let done = e.complete && !e.adopted, total = e.total ?? 0
+        e.lock.lock(); let done = e.complete && !e.adopted && e.key == e.id, total = e.total ?? 0
         if done { e.adopted = true }
         e.lock.unlock()
         guard done else { return }
@@ -760,6 +825,7 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
                     dr.respond(with: d)
                     DYStreamStore.shared.noteFirstByte(e.id, src: "local")
                     cursor += Int64(d.count)
+                    DYStreamStore.shared.noteFed(e, upTo: cursor)
                     continue
                 }
                 // 2) 别的请求正在下这段：等它写进来（每 60ms 看一次），不重复下
@@ -819,6 +885,12 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
                     if Date().timeIntervalSince(parkT0) > 1 {
                         DYLiveModel.log("DDSTREAMPARK \(e.id.suffix(6)) cur=\(DYStreamStore.shared.isCurrent(e.id)) pos=\(String(format: "%.1f", DYStreamStore.shared.position(e.id) ?? -1)) at=\(cursor / 1024)KB allowed=\(allowed / 1024)KB horizon=\(horizon / 1024)KB waited=\(Int(Date().timeIntervalSince(parkT0) * 1000))ms")
                     }
+                    // 非当前条连续 park 太久 = 播放器已划走但资源没释放（泄漏）：主动结束请求，别在后台永远空转。
+                    // 当前条和预热中的条正常都能在几秒内拿到数据，不会走到这里；只有泄漏的请求会一直挂。
+                    if !DYStreamStore.shared.isCurrent(e.id), parks >= 4 {
+                        req.finishLoading(with: URLError(.cancelled))
+                        return
+                    }
                     continue
                 }
                 defer { e.lock.lock(); e.inflight.removeAll { $0 == fetch }; e.lock.unlock() }
@@ -832,6 +904,7 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
                         dr.respond(with: piece)
                         if fed == cursor { DYStreamStore.shared.noteFirstByte(e.id, src: "net") }
                         fed += Int64(piece.count)
+                        DYStreamStore.shared.noteFed(e, upTo: fed)
                     }
                 } catch where DYChunkStream.isRevive(error) && revives < 3 {
                     // 回前台作废了冻住的连接：从已经喂到的位置接着来，新连接马上重拉

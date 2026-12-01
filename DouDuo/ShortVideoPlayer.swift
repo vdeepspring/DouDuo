@@ -395,8 +395,8 @@ struct PlayerPage: View {
     }
     @Environment(\.dyOfflineVideoPlayback) private var offlineVideoContext
     @Environment(\.duoCleanScreen) private var cleanScreen
-    /// 默认模式首页清屏：只收起画面上的进度条 / 播放图标 / 角标（弹幕照常显示），不动画中画和声音绑定（那是经典清屏的口径）
-    @Environment(\.dyFeedCleanScreen) private var feedClean
+    /// 默认 / 简洁 / 极简 的沉浸模式：只收起画面上的进度条 / 播放图标 / 角标（弹幕照常显示），轻点退出；不动画中画和声音绑定（那是经典清屏的口径）
+    @Environment(\.dyImmersiveVideo) private var immersiveVideo
     @Environment(\.duoContentInsets) private var chromeInsets
     @Environment(\.ddCoverLevel) private var coverLevel
     let id: String
@@ -645,7 +645,7 @@ struct PlayerPage: View {
                             .scaleEffect(showsVideoAboveComments ? 1 : videoScale)
                             .modifier(DYClosedPortraitAlignment(viewport: geometry.size,
                                                                videoAspect: videoAspect, fills: fillsVideoPlane))
-                        if !feedClean && !cleanScreen && isActive && !isPlaying && (player != nil || vlc != nil) && !seeking {
+                        if !immersiveVideo && !cleanScreen && isActive && !isPlaying && (player != nil || vlc != nil) && !seeking {
                             Image(systemName: "play.fill").font(.system(size: 52 * ui)).foregroundStyle(.white.opacity(0.75))
                         }
                     }
@@ -712,7 +712,7 @@ struct PlayerPage: View {
             if seeking && !cleanScreen {
                 seekHUD
             }
-            if !usesClassicVideoLayout && !feedClean && !cleanScreen && isActive && !isPlaying && (player != nil || vlc != nil) && !seeking {
+            if !usesClassicVideoLayout && !immersiveVideo && !cleanScreen && isActive && !isPlaying && (player != nil || vlc != nil) && !seeking {
                 Image(systemName: "play.fill").font(.system(size: 52 * ui)).foregroundStyle(.white.opacity(0.9))
                     .themeShadow(.mediaLabel)
                     .allowsHitTesting(false)
@@ -727,7 +727,7 @@ struct PlayerPage: View {
                 .allowsHitTesting(false)
         }
         .overlay(alignment: .bottom) {
-            if isActive && !cleanScreen && !feedClean && !progressOnRail {
+            if isActive && !cleanScreen && !immersiveVideo && !progressOnRail {
                 DDClockReader(clock: clock) { cur in
                 progressBar(cur)
                     .accessibilityElement(children: .ignore)
@@ -798,6 +798,7 @@ struct PlayerPage: View {
         }
         .onDisappear {
             releaseTouchpad()
+            DYPlaybackVisibility.shared.report(playbackID, active: false, userPaused: false)
             if playbackIsActive { DYLiveModel.log("DDB13 disappear \(id.suffix(6)) at=\(String(format: "%.2f", DDNowPlaying.time))") }
             DDNowPlaying.release(playbackID, whilePlaying: playbackIsActive)
             playbackIsActive = false
@@ -878,6 +879,12 @@ struct PlayerPage: View {
         .onReceive(clock.$current) { _ in pushRailProgress(); syncTouchpad() }
         .onChange(of: touchpadEngaged) { _, _ in syncTouchpad() }
         .onChange(of: isPlaying) { _, _ in syncTouchpad() }
+        .onChange(of: userPaused) { _, paused in
+            DYPlaybackVisibility.shared.report(playbackID, active: isActive, userPaused: paused)
+        }
+        .onChange(of: isActive, initial: true) { _, active in
+            DYPlaybackVisibility.shared.report(playbackID, active: active, userPaused: userPaused)
+        }
         .onChange(of: seeking) { _, _ in pushRailProgress() }
         .onChange(of: seekPreview) { _, _ in if seeking { pushRailProgress() } }
         .onChange(of: isActive) { _, active in if !active, rateBoost { handleLongPress(false) } }
@@ -1130,8 +1137,10 @@ struct PlayerPage: View {
 
     private var gestures: some View {
         PlayerGestureView(
-            // 默认模式清屏时轻点 = 恢复界面（不暂停）
-            onSingleTap: { if feedClean { DYFeedCleanScreen.shared.exit() } else { togglePlay() } },
+            // 沉浸模式下轻点 = 退出沉浸（不暂停）
+            onSingleTap: {
+                if immersiveVideo { withAnimation(.easeOut(duration: 0.2)) { DYImmersiveState.shared.on = false } } else { togglePlay() }
+            },
             onDoubleTap: { _, _ in onDoubleTap?() },
             onLongPress: { pressing in handleLongPress(pressing) },
             // 下滑：锁住本条视频的 2 倍速（不写设置、不影响下一条）
@@ -1163,7 +1172,7 @@ struct PlayerPage: View {
     }
 
     @ViewBuilder private func playbackBadge(offlinePosition: Int?) -> some View {
-        if !cleanScreen && !feedClean {
+        if !cleanScreen && !immersiveVideo {
             if !rateBoost, !seeking, offlineBadgeVisible || voiceOver,
                let position = offlinePosition, let offlineContext {
                 DYOfflinePlaybackIndicator(position: position, total: offlineContext.total)
@@ -2186,7 +2195,13 @@ struct PlayerPage: View {
                 if playbackIsActive {
                     DDNowPlaying.note(id, pos, owner: playbackID)
                     let now = p.currentTime().seconds
-                    if now.isFinite { DYStreamStore.shared.setPlayhead(id, now) }
+                    if now.isFinite {
+                        DYStreamStore.shared.setPlayhead(id, now)
+                        if let item = p.currentItem,
+                           let r = item.loadedTimeRanges.map(\.timeRangeValue).first(where: { $0.start.seconds <= now + 0.5 && now <= $0.end.seconds + 0.5 }) {
+                            DYStreamStore.shared.setBuffered(id, r.end.seconds - now)
+                        }
+                    }
                 }
                 dmClock.sync(pos, playing: isPlaying && p.rate > 0 && !seeking, rate: Double(playRate))
                 refreshNowPlaying(pos)
@@ -2361,7 +2376,7 @@ struct PlayerPage: View {
         seamAudio.prepareForSeek()
         // 立刻把下载的「播放位置」挪到落点：不等时间观察者 0.25 秒后才报（期间按旧位置算上限，
         // 落点附近要的数据会被当成「超前」挂起，最多等 2 秒才重算）
-        if playbackIsActive { DYStreamStore.shared.setPlayhead(id, pos) }
+        if playbackIsActive { DYStreamStore.shared.noteSeek(id); DYStreamStore.shared.setPlayhead(id, pos) }
         seekGen &+= 1
         let gen = seekGen
         let tol = CMTime(seconds: 0.5, preferredTimescale: 600)

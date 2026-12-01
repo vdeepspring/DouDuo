@@ -71,7 +71,25 @@ final class DYCookieJar {
         save()
     }
 
-    /// 把原生登录拿到的整份 cookie 写进网页的共享存储，让网页和私信等仍能共用同一个登录
+    func pullFromWebKit(tag: String) async {
+        let all = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
+        var web: [String: String] = [:]
+        for c in all where c.domain == "www.douyin.com" { web[c.name] = c.value }
+        for c in all where c.domain == ".douyin.com" || c.domain == "douyin.com" { web[c.name] = c.value }
+        let identity: Set<String> = ["sessionid", "sessionid_ss", "sid_tt", "sid_guard", "uid_tt", "uid_tt_ss", "sid_ucp_v1", "ssid_ucp_v1"]
+        let sameUser = (web["sessionid"] ?? "") == (cookies["sessionid"] ?? "") || (web["sessionid"] ?? "").isEmpty
+        var changed: [String] = []
+        for (k, v) in web where !v.isEmpty && cookies[k] != v {
+            if identity.contains(k) && !sameUser { continue }
+            cookies[k] = v
+            changed.append(k)
+        }
+        if !changed.isEmpty { save() }
+        DYNativeCookies.invalidate()
+        DYTicketStore.invalidate()
+        DYLiveModel.log("DDVERIFY cookies-pulled tag=\(tag) same=\(sameUser ? 1 : 0) n=\(changed.count) names=\(changed.sorted().joined(separator: ","))")
+    }
+
     func pushToWebKit() async {
         let store = WKWebsiteDataStore.default().httpCookieStore
         for (name, value) in cookies where !name.hasPrefix("__dd_") {

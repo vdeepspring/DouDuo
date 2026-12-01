@@ -187,14 +187,41 @@ struct DYIMMessage: Equatable, Identifiable {
             return .video(itemID: id, cover: ((cover?["url_list"] as? [String])?.first).flatMap(URL.init(string:)),
                           title: o["description"] as? String ?? "", author: "",
                           width: (cover?["width"] as? NSNumber)?.intValue ?? 0, height: (cover?["height"] as? NSNumber)?.intValue ?? 0)
-        case 2702, 2701, 2703:
+        case 2702, 2701, 2703, 2704:
             let r = o["resource_url"] as? [String: Any] ?? [:]
             let list = (r["origin_url_list"] as? [String]) ?? (r["large_url_list"] as? [String]) ?? (r["medium_url_list"] as? [String]) ?? (r["url_list"] as? [String]) ?? []
             let w = int("cover_width") > 0 ? int("cover_width") : (r["width"] as? NSNumber)?.intValue ?? 0
             let h = int("cover_height") > 0 ? int("cover_height") : (r["height"] as? NSNumber)?.intValue ?? 0
             return .image(url: list.first.flatMap(URL.init(string:)), width: w, height: h, skey: r["skey"] as? String ?? "")
+        case 10500:
+            let id = o["itemId"] as? String ?? (o["itemId"] as? NSNumber)?.stringValue ?? ""
+            let comment = o["comment"] as? String ?? ""
+            return .video(itemID: id, cover: url("cover_url") ?? url("content_thumb"),
+                          title: comment.isEmpty ? (o["aweme_title"] as? String ?? "") : "评论：" + comment,
+                          author: o["comment_user_name"] as? String ?? "", width: 9, height: 16)
+        case 100140:
+            let template = ((o["locale_resources"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+            func names(_ key: String) -> String {
+                ((o[key] as? [[String: Any]]) ?? []).compactMap { $0["nickname"] as? String }.joined(separator: "、")
+            }
+            guard !template.isEmpty else { return .system("[群通知]") }
+            return .system(template.replacingOccurrences(of: "{0}", with: names("active_users"))
+                .replacingOccurrences(of: "{1}", with: names("passive_users")))
         default:
             if type == 15, let hello = o["hello_text"] as? String { return .system("[打招呼] " + hello) }
+            if type == 15, let hint = o["hint_text"] as? String, !hint.isEmpty { return .system(hint) }
+            if let id = o["itemId"] as? String ?? (o["itemId"] as? NSNumber)?.stringValue, !id.isEmpty,
+               o["content_title"] != nil || o["cover_url"] != nil {
+                return .video(itemID: id, cover: url("cover_url") ?? url("content_thumb"),
+                              title: o["content_title"] as? String ?? "", author: o["content_name"] as? String ?? "",
+                              width: int("cover_width"), height: int("cover_height"))
+            }
+            if o["room_id"] != nil {
+                let owner = o["room_owner_name"] as? String ?? ""
+                let title = o["push_detail"] as? String ?? ""
+                return .system("[直播] " + ([owner, title].filter { !$0.isEmpty }.joined(separator: "：")))
+            }
+            if let d = (o["description"] as? String) ?? (o["push_detail"] as? String), !d.isEmpty { return .system(d) }
             if let t = o["text"] as? String, !t.isEmpty { return .text(t) }
             if let tip = (o["tips"] as? String) ?? (o["hint_content"] as? String), !tip.isEmpty { return .system(tip) }
             return .unsupported(awe)

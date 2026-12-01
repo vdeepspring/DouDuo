@@ -857,6 +857,8 @@ enum VLCPlayerCensus {
     private static var shared: VLCLibrary?
     private static var _created = 0
     private static var _releasing = 0
+    private static var _starts: [CFTimeInterval] = []
+    static let stuckAfter: CFTimeInterval = 10
     static func library(_ options: [String]) -> VLCLibrary {
         lock.lock(); defer { lock.unlock() }
         if let shared { return shared }
@@ -865,13 +867,21 @@ enum VLCPlayerCensus {
         return lib
     }
     static func created() { lock.lock(); _created += 1; lock.unlock() }
-    static func releaseStarted() { lock.lock(); _releasing += 1; lock.unlock() }
-    static func releaseFinished() { lock.lock(); _releasing -= 1; lock.unlock() }
+    static func releaseStarted() {
+        lock.lock(); _releasing += 1; _starts.append(CACurrentMediaTime()); lock.unlock()
+    }
+    static func releaseFinished() {
+        lock.lock(); _releasing -= 1; if !_starts.isEmpty { _starts.removeFirst() }; lock.unlock()
+    }
     /// 累计建过多少个 / 当前正在后台释放（含卡住的）多少个
     static var snapshot: (created: Int, releasing: Int) {
         lock.lock(); defer { lock.unlock() }
         return (_created, _releasing)
     }
     /// 有释放卡住的就别再预热新的直播（卡住的会一直占着线程，再建只会越堆越多）
-    static var releaseBacklog: Int { snapshot.releasing }
+    static var releaseBacklog: Int {
+        lock.lock(); defer { lock.unlock() }
+        let now = CACurrentMediaTime()
+        return _starts.filter { now - $0 < stuckAfter }.count
+    }
 }

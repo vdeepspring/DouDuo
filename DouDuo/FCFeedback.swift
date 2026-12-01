@@ -49,6 +49,10 @@ struct FCFeedbackRecord: Codable, Identifiable, Hashable {
     /// 状态变了用户还没点开看
     var unread: Bool? = false
     var supplements: Int? = 0
+    var stage: String? = nil
+    var stageAt: String? = nil
+    var stages: [FCFeedbackStageEvent]? = nil
+    var ticket: String? = nil
 
     enum Status: String, Codable, CaseIterable {
         case received, working, cannotReproduce = "cannot_reproduce", fixed, closed
@@ -74,6 +78,46 @@ struct FCFeedbackRecord: Codable, Identifiable, Hashable {
         init(from decoder: Decoder) throws {
             let s = try decoder.singleValueContainer().decode(String.self)
             self = Status(rawValue: s) ?? Status.allCases.first { $0.label == s } ?? .received
+        }
+    }
+}
+
+struct FCFeedbackStageEvent: Codable, Hashable { let stage: String; let at: String }
+
+enum FCFeedbackStage {
+    static let main = ["review", "investigating", "merge_pending", "merged", "released"]
+    static func label(_ s: String) -> String {
+        switch s {
+        case "review": "待审查"
+        case "investigating": "调查中"
+        case "merge_pending": "待合并"
+        case "merged": "已合并"
+        case "released": "已发布"
+        case "no_fix": "暂未定位"
+        case "closed": "已关闭"
+        default: s
+        }
+    }
+    static func hint(_ s: String) -> String {
+        switch s {
+        case "review": "开发者还没开始看，排队中"
+        case "investigating": "开发者正在查原因、改代码"
+        case "merge_pending": "已经改好，等开发者审核代码"
+        case "merged": "修复已进主线，会带在下一个版本里"
+        case "released": "带着修复的新版本已发布，更新后就好"
+        case "no_fix": "暂时没找到原因，补充录屏能帮大忙"
+        case "closed": "这条反馈已经关闭"
+        default: ""
+        }
+    }
+    static func tint(_ s: String) -> Color {
+        switch s {
+        case "investigating": .blue
+        case "merge_pending": .purple
+        case "merged", "released": .green
+        case "no_fix": .orange
+        case "closed": FCFeedbackApp.textTertiary
+        default: FCFeedbackApp.textSecondary
         }
     }
 }
@@ -118,6 +162,15 @@ final class FCFeedbackStore {
                 guard let i = records.firstIndex(where: { $0.id == s.id }),
                       let status = FCFeedbackRecord.Status(rawValue: s.status) else { continue }
                 let reply = s.reply.isEmpty ? nil : s.reply
+                let stage = (s.stage ?? "").isEmpty ? nil : s.stage
+                if records[i].stage != stage || records[i].ticket != s.ticket {
+                    records[i].stage = stage
+                    records[i].stageAt = s.stage_at
+                    records[i].stages = s.stages
+                    records[i].ticket = (s.ticket ?? "").isEmpty ? nil : s.ticket
+                    if stage != nil { records[i].unread = true }
+                    changed = true
+                }
                 if records[i].status != status || records[i].reply != reply {
                     records[i].status = status
                     records[i].reply = reply
@@ -140,7 +193,10 @@ enum FCFeedbackAPI {
     static let base = URL(string: "https://oneduo.app")!
     struct Failure: LocalizedError { let errorDescription: String? }
     struct Submitted: Decodable { let ok: Bool; let id: String?; let token: String?; let error: String? }
-    struct StatusItem: Decodable { let id: String; let status: String; let reply: String; let version: String; let updated_at: String? }
+    struct StatusItem: Decodable {
+        let id: String; let status: String; let reply: String; let version: String; let updated_at: String?
+        let stage: String?; let stage_at: String?; let stages: [FCFeedbackStageEvent]?; let ticket: String?
+    }
 
     struct Form {
         private let boundary = "fc-" + UUID().uuidString
@@ -762,7 +818,7 @@ struct FCMyFeedbackScreen: View {
     private func row(_ r: FCFeedbackRecord) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                FCFeedbackStatusPill(status: r.status)
+                if let st = r.stage { FCFeedbackStagePill(stage: st) } else { FCFeedbackStatusPill(status: r.status) }
                 if r.unread == true { Circle().fill(FCFeedbackApp.accent).frame(width: 8, height: 8) }
                 Spacer()
                 Text(r.date.formatted(.dateTime.month().day().hour().minute().locale(fcZH))).font(.caption).foregroundStyle(FCFeedbackApp.textTertiary)
@@ -774,6 +830,78 @@ struct FCMyFeedbackScreen: View {
         }
         .padding(.vertical, 4)
     }
+}
+
+struct FCFeedbackStagePill: View {
+    let stage: String
+    var body: some View {
+        let t = FCFeedbackStage.tint(stage)
+        Text(FCFeedbackStage.label(stage)).font(.caption.weight(.semibold))
+            .padding(.horizontal, 8).frame(height: 22)
+            .foregroundStyle(t)
+            .background(t.opacity(0.16), in: Capsule())
+    }
+}
+
+struct FCFeedbackStageTrack: View {
+    let record: FCFeedbackRecord
+    var body: some View {
+        let stage = record.stage ?? "review"
+        let idx = FCFeedbackStage.main.firstIndex(of: stage)
+        VStack(alignment: .leading, spacing: 10) {
+            ZStack(alignment: .top) {
+                GeometryReader { g in
+                    let n = CGFloat(FCFeedbackStage.main.count), col = g.size.width / n
+                    let full = g.size.width - col
+                    let lit = CGFloat(idx ?? 0) * col
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(FCFeedbackApp.textTertiary.opacity(0.3)).frame(width: full, height: 2)
+                        Capsule().fill(FCFeedbackStage.tint(stage)).frame(width: idx == nil ? 0 : lit, height: 2)
+                    }
+                    .offset(x: col / 2, y: 9)
+                }
+                .frame(height: 20)
+                HStack(spacing: 0) {
+                    ForEach(Array(FCFeedbackStage.main.enumerated()), id: \.offset) { i, s in
+                        let done = idx.map { i <= $0 } ?? false
+                        let cur = i == idx
+                        let tint = done ? FCFeedbackStage.tint(stage) : FCFeedbackApp.textTertiary
+                        VStack(spacing: 6) {
+                            ZStack {
+                                if cur { Circle().fill(tint.opacity(0.25)).frame(width: 20, height: 20) }
+                                Circle().fill(done ? tint : FCFeedbackApp.surface).frame(width: cur ? 12 : 10, height: cur ? 12 : 10)
+                                    .overlay(Circle().stroke(tint, lineWidth: done ? 0 : 1.5))
+                            }
+                            .frame(height: 20)
+                            Text(FCFeedbackStage.label(s)).font(.caption2.weight(cur ? .semibold : .regular))
+                                .foregroundStyle(done ? FCFeedbackApp.textPrimary : FCFeedbackApp.textTertiary)
+                                .lineLimit(1).minimumScaleFactor(0.8)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+            }
+            HStack(spacing: 6) {
+                FCFeedbackStagePill(stage: stage)
+                Text(FCFeedbackStage.hint(stage)).font(.footnote).foregroundStyle(FCFeedbackApp.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let t = record.ticket {
+                Text("工单 \(t)" + (fcStageTime(record.stageAt).map { " · \($0)更新" } ?? ""))
+                    .font(.caption).foregroundStyle(FCFeedbackApp.textTertiary)
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("fc.feedback.stage")
+    }
+}
+
+func fcStageTime(_ iso: String?) -> String? {
+    guard let iso else { return nil }
+    let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    guard let d = f.date(from: iso) ?? ISO8601DateFormatter().date(from: iso) else { return nil }
+    return d.formatted(.dateTime.month().day().hour().minute().locale(fcZH))
 }
 
 struct FCFeedbackStatusPill: View {
@@ -795,8 +923,17 @@ private struct FCFeedbackDetail: View {
     var body: some View {
         List {
             if let record {
+                if record.stage != nil {
+                    Section {
+                        FCFeedbackStageTrack(record: record)
+                    } header: { Text("工单进度") }
+                    .listRowBackground(FCFeedbackApp.surface)
+                }
                 Section {
-                    HStack { FCFeedbackStatusPill(status: record.status); Spacer(); Text(record.id).font(.caption.monospaced()).foregroundStyle(FCFeedbackApp.textTertiary) }
+                    HStack {
+                        if record.stage == nil || record.status != .received { FCFeedbackStatusPill(status: record.status) }
+                        Spacer(); Text(record.id).font(.caption.monospaced()).foregroundStyle(FCFeedbackApp.textTertiary)
+                    }
                     if let reply = record.reply {
                         Text(reply).foregroundStyle(FCFeedbackApp.textPrimary).accessibilityIdentifier("fc.feedback.reply")
                     } else {
@@ -813,7 +950,7 @@ private struct FCFeedbackDetail: View {
                         .foregroundStyle(FCFeedbackApp.accent)
                         .accessibilityIdentifier("fc.feedback.supplement")
                     }
-                } header: { Text("处理进度") } footer: {
+                } header: { Text("开发者回复") } footer: {
                     if (record.supplements ?? 0) > 0 { Text("已补充 \(record.supplements ?? 0) 次") }
                 }
                 .listRowBackground(FCFeedbackApp.surface)

@@ -10,6 +10,7 @@ final class DYChatComposerModel: ObservableObject {
     @Published var isEditing = false
     /// 网页输入框发送成功（输入框已清空）后回调：原生聊天先放一条「发送中」占位并加快轮询
     var onSent: ((String) -> Void)?
+    var onImageSent: (() -> Void)?
     var canSend: Bool { ready && !deliveryUncertain && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var height: CGFloat = 44
     var bottomInset: CGFloat { isEditing ? 8 : 24 }
@@ -92,6 +93,66 @@ final class DYChatComposerModel: ObservableObject {
         emojiSelection = nil
         editRevision += 1
         if !deliveryUncertain { error = nil }
+    }
+
+    func sendImage(_ image: DYCommentImageDraft) async -> Bool {
+        guard !working, ready, let web else { return false }
+        working = true
+        defer { working = false }
+        let id = conversationID
+        error = nil
+        let mime = image.measured.format == "png" ? "image/png" : "image/jpeg"
+        let result = await DYChatComposerBridge.sendImage(web, id: id, data: image.data, fileName: image.fileName, mime: mime)
+        DYLiveModel.log("DDCHAT image send=\(result.rawValue) bytes=\(image.data.count)")
+        guard conversationID == id else { return false }
+        switch result {
+        case .sent:
+            onImageSent?()
+            return true
+        case .sendUnconfirmed:
+            error = "图片发送结果未确认，请先查看聊天记录。"
+            onImageSent?()
+            return false
+        case .conversationChanged:
+            return false
+        case .uploadUnavailable, .modalUnavailable:
+            error = "图片没发出去，请重试。"
+            return false
+        }
+    }
+
+    func insert(_ token: String) {
+        guard ready, !working else { return }
+        let ns = text as NSString
+        let start = min(selection.location, ns.length)
+        let length = min(selection.length, ns.length - start)
+        text = ns.replacingCharacters(in: NSRange(location: start, length: length), with: token)
+        selection = NSRange(location: start + (token as NSString).length, length: 0)
+        emojiSelection = nil
+        editRevision += 1
+        if !deliveryUncertain { error = nil }
+    }
+
+    func deleteBackward() {
+        guard ready, !working else { return }
+        let ns = text as NSString
+        let end = min(selection.location + selection.length, ns.length)
+        var start = selection.length > 0 ? min(selection.location, ns.length) : end
+        if selection.length == 0, end > 0 {
+            let head = ns.substring(to: end)
+            if head.hasSuffix("]"), let open = head.range(of: "[", options: .backwards),
+               head.distance(from: open.lowerBound, to: head.endIndex) <= 14,
+               DYEmojiStore.shared.images[String(head[open.lowerBound...])] != nil {
+                start = (String(head[..<open.lowerBound]) as NSString).length
+            } else {
+                start = ns.rangeOfComposedCharacterSequence(at: end - 1).location
+            }
+        }
+        guard start < end else { return }
+        text = ns.replacingCharacters(in: NSRange(location: start, length: end - start), with: "")
+        selection = NSRange(location: start, length: 0)
+        emojiSelection = nil
+        editRevision += 1
     }
 
     private func replaceLocalText(_ text: String) {

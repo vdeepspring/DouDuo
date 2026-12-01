@@ -2,8 +2,6 @@ import AVKit
 import Combine
 import UIKit
 
-/// One controller for the current inline AVPlayer layer. Clean-screen mode or
-/// the short-video preference opts into the system's automatic PiP transition.
 @MainActor
 final class DYPictureInPicture: NSObject, ObservableObject, @MainActor AVPictureInPictureControllerDelegate {
     @Published private(set) var active = false

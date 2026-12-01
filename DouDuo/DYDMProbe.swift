@@ -559,9 +559,9 @@ enum DYDMProbeScript {
       } catch (e) { return ''; }
     }
     function __ddDMDisplay(item) {
-      const name = String(item.title || '').trim();
-      if (!name || name.length > 40 || /[\u0000-\u001f]/.test(name)) return null;
       if (item.kind !== 1 && item.kind !== 2) return null;
+      const name = String(item.title || '').trim();
+      if (!name || name.length > 40 || /[\u0000-\u001f]/.test(name)) return { kind: item.kind, name: '', avatar: '' };
       return { kind: item.kind, name, avatar: __ddDMAvatar(item.avatar) };
     }
     function __ddDMPayload(src, counts, extra) {
@@ -1093,9 +1093,9 @@ final class DYChatWebSession {
             let kind = event.incoming > 0 ? "incoming" : (event.outgoing > 0 ? "outgoing" : "activity")
             DYLiveModel.log("DDDM event class=\(kind) src=\(event.src) in=\(event.incoming) out=\(event.outgoing) reorder=\(event.reorder) badge=\(event.badge) rebuild=\(event.rebuild) activity=\(event.activity) dup=\(duplicateCount) lagMs=\(event.lagMs) rttMs=\(rttMs) window=\(window) ready=\(event.ready) hidden=\(event.hidden) obs=\(event.observer) genOk=1")
             if event.incoming > 0 {
-                if event.aliasOnly {
-                    // The conversation did not change. Keep the route already on the banner.
-                } else if event.directReady, let pending = pendingRoute, pending.seq == event.seq {
+                guard DYDMBannerCenter.shared.noteIncoming(generation: DYMessageCache.shared.scopeGeneration, epoch: epoch,
+                    aliasOnly: event.aliasOnly, kind: event.faceKind, name: event.faceName, avatar: event.faceAvatar) else { return }
+                if event.directReady, let pending = pendingRoute, pending.seq == event.seq {
                     pendingRoute = nil
                     expectingRouteSeq = nil
                     DYDMBannerCenter.shared.replaceRoute(pending.id)
@@ -1104,8 +1104,6 @@ final class DYChatWebSession {
                     expectingRouteSeq = event.directReady ? event.seq : nil
                     DYDMBannerCenter.shared.replaceRoute(nil)
                 }
-                DYDMBannerCenter.shared.noteIncoming(generation: DYMessageCache.shared.scopeGeneration, epoch: epoch,
-                    aliasOnly: event.aliasOnly, kind: event.faceKind, name: event.faceName, avatar: event.faceAvatar)
             }
         }
     }

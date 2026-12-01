@@ -11,6 +11,8 @@ final class DYNativeChatModel: ObservableObject {
     @Published private(set) var hasMore = true
     @Published private(set) var error: String?
     @Published private(set) var revision = 0
+    @Published private(set) var users: [String: DYIMUser] = [:]
+    private static var loggedTypes = Set<String>()
     private(set) var conversationID = ""
     private var conversation: DYIMConversation?
     private var oldestIndex: UInt64 = 0
@@ -28,15 +30,33 @@ final class DYNativeChatModel: ObservableObject {
             hasMore = true
             error = nil
             oldestIndex = 0
+            users = [:]
         }
         loading = messages.isEmpty
         defer { loading = false }
         await refreshLatest()
+        await loadSenders()
         startPolling()
     }
 
     func close() {
         poller?.cancel(); poller = nil
+    }
+
+    private func loadSenders() async {
+        guard conversation?.type == 2 else { return }
+        var pairs: [UInt64: String] = [:]
+        for m in messages where m.sender != selfUID && !m.secSender.isEmpty {
+            pairs[m.sender] = m.secSender
+        }
+        guard !pairs.isEmpty else { return }
+        for (uid, _) in pairs {
+            if let u = DYNativeIM.shared.cachedUser(uid: uid) { users[String(uid)] = u }
+        }
+        let missing = pairs.filter { users[String($0.key)] == nil }.map { ($0.key, $0.value) }
+        guard !missing.isEmpty, let bridge = DouyinBridge.primary else { return }
+        let loaded = await DYNativeIM.shared.users(missing, bridge: bridge)
+        for (k, v) in loaded { users[k] = v }
     }
 
     private func resolve() async throws -> DYIMConversation? {
@@ -55,9 +75,15 @@ final class DYNativeChatModel: ObservableObject {
             let page = try await DYNativeIM.shared.messagePage(c, before: 0, limit: 30)
             guard conversationID == id else { return }
             merge(page.messages)
+            for m in page.messages {
+                if case .unsupported(let awe) = m.body, Self.loggedTypes.insert("\(m.type)/\(awe)").inserted {
+                    DYLiveModel.log("DDIMTYPE type=\(m.type) awe=\(awe) keys=\(m.json.keys.sorted().joined(separator: ","))")
+                }
+            }
             if oldestIndex == 0 { oldestIndex = page.messages.map(\.index).min() ?? 0; hasMore = page.hasMore }
             error = nil
             DYLiveModel.log("DDNATIVECHAT msgs conv=\(id.suffix(6)) n=\(page.messages.count) total=\(messages.count) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
+            await loadSenders()
         } catch {
             guard conversationID == id else { return }
             if messages.isEmpty { self.error = "聊天记录加载失败，请稍后重试" }
@@ -158,6 +184,7 @@ enum DYNativeChatStore {
 
 struct DYNativeChatView: View {
     @ObservedObject var model: DYNativeChatModel
+    @ObservedObject private var emojiStore = DYEmojiStore.shared
     let row: DYConversationRow
     let topInset: CGFloat
     let bottomInset: CGFloat
@@ -240,7 +267,7 @@ struct DYNativeChatView: View {
             Text(t).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
         } else {
             HStack(alignment: .top, spacing: 8) {
-                if mine { Spacer(minLength: 48) } else { avatar }
+                if mine { Spacer(minLength: 48) } else { avatar(for: m) }
                 content(m, mine: mine)
                     .opacity(m.status == -1 ? 0.6 : 1)
                 if mine { avatarMine } else { Spacer(minLength: 48) }
@@ -248,15 +275,18 @@ struct DYNativeChatView: View {
         }
     }
 
-    private var avatar: some View {
-        Button { onProfile?() } label: {
-            CachedAsyncImage(url: row.avatar.flatMap(URL.init(string:))) { $0.resizable().scaledToFill() } placeholder: {
+    private func avatar(for m: DYIMMessage) -> some View {
+        let user = model.users[String(m.sender)]
+        let url = (user?.avatar ?? row.avatar).flatMap(URL.init(string:))
+        let name = user?.name ?? row.name
+        return Button { onProfile?() } label: {
+            CachedAsyncImage(url: url) { $0.resizable().scaledToFill() } placeholder: {
                 Image(systemName: "person.crop.circle.fill").resizable().scaledToFit().foregroundStyle(.secondary)
             }
             .frame(width: 36, height: 36).clipShape(.circle)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(row.name)
+        .accessibilityLabel(name)
     }
 
     private var avatarMine: some View {
@@ -271,7 +301,7 @@ struct DYNativeChatView: View {
     private func content(_ m: DYIMMessage, mine: Bool) -> some View {
         switch m.body {
         case .text(let t):
-            Text(t)
+            emojiStore.rich(t)
                 .font(.body)
                 .foregroundStyle(mine ? Color.white : Color.primary)
                 .textSelection(.enabled)

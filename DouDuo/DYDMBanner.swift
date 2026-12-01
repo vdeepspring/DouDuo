@@ -14,8 +14,9 @@ enum DYDMSenderGate {
 
 // BEGIN DYDMBannerPolicy
 enum DYDMNotificationSettings {
-    /// In-app notifications and sender names are always on.
-    static let notificationsOn = true
+    static let notifyKey = "doudou.dm.notify.v2"
+    static func notifications(in store: UserDefaults) -> Bool { store.object(forKey: notifyKey) as? Bool ?? true }
+    static var notificationsOn: Bool { notifications(in: .standard) }
     static let showsDetail = true
 }
 
@@ -25,6 +26,7 @@ enum DYDMBannerPolicy {
         var bannerEnabled: Bool
         var releaseBuild: Bool
         var incoming: Int
+        var conversationKind: Int
         var baseline: Bool
         var diagnosticOnly: Bool
         var messagesVisible: Bool
@@ -49,6 +51,7 @@ enum DYDMBannerPolicy {
     static func decide(_ input: Input) -> Decision {
         if !input.probeEnabled || !input.bannerEnabled { return .ignore }
         if input.diagnosticOnly || input.baseline || input.incoming <= 0 { return .ignore }
+        if input.conversationKind != 1 { return .ignore }
         if !input.hasSession { return .suppress("session") }
         if !input.appActive { return .suppress("inactive") }
         if input.messagesVisible { return .suppress("messages") }
@@ -77,10 +80,8 @@ enum DYDMBannerPolicy {
     }
 
     static func copy(kind: Int, name raw: String) -> (title: String, message: String)? {
-        guard let name = displayName(raw) else { return nil }
-        if kind == 1 { return (name, "你有新的私信活动") }
-        if kind == 2 { return (name, "群聊有新的私信活动") }
-        return nil
+        guard kind == 1, let name = displayName(raw) else { return nil }
+        return (name, "你有新的私信活动")
     }
 
     static func avatarURL(_ raw: String) -> URL? {
@@ -234,7 +235,7 @@ final class DYDMBannerCenter: ObservableObject {
     private var dismissTask: Task<Void, Never>?
     private var routes = DYDMRouteState()
 
-    func noteIncoming(generation: Int, epoch: Int, aliasOnly: Bool, kind: Int, name: String, avatar: String) {
+    func noteIncoming(generation: Int, epoch: Int, aliasOnly: Bool, kind: Int, name: String, avatar: String) -> Bool {
         let sender = DYDMSenderGate.enabled
         let decision = DYDMBannerPolicy.decide(DYDMBannerPolicy.Input(
             probeEnabled: DYDMProbe.enabled,
@@ -247,6 +248,7 @@ final class DYDMBannerCenter: ObservableObject {
                 #endif
             }(),
             incoming: 1,
+            conversationKind: kind,
             baseline: false,
             diagnosticOnly: false,
             messagesVisible: DYChatWebSession.shared.messagesAreVisible,
@@ -262,13 +264,14 @@ final class DYDMBannerCenter: ObservableObject {
         let copy = sender && !aliasOnly ? DYDMBannerPolicy.copy(kind: kind, name: name) : nil
         guard let token = presentation.receive(decision, DYDMBannerPresentation.Update(
             reliable: copy != nil, title: copy?.title ?? DYDMBannerPresentation.genericTitle,
-            message: copy?.message ?? DYDMBannerPresentation.singleMessage, senderEnabled: sender)) else { return }
+            message: copy?.message ?? DYDMBannerPresentation.singleMessage, senderEnabled: sender)) else { return false }
         let shownAvatar = sender && presentation.enriched ? DYDMBannerPolicy.avatarURL(avatar) : nil
         display = Display(title: presentation.title, message: presentation.message, avatarURL: shownAvatar)
         visible = true
         pulse = presentation.pulse
         DYLiveModel.log("DDDM banner decision=\(decision == .present ? "present" : "refresh") token=\(token) events=\(presentation.events)")
         scheduleDismiss(token)
+        return true
     }
 
     func dismiss() {

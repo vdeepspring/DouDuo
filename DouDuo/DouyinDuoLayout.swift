@@ -371,8 +371,8 @@ enum DYReservedNudge {
             if preferDown {
                 if verticalSpace?.contains(down.height) ?? true { return down }
                 if verticalSpace?.contains(up.height) ?? true { return up }
-                // No vertical slot can fit the complete rail: keep every control onscreen.
-                return onLeft ? right : left
+                guard let space = verticalSpace else { return down }
+                return CGSize(width: 0, height: max(0, min(down.height, space.upperBound)))
             }
             candidates = [onLeft ? right : left, up, down].filter {
                 verticalSpace?.contains($0.height) ?? true

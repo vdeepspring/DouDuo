@@ -18,7 +18,8 @@ final class DYNativeJS {
     /// 返回用于日志的短名（脚本首行的接口路径），nil = 必须走网页。结果按脚本文本缓存。
     private static var nameCache: [Int: String?] = [:]
     static func isPageOnly(_ body: String) -> Bool {
-        ["/web/search/item/", "/web/general/search/", "/web/discover/search/", "/web/live/search/"].contains(where: { body.contains($0) })
+        ["/web/search/item/", "/web/general/search/", "/web/discover/search/", "/web/live/search/",
+         "/web/aweme/detail/", "/web/user/profile/other/"].contains(where: { body.contains($0) })
     }
 
     static func name(of body: String) -> String? {
@@ -216,6 +217,9 @@ final class DYNativeJS {
             if !isPost, d.isEmpty, h?.value(forHTTPHeaderField: "X-Vc-Bdturing-Parameters") != nil {
                 DYNative.lastReadCaptcha = (comps.path, Date())
                 DYLiveModel.log("DDNATIVEJS captcha path=\(comps.path) kind=bdturing")
+            } else if !isPost, d.isEmpty, h?.statusCode == 200 {
+                DYNative.lastReadCaptcha = (comps.path, Date())
+                DYLiveModel.log("DDNATIVEJS captcha path=\(comps.path) kind=empty")
             }
             // 搜索的另一种拦法：200 正常包，但 search_nil_info.search_nil_type = verify_check（要求先做安全验证）
             if !isPost, comps.path.contains("/search/"), d.count < 20000,

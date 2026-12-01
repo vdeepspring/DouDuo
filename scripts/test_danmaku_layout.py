@@ -160,7 +160,7 @@ class DanmakuPolicyTests(unittest.TestCase):
         for row in self.run_case("region"):
             with self.subTest(height=row["height"], inset=row["inset"], density=row["density"]):
                 cap = [2, 4, 6][row["density"]]
-                top = max(0, row["inset"]) + 64
+                top = max(0, row["inset"]) + 100
                 bottom = row["height"] / 3
                 expected = min(cap, max(0, math.floor((bottom - top) / 28)))
                 self.assertEqual(row["laneHeight"], 28)

@@ -30,6 +30,48 @@ enum DYChatComposerBridge {
         ])
     }
 
+    enum ImageSendResult: String { case sent, sendUnconfirmed, uploadUnavailable, modalUnavailable, conversationChanged }
+
+    static func sendImage(_ web: WKWebView, id: String, data: Data, fileName: String, mime: String) async -> ImageSendResult {
+        let raw = try? await web.callAsyncJavaScript(sendImageJS, arguments: [
+            "id": id, "b64": data.base64EncodedString(), "name": fileName, "mime": mime
+        ], contentWorld: .page)
+        return (raw as? String).flatMap(ImageSendResult.init(rawValue:)) ?? .uploadUnavailable
+    }
+
+    static let sendImageJS = #"""
+    const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+    if(window.__ddNativeChatID!==id) return 'conversationChanged';
+    const row=document.querySelector('[class*="messageMsgInputinputRow"]');
+    const input=row?.querySelector('[class*="messageMsgInputinputAction"] input.semi-upload-hidden-input');
+    if(!input) return 'uploadUnavailable';
+    const modalBox=()=>document.querySelector('.semi-modal [class*="MsgInputSendFileModalbox"]');
+    document.querySelectorAll('.semi-modal [class*="MsgInputSendFileModalbtnCancle"]').forEach(b=>b.click());
+    for(let i=0;i<20 && modalBox();i++) await sleep(50);
+    const bin=atob(b64), bytes=new Uint8Array(bin.length);
+    for(let i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
+    const transfer=new DataTransfer();
+    transfer.items.add(new File([bytes],name,{type:mime}));
+    input.files=transfer.files;
+    input.dispatchEvent(new Event('change',{bubbles:true}));
+    let sure=null;
+    for(let i=0;i<80 && !sure;i++) {
+      sure=document.querySelector('.semi-modal [class*="MsgInputSendFileModalbtnSure"]');
+      if(!sure) await sleep(50);
+    }
+    if(!sure) return 'modalUnavailable';
+    if(window.__ddNativeChatID!==id) {
+      document.querySelector('.semi-modal [class*="MsgInputSendFileModalbtnCancle"]')?.click();
+      return 'conversationChanged';
+    }
+    sure.click();
+    for(let i=0;i<100;i++) {
+      if(!sure.isConnected || !modalBox()) return 'sent';
+      await sleep(50);
+    }
+    return 'sendUnconfirmed';
+    """#
+
     private static func evaluate(_ web: WKWebView, id: String, script: String, values: [String: Any]) async throws -> Snapshot {
         let raw = try await web.callAsyncJavaScript(DYChatWebBridge.helpersJS + helpersJS + script,
             arguments: values.merging(["id": id]) { _, new in new }, contentWorld: .page)

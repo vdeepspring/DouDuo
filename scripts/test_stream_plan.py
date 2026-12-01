@@ -46,6 +46,18 @@ let tiny = P.Shape(total: 50_000_000, mediaStart: 1000, duration: 100_000)
 check(P.horizon(shape: tiny, playhead: nil, current: false, cellular: true) == 1000 + max(P.minimumHeadBytes, P.minimumMediaBytes), "min head")
 // 不超文件尾
 check(P.horizon(shape: shape, playhead: 99, current: true, cellular: false) == shape.total, "clamp total")
+let longShape = P.Shape(total: 22_000_000, mediaStart: 700_000, duration: 587)
+let baseLong = P.horizon(shape: longShape, playhead: 67, current: true, cellular: false)
+let fedAt: Int64 = 15_853_000
+check(P.topUp(base: baseLong, fedEnd: fedAt, buffered: 2.2, shape: longShape, cellular: false) > fedAt + Int64(longShape.bytesPerSecond * 27), "topup when buffer short")
+check(P.topUp(base: baseLong, fedEnd: fedAt, buffered: 31, shape: longShape, cellular: false) == baseLong, "no topup when buffer full")
+check(P.topUp(base: baseLong, fedEnd: nil, buffered: 2, shape: longShape, cellular: false) == baseLong, "no topup without fed")
+check(P.topUp(base: baseLong, fedEnd: longShape.total - 10, buffered: 0, shape: longShape, cellular: false) == longShape.total, "topup clamp total")
+check(P.topUp(base: baseLong, fedEnd: 1_000_000, buffered: 2, shape: longShape, cellular: false) == baseLong, "topup never lowers base")
+check(P.pickResolution([1080, 720, 540], target: 720) == 720, "pick exact")
+check(P.pickResolution([1080, 540], target: 720) == 540, "pick lower nearest")
+check(P.pickResolution([1080, 720], target: 540) == 720, "pick lowest when all higher")
+check(P.pickResolution([], target: 720) == nil, "pick none")
 
 // 下一段请求：跳过本地已有、停在下一个已缓存区间前、不超过允许范围、单次 ≤ chunk
 let have: [Range<Int64>] = [0..<1_000_000, 1_500_000..<2_000_000]
@@ -101,7 +113,11 @@ class StreamPlan(unittest.TestCase):
         self.assertIn("DYStream.asset(for: a, remote: url)", FEED)
         # 播放位置驱动下载上限
         # 用 currentTime() 实时位置（回调参数 t 在跳转没落地时是旧值，会把落点覆盖回去，快进卡死）
-        self.assertIn("if now.isFinite { DYStreamStore.shared.setPlayhead(id, now) }", PLAYER)
+        self.assertIn("DYStreamStore.shared.setPlayhead(id, now)", PLAYER)
+        self.assertIn("DYStreamStore.shared.setBuffered(id, r.end.seconds - now)", PLAYER)
+        self.assertIn("DYStreamStore.shared.noteSeek(id)", PLAYER)
+        self.assertIn("DYStreamPlan.topUp(", STREAM)
+        self.assertEqual(STREAM.count("DYStreamStore.shared.noteFed(e, upTo:"), 2)
         self.assertNotIn("DYStreamStore.shared.setPlayhead(id, t.seconds)", PLAYER)
         # 划到就算当前条（不等起播），否则长视频互相等永远起不来
         self.assertIn("DYStreamStore.shared.activate(id", PLAYER)

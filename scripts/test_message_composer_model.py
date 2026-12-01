@@ -25,6 +25,8 @@ protocol ObservableObject {}
 @MainActor enum DYChatComposerBridge {
     struct Snapshot { let text: String; let canSend: Bool }
     enum Action { case attachment, emoji, send }
+    enum ImageSendResult: String { case sent, sendUnconfirmed, uploadUnavailable, modalUnavailable, conversationChanged }
+    static func sendImage(_ web: WKWebView, id: String, data: Data, fileName: String, mime: String) async -> ImageSendResult { .uploadUnavailable }
     enum EditFailure: String, Error { case bridgeUnavailable, sendUnavailable, sendUnconfirmed }
     enum FixtureError: Error { case unavailable }
 
@@ -49,6 +51,9 @@ protocol ObservableObject {}
 }
 
 enum DYLiveModel { static func log(_ message: String) {} }
+struct DYImageMeasure { let format: String }
+struct DYCommentImageDraft { let data: Data; let fileName: String; let measured: DYImageMeasure }
+@MainActor final class DYEmojiStore { static let shared = DYEmojiStore(); var images: [String: String] = [:] }
 // 只测网页输入框路径，原生发送关闭
 enum DYNative { static let imSendEnabled = false }
 enum DYIMError: Error { case noLogin, badResponse(String), rejected(String), unconfirmed }

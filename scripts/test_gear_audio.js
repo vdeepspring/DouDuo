@@ -3,7 +3,7 @@ const fs = require('fs'), path = require('path'), assert = require('assert');
 const s = fs.readFileSync(path.join(__dirname, '..', 'DouDuo', 'DouyinFeedView.swift'), 'utf8');
 const cut = (from, to) => { const i = s.indexOf(from); assert(i > 0, from); return s.slice(i, s.indexOf(to, i)); };
 const unesc = t => t.replace(/\\\\/g, '\\');
-eval(unesc(cut('const resOf = r =>', 'const mapA = a =>')).replace(/const (\w+) =/g, 'var $1 ='));
+eval(unesc(cut('const pickPlay = l =>', 'const mapA = a =>')).replace(/const (\w+) =/g, 'var $1 ='));
 const g = (n, br, fmt, h265) => ({ gear_name: n, bit_rate: br, format: fmt, is_h265: h265 ? 1 : 0, play_addr: { url_list: ['https://v/' + n + '/' + fmt] } });
 const v = { bit_rate: [
   g('normal_1080_0', 887632, 'mp4'), g('normal_1080_0', 825611, 'dash'), g('normal_540_0', 767142, 'mp4'),
@@ -16,4 +16,8 @@ for (const [name, pick] of [['bestRate', bestRate], ['fastRate', fastRate], ['sa
 assert.strictEqual(saverRate(v).gear_name, '540_3_1', '省流量档 = 带声音里码率最低的 ≥540p');
 // 老数据没有 format 字段：照常可选
 assert(saverRate({ bit_rate: [{ gear_name: '540_2_1', bit_rate: 1, play_addr: { url_list: ['x'] } }] }));
+const gs = gearList(v);
+assert.deepStrictEqual(gs.map(x => x.res), [1080, 540], '每个分辨率一档，高到低');
+assert.strictEqual(gs[0].url, 'https://v/normal_1080_0/mp4', '1080 选带声音的 mp4');
+assert.strictEqual(gs[1].url, 'https://v/normal_540_0/mp4', '540 选有效码率最高的一档');
 console.log('ok gear audio');

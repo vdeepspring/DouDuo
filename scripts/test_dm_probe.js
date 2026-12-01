@@ -398,7 +398,7 @@ test('missing name and invalid avatar fall back without a second identity', () =
   rows[0].__reactFiber$test.memoizedProps.conversation.type = 1;
   const missing = collect('obs');
   assert.equal(missing.incoming, 1);
-  assert.equal(missing.face, undefined);
+  assert.deepEqual(missing.face, { kind: 1, name: '', avatar: '' });
   rows[0].querySelector = selector => selector === 'img' ? { src: 'http://evil.example/a' } : (selector.includes('title') ? { textContent: '会话甲' } : null);
   rows[0].__reactFiber$test.memoizedProps.conversation.lastVisibleMessage = { serverId: 's3', isFromMe: false };
   const badAvatar = collect('obs');

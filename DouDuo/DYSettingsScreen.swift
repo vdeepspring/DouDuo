@@ -21,12 +21,16 @@ struct DYSettingsScreen: View {
     @AppStorage(DYFeedExtras.adKey) private var feedAds = true
     @AppStorage(DYFeedExtras.productKey) private var feedProduct = true
     @AppStorage(DYFeedExtras.shortOnlyKey) private var shortOnly = 0
-    @AppStorage(DYFeedExtras.portraitMixKey) private var portraitMix = false
     @AppStorage(DYVideoCache.countKey) private var cacheCount = DYVideoCache.defaultCount
     /// 预缓存 1 / 5 / 10 / 50 条：提前开好的播放器最多 10 个；选 50 条时 Wi-Fi 下把后面 50 条整条下好（总量超 2GB 自动清理）
     private static let cacheChoices: [(Int, String)] = [(1, "1 条"), (5, "5 条"), (10, "10 条"), (50, "50 条")]
     @AppStorage("douyin_danmaku_v1") private var danmakuEnabled = true
     @AppStorage(DYDanmakuPolicy.densityKey) private var density = DYDanmakuPolicy.Density.standard.rawValue
+    @AppStorage(DYDMNotificationSettings.notifyKey) private var dmNotifications = true
+    @AppStorage("douyin_wide_landscape_v1") private var landscapeOnly = false
+    @AppStorage("douyin_portrait_mix_v1") private var portraitMix = false
+    @AppStorage(DYVideoQuality.wifiKey) private var wifiQuality = DYVideoQuality.auto.rawValue
+    @AppStorage(DYVideoQuality.cellularKey) private var cellularQuality = DYVideoQuality.auto.rawValue
     @State private var cacheBytes: Int64?
     @State private var feedback = FCFeedbackStore.shared
 
@@ -59,6 +63,25 @@ struct DYSettingsScreen: View {
                         .accessibilityIdentifier("settings.chrome")
                     }
                 } header: { Text("界面") }
+
+                Section {
+                    DDSettingRow(icon: "wifi", tint: .blue, title: "Wi-Fi 清晰度") {
+                        Picker("Wi-Fi 清晰度", selection: $wifiQuality) {
+                            ForEach(DYVideoQuality.allCases) { Text($0.title).tag($0.rawValue) }
+                        }
+                        .labelsHidden()
+                        .accessibilityIdentifier("settings.quality.wifi")
+                    }
+                    DDSettingRow(icon: "antenna.radiowaves.left.and.right", tint: .green, title: "蜂窝数据清晰度") {
+                        Picker("蜂窝数据清晰度", selection: $cellularQuality) {
+                            ForEach(DYVideoQuality.allCases) { Text($0.title).tag($0.rawValue) }
+                        }
+                        .labelsHidden()
+                        .accessibilityIdentifier("settings.quality.cellular")
+                    }
+                } header: { Text("清晰度") } footer: {
+                    Text("自动：用这条视频最清晰的一档。选固定清晰度时，没有这一档就用比它低的最近一档。")
+                }
 
                 Section {
                     DDSettingRow(icon: "sun.max.fill", tint: .orange, title: "环境光", subtitle: "视频没铺满时四周跟随画面颜色") {
@@ -107,9 +130,12 @@ struct DYSettingsScreen: View {
                         .labelsHidden()
                         .accessibilityIdentifier("settings.feed.shortOnly")
                     }
-                    DDSettingRow(icon: "rectangle.portrait.fill", tint: .mint, title: "竖屏时 70% 竖版视频",
-                                 subtitle: "竖着看时约七成是竖版，横版穿插其间") {
-                        Toggle("竖屏时 70% 竖版视频", isOn: $portraitMix).labelsHidden().tint(accent)
+                    DDSettingRow(icon: "rectangle.landscape.rotate", tint: .purple, title: "横屏时只放横屏内容", subtitle: "横着拿或展开大屏时") {
+                        Toggle("横屏时只放横屏内容", isOn: $landscapeOnly).labelsHidden().tint(accent)
+                            .accessibilityIdentifier("douyin.landscape.only")
+                    }
+                    DDSettingRow(icon: "rectangle.portrait.fill", tint: .mint, title: "竖屏时固定 70% 竖屏视频", subtitle: "关掉按抖音推荐原顺序") {
+                        Toggle("竖屏时固定 70% 竖屏视频", isOn: $portraitMix).labelsHidden().tint(accent)
                             .accessibilityIdentifier("settings.portrait.mix")
                     }
                     DDSettingRow(icon: "dot.radiowaves.left.and.right", tint: .pink, title: "推荐里插入直播间") {
@@ -125,6 +151,13 @@ struct DYSettingsScreen: View {
                             .accessibilityIdentifier("settings.feed.product")
                     }
                 } header: { Text("推荐") }
+
+                Section {
+                    DDSettingRow(icon: "bell.badge.fill", tint: .red, title: "应用内私信通知", subtitle: "App 内收到私信时顶部弹横幅") {
+                        Toggle("应用内私信通知", isOn: $dmNotifications).labelsHidden().tint(accent)
+                            .accessibilityIdentifier("settings.dm.notify")
+                    }
+                } header: { Text("私信") }
 
                 Section {
                     NavigationLink {

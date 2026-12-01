@@ -10,9 +10,6 @@ enum DYFeedExtras {
     static let adKey = "douyin_feed_ads_v1"
     /// 只刷短视频：存时长上限（秒），0 = 关（默认）。开了以后推荐里超过这个时长的视频不放，图文、直播间照常保留
     static let shortOnlyKey = "douyin_short_only_v1"
-    /// 竖屏时固定约 70% 竖版视频（默认关；1.7.x 设置里有，2.0.0 去掉了开关，这里加回来）。
-    /// 键名沿用 1.7.x，以前打开过的升级后照样生效
-    static let portraitMixKey = "douyin_portrait_mix_v1"
     static let shortOnlyChoices: [(Int, String)] = [(0, "关"), (60, "1 分钟内"), (180, "3 分钟内"), (300, "5 分钟内")]
     static var liveEnabled: Bool { UserDefaults.standard.object(forKey: liveKey) as? Bool ?? true }
 }
@@ -302,7 +299,15 @@ struct DYFeedLivePage: View {
     private func armStallWatch(_ c: VLCPlayerController) {
         stallTask?.cancel()
         stallTask = Task { @MainActor [weak c] in
-            try? await Task.sleep(for: .seconds(5))
+            var waited = 0.0
+            while waited < 5 {
+                try? await Task.sleep(for: .milliseconds(250))
+                waited += 0.25
+                guard !Task.isCancelled, let c, started, isCurrent, warm == nil, c === player,
+                      c.videoSize.width <= 0 else { return }
+                if waited >= 2, (c.mediaPlayer.media?.statistics.decodedAudio ?? 0) <= 0,
+                   (c.mediaPlayer.media?.statistics.decodedVideo ?? 0) <= 0 { break }
+            }
             guard !Task.isCancelled, let c, started, isCurrent, warm == nil, c === player,
                   c.videoSize.width <= 0, stallRetries < 2 else { return }
             stallRetries += 1

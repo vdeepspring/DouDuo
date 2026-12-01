@@ -9,14 +9,17 @@ struct DYAutoPiPTests {
         #expect(DYAutoPiP.enabled(in: defaults) == false)
     }
 
-    @Test func shortVideoStaysEligibleInCleanScreenWhenPreferenceIsOff() {
-        #expect(DYAutoPiP.shortVideoWantsAutomaticPiP(preference: false, cleanScreen: true, isActive: true))
-        #expect(DYAutoPiP.shortVideoWantsAutomaticPiP(preference: false, cleanScreen: false, isActive: true) == false)
+    @Test func preferenceOffDisablesPiPInEveryShortVideoPresentation() {
+        for cleanScreen in [false, true] {
+            #expect(!DYAutoPiP.shortVideoWantsAutomaticPiP(preference: false, cleanScreen: cleanScreen, isActive: true))
+        }
     }
 
-    @Test func preferenceExtendsEligibilityToOrdinaryPlayback() {
-        #expect(DYAutoPiP.shortVideoWantsAutomaticPiP(preference: true, cleanScreen: false, isActive: true))
-        #expect(DYAutoPiP.shortVideoWantsAutomaticPiP(preference: true, cleanScreen: false, isActive: false) == false)
+    @Test func preferenceOnAllowsPiPOnlyForActiveShortVideo() {
+        for cleanScreen in [false, true] {
+            #expect(DYAutoPiP.shortVideoWantsAutomaticPiP(preference: true, cleanScreen: cleanScreen, isActive: true))
+            #expect(!DYAutoPiP.shortVideoWantsAutomaticPiP(preference: true, cleanScreen: cleanScreen, isActive: false))
+        }
     }
 
     @Test func inactivePageNeverWantsPiP() {

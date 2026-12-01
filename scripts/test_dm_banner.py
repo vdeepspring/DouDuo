@@ -12,7 +12,7 @@ probe = (root / "DouDuo/DYDMProbe.swift").read_text()
 start = banner.index("// BEGIN DYDMBannerPolicy\n")
 end = banner.index("// END DYDMBannerPolicy\n", start)
 policy = banner[start:end].replace("// BEGIN DYDMBannerPolicy\n", "").replace("// END DYDMBannerPolicy\n", "")
-assert "static let notificationsOn = true" in banner and "static let showsDetail = true" in banner, "私信通知与会话名称固定开"
+assert 'notifyKey = "doudou.dm.notify.v2"' in banner and "?? true" in banner and "static let showsDetail = true" in banner, "私信通知默认开、可关；会话名称固定开"
 assert "DOUDUO_DM_SENDER" not in banner and "DOUDUO_DM_BANNER" not in banner
 assert "DOUDUO_DM_SHAPE" not in banner
 shape_at = probe.index("DOUDUO_DM_SHAPE")
@@ -29,15 +29,20 @@ func input(
     probe: Bool = true, banner: Bool = true, release: Bool = false, incoming: Int = 1,
     baseline: Bool = false, diagnostic: Bool = false, messages: Bool = false, active: Bool = true,
     session: Bool = true, eventGen: Int = 3, currentGen: Int = 3,     eventEpoch: Int = 2,
-    currentEpoch: Int = 2, visible: Bool = false, sender: Bool = false, alias: Bool = false
+    currentEpoch: Int = 2, visible: Bool = false, sender: Bool = false, alias: Bool = false,
+    kind: Int = 1
 ) -> DYDMBannerPolicy.Input {
     DYDMBannerPolicy.Input(
-        probeEnabled: probe, bannerEnabled: banner, releaseBuild: release, incoming: incoming,
+        probeEnabled: probe, bannerEnabled: banner, releaseBuild: release, incoming: incoming, conversationKind: kind,
         baseline: baseline, diagnosticOnly: diagnostic, messagesVisible: messages, appActive: active,
         hasSession: session, eventGeneration: eventGen, currentGeneration: currentGen,
         eventEpoch: eventEpoch, currentEpoch: currentEpoch, bannerVisible: visible,
         senderEnabled: sender, aliasOnly: alias)
 }
+precondition(DYDMBannerPolicy.copy(kind: 2, name: "小组") == nil, "group conversations must not have banner copy")
+precondition(DYDMBannerPolicy.decide(input(release: true, kind: 2)) == .ignore, "a group must not present a banner")
+precondition(DYDMBannerPolicy.decide(input(visible: true, kind: 2)) == .ignore, "a group must not refresh a private banner")
+precondition(DYDMBannerPolicy.decide(input(kind: 0)) == .ignore, "an unclassified event could be from a group")
 let off = DYDMBannerPolicy.decide(input(banner: false))
 precondition(off == .ignore, "banner switch defaults to off")
 precondition(DYDMBannerPolicy.decide(input(probe: false)) == .ignore, "probe alone is not implied")
@@ -59,7 +64,6 @@ precondition(DYDMBannerPolicy.decide(input(alias: true)) == .present, "sender sw
 precondition(DYDMBannerPolicy.decide(input(sender: true, alias: true)) == .suppress("alias"))
 precondition(DYDMBannerPolicy.decide(input(sender: true)) == .present)
 precondition(DYDMBannerPolicy.copy(kind: 1, name: "甲")?.message == "你有新的私信活动")
-precondition(DYDMBannerPolicy.copy(kind: 2, name: "小组")?.message == "群聊有新的私信活动")
 precondition(DYDMBannerPolicy.copy(kind: 1, name: " ") == nil)
 precondition(DYDMBannerPolicy.copy(kind: 3, name: "甲") == nil)
 precondition(DYDMBannerPolicy.avatarURL("http://p3.douyinpic.com/a") == nil)
@@ -74,6 +78,9 @@ let present = DYDMBannerPolicy.decide(input())
 let refresh = DYDMBannerPolicy.decide(input(visible: true))
 precondition(banner.receive(present, first) == 1)
 precondition(banner.visible && banner.events == 1 && banner.title == "甲" && banner.message == "你有新的私信活动")
+let beforeGroup = banner
+precondition(banner.receive(DYDMBannerPolicy.decide(input(visible: true, kind: 2)), second) == nil)
+precondition(banner == beforeGroup, "a group event leaves the visible private banner unchanged")
 precondition(banner.receive(refresh, second) == 2, "0.5s and 2s events refresh the same banner")
 precondition(banner.events == 2 && banner.title == "乙" && banner.message == "有多条新的私信活动" && banner.pulse == 1)
 precondition(DYDMBannerPolicy.shakeActive(pulse: 0, reduceMotion: false) == false, "the first banner uses only the entrance")
@@ -124,7 +131,8 @@ route.apply(keep: false, routeID: "conv-a")
 route.cancel()
 precondition(route.route == nil && route.claim(generation: 3, epoch: 2, enabled: true) == nil, "logout clears the route before a tap")
 precondition(DYDMRouteState.normalized(" conversation") == nil)
-precondition(DYDMNotificationSettings.notificationsOn && DYDMNotificationSettings.showsDetail, "notifications and names are always on")
+precondition(DYDMNotificationSettings.notifications(in: UserDefaults(suiteName: "dm-default-\(UUID().uuidString)")!), "notifications default on")
+precondition(DYDMNotificationSettings.showsDetail, "names are always on")
 var named = DYDMBannerPresentation()
 precondition(named.receive(present, first) == 1 && named.title == "甲" && named.enriched)
 named.concealIdentity()

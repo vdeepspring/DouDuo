@@ -60,6 +60,10 @@ final class DYAmbientFrameView: UIView {
     private static let queue = DispatchQueue(label: "douduo.ambient", qos: .utility)
     /// 上一帧还没处理完就不取新帧（不堆积）
     private var working = false
+    /// 镜像要跟手（自改）：两侧有镜像时每秒最多 30 次、不做淡入淡出；大面积色光仍每 5 次才更新一次（变化慢，省电）
+    private var tickCount = 0
+    private var mirrorsVisible: Bool { mirrors.contains { !$0.isHidden } }
+    private static let glowEvery = 5
 
     init(player: AVPlayer) {
         self.player = player
@@ -125,6 +129,7 @@ final class DYAmbientFrameView: UIView {
         guard let v = videoRect else {
             for m in mirrors { m.isHidden = true }
             spread.frame = imageView.bounds; spread.colors = [UIColor.white.cgColor, UIColor.white.cgColor]
+            refreshLinkRate()
             return
         }
         let horizontal = v.minX > 2 || bounds.maxX - v.maxX > 2
@@ -140,6 +145,7 @@ final class DYAmbientFrameView: UIView {
         } else {
             for m in mirrors { m.isHidden = true }
         }
+        refreshLinkRate()
     }
 
     override func didMoveToWindow() {
@@ -165,9 +171,7 @@ final class DYAmbientFrameView: UIView {
         if (active || primeOnly) && window != nil && !hot && !DDPerfExperiment.off("AMBIENT") {
             guard link == nil else { return }
             let l = CADisplayLink(target: DYAmbientTick(self), selector: #selector(DYAmbientTick.tick))
-            // 环境光不用 60 帧，12 帧左右看着就是连续的
-            // 实测这一项占主线程约 1 成（每帧缩图 + 高斯模糊 + 生成图片都在主线程）；背景光变化慢，6 帧足够
-            l.preferredFrameRateRange = CAFrameRateRange(minimum: 4, maximum: 8, preferred: 6)
+            l.preferredFrameRateRange = linkRate
             l.add(to: .main, forMode: .common)
             link = l
         } else {
@@ -176,6 +180,21 @@ final class DYAmbientFrameView: UIView {
             if window == nil { attachedItem?.remove(output); attachedItem = nil }
             else { attachEarly() }
         }
+    }
+
+    /// 取帧频率：两侧有镜像时要跟画面同步（30，微热 15）；只有大面积色光时 6 就够（变化慢）。
+    /// 缩图、模糊、生成图片都在后台队列，镜像只处理 160px 宽的小图，主线程只换图。
+    private var linkRate: CAFrameRateRange {
+        guard mirrorsVisible else { return CAFrameRateRange(minimum: 4, maximum: 8, preferred: 6) }
+        let warm = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.fair.rawValue
+        return warm ? CAFrameRateRange(minimum: 10, maximum: 15, preferred: 15)
+                    : CAFrameRateRange(minimum: 20, maximum: 30, preferred: 30)
+    }
+
+    private func refreshLinkRate() {
+        guard let link else { return }
+        let r = linkRate
+        if !link.preferredFrameRateRange.isEqual(to: r) { link.preferredFrameRateRange = r }
     }
 
     /// 铺满模式下画面盖住整页，没有地方露背景，不取帧
@@ -204,10 +223,32 @@ final class DYAmbientFrameView: UIView {
               let pb = output.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil) else { return }
         // 缩图 + 模糊 + 生成图片放到后台队列（真机：环境光占主线程约 1 成），主线程只换图
         working = true
+        tickCount &+= 1
         let desk = DYDeskLightHub.wanted
         let previous = lastFrame
+        // 大面积色光（和桌面投光）不用每次都算：有镜像高频刷新时每 5 次算一次
+        let doGlow = !shown || desk || !mirrorsVisible || tickCount % Self.glowEvery == 0
         Self.queue.async { [weak self] in
             let src = CIImage(cvPixelBuffer: pb)
+            // 镜像单独用 160px 宽的图：比环境光那张清楚，模糊半径约为画面宽的 4%（小红书式的「看得出是什么、但是糊的」）
+            let mscale = 160 / max(src.extent.width, 1)
+            var msrc = src.transformed(by: CGAffineTransform(scaleX: mscale, y: mscale))
+            msrc = msrc.transformed(by: CGAffineTransform(translationX: -msrc.extent.minX, y: -msrc.extent.minY))
+            let mirror = msrc.clampedToExtent().applyingGaussianBlur(sigma: 6.5).cropped(to: msrc.extent)
+                .applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -0.45])
+                .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.05])
+            let mg = Self.ci.createCGImage(mirror, from: msrc.extent)
+            let aspect = src.extent.width / max(src.extent.height, 1)
+            guard doGlow else {
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.working = false
+                    if abs(aspect - self.videoAspect) > 0.01 { self.videoAspect = aspect; self.setNeedsLayout() }
+                    // 跟手：不做淡入淡出，直接换
+                    if let mg { for m in self.mirrors { m.show(UIImage(cgImage: mg), animated: false) } }
+                }
+                return
+            }
             let scale = 64 / max(src.extent.width, 1)
             var small = src.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
             small = small.transformed(by: CGAffineTransform(translationX: -small.extent.minX, y: -small.extent.minY))
@@ -219,24 +260,16 @@ final class DYAmbientFrameView: UIView {
             let base = smoothed ?? small
             let glow = base.clampedToExtent().applyingGaussianBlur(sigma: 4).cropped(to: base.extent)
                 .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0.8])
-            // 镜像单独用 160px 宽的图：比环境光那张清楚，模糊半径约为画面宽的 4%（小红书式的「看得出是什么、但是糊的」）
-            let mscale = 160 / max(src.extent.width, 1)
-            var msrc = src.transformed(by: CGAffineTransform(scaleX: mscale, y: mscale))
-            msrc = msrc.transformed(by: CGAffineTransform(translationX: -msrc.extent.minX, y: -msrc.extent.minY))
-            let mirror = msrc.clampedToExtent().applyingGaussianBlur(sigma: 6.5).cropped(to: msrc.extent)
-                .applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -0.45])
-                .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.05])
             let cg = Self.ci.createCGImage(glow, from: base.extent)
-            let mg = Self.ci.createCGImage(mirror, from: msrc.extent)
             let proj = desk ? DYDeskProjection.render(src, ci: Self.ci) : nil
-            let aspect = src.extent.width / max(src.extent.height, 1)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.working = false
                 self.lastFrame = smoothed
                 if abs(aspect - self.videoAspect) > 0.01 { self.videoAspect = aspect; self.setNeedsLayout() }
                 if let cg { self.swap(self.imageView, UIImage(cgImage: cg)) }
-                if let mg { for m in self.mirrors { m.show(UIImage(cgImage: mg), animated: self.shown) } }
+                // 镜像跟手：不做淡入淡出（以前每次 0.3 秒淡入，镜像总比画面慢半拍）
+                if let mg { for m in self.mirrors { m.show(UIImage(cgImage: mg), animated: false) } }
                 if let proj { DYDeskLightHub.publish(proj.image, glow: proj.glow, aspect: aspect) }
                 if !self.shown, cg != nil {
                     self.shown = true

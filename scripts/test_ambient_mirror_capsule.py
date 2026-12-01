@@ -31,4 +31,8 @@ check(".mask { DYVideoSpanMask(video: showsVideoAboveComments ? nil : videoGloba
 check('source = "column"' in duo and "raw = column * 0.62" in duo and "DYDuoMetrics.isDuoHardware, column >= 60" in duo,
       "量不到时 Duo 按侧栏宽 × 0.62 估胶囊宽（只限 Duo，普通 iPhone 横屏刘海不受影响）")
 check('DYLiveModel.log("DDCAPSULE probe "' in duo, "记录状态栏位置与侧栏宽度，便于校准")
+check("CAFrameRateRange(minimum: 20, maximum: 30, preferred: 30)" in amb and "CAFrameRateRange(minimum: 10, maximum: 15, preferred: 15)" in amb,
+      "两侧有镜像时取帧到 30（微热 15），只有色光时仍 6")
+check("m.show(UIImage(cgImage: mg), animated: self.shown)" not in amb and amb.count("animated: false) } }") == 2, "镜像换图不做淡入淡出（不再慢半拍）")
+check("let doGlow = !shown || desk || !mirrorsVisible || tickCount % Self.glowEvery == 0" in amb, "大面积色光仍低频更新省电")
 sys.exit(1 if fails else 0)

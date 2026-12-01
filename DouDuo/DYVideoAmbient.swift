@@ -203,7 +203,8 @@ final class DYAmbientFrameView: UIView {
     private func refreshLinkRate() {
         guard let link else { return }
         let r = linkRate
-        if !link.preferredFrameRateRange.isEqual(to: r) { link.preferredFrameRateRange = r }
+        let c = link.preferredFrameRateRange
+        if c.minimum != r.minimum || c.maximum != r.maximum || c.preferred != r.preferred { link.preferredFrameRateRange = r }
     }
 
     /// 铺满模式下画面盖住整页，没有地方露背景，不取帧

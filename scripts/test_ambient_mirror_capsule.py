@@ -38,6 +38,6 @@ check("animated: self.shown" not in amb and "for m in mirrors { m.show(image, an
 check("let doGlow = !shown || desk || !mirrorsVisible || tickCount % Self.glowEvery == 0" in amb, "大面积色光仍低频更新省电")
 check("struct DYAmbientFeather" in amb and "static let band: CGFloat = 28" in amb, "画面边缘有约 28pt 的羽化带")
 check("DYAmbientFeather(link: ambientLink)" in player and "!showsVideoAboveComments, videoScale == 1" in player, "羽化层盖在画面上，缩放 / 评论上移时不画")
-check("link?.place(windowRect: window == nil ? nil : convert(v, to: nil), edges: edges)" in amb and "if shown { link?.show(image) }" in amb,
+check("ambientLink?.place(windowRect: window == nil ? nil : convert(v, to: nil), edges: edges)" in amb and "if shown { ambientLink?.show(image) }" in amb,
       "羽化层和镜像同一张图、同一个位置")
 sys.exit(1 if fails else 0)

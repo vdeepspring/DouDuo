@@ -30,7 +30,7 @@ struct DYAmbientBackdrop: UIViewRepresentable {
     var link: DYAmbientLink? = nil
     func makeUIView(context: Context) -> DYAmbientFrameView { DYAmbientFrameView(player: player) }
     func updateUIView(_ v: DYAmbientFrameView, context: Context) {
-        v.link = link
+        v.ambientLink = link
         v.player = player
         v.dim = dim
         v.fillWidth = fillWidth
@@ -48,7 +48,8 @@ final class DYAmbientFrameView: UIView {
     var fillWidth = true { didSet { if fillWidth != oldValue { setNeedsLayout() } } }
     var hingeClosed = false { didSet { if hingeClosed != oldValue { setNeedsLayout() } } }
     var videoFrameGlobal: CGRect? { didSet { if videoFrameGlobal != oldValue { setNeedsLayout() } } }
-    var link: DYAmbientLink? { didSet { if link !== oldValue { setNeedsLayout() } } }
+    /// 和画面边缘羽化层的连接（注意：`link` 是取帧用的 CADisplayLink，别混）
+    var ambientLink: DYAmbientLink? { didSet { if ambientLink !== oldValue { setNeedsLayout() } } }
     private let imageView = UIImageView()
     private let dimView = UIView()
     private let mirrors = (0..<2).map { _ in DYAmbientMirror() }
@@ -133,7 +134,7 @@ final class DYAmbientFrameView: UIView {
         guard let v = videoRect else {
             for m in mirrors { m.isHidden = true }
             spread.frame = imageView.bounds; spread.colors = [UIColor.white.cgColor, UIColor.white.cgColor]
-            link?.place(windowRect: nil, edges: [])
+            ambientLink?.place(windowRect: nil, edges: [])
             refreshLinkRate()
             return
         }
@@ -153,7 +154,7 @@ final class DYAmbientFrameView: UIView {
         }
         if !mirrors[0].isHidden { edges.append(sideways ? .left : .top) }
         if !mirrors[1].isHidden { edges.append(sideways ? .right : .bottom) }
-        link?.place(windowRect: window == nil ? nil : convert(v, to: nil), edges: edges)
+        ambientLink?.place(windowRect: window == nil ? nil : convert(v, to: nil), edges: edges)
         refreshLinkRate()
     }
 
@@ -301,7 +302,7 @@ final class DYAmbientFrameView: UIView {
 
     private func showMirror(_ image: UIImage) {
         for m in mirrors { m.show(image, animated: false) }
-        if shown { link?.show(image) }
+        if shown { ambientLink?.show(image) }
     }
 
     private func swap(_ view: UIImageView, _ image: UIImage) {

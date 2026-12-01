@@ -1,0 +1,79 @@
+# Codemagic 云端编译未签名 IPA（和 .github/workflows/build-ipa.yml 同一套步骤，GitHub 那边排队时用这个）
+# 用法：codemagic.io 用 GitHub 登录 → 添加应用选 vdeepspring/DouDuo → 选这个文件里的「DouDuo 未签名 IPA」→ 选分支 → Start new build。
+# 产物：构建页的 Artifacts 里下载 DouDuo-<版本>-<build>-unsigned.ipa（下载后用爱思助手 / 全能签等自签安装）。
+# 默认只手动触发（免费额度每月 500 分钟，一次约 8～10 分钟），不跟着每次推送自动编，免得和 GitHub 重复耗额度。
+workflows:
+  douduo-unsigned:
+    name: DouDuo 未签名 IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      # 源码用了 iOS 27.1 API，必须 Xcode 27（iOS 27.1+ SDK）。edge = Codemagic 上最新的（含测试版）Xcode。
+      # 下面「选用 Xcode」一步还会再挑一遍本机装的最新 Xcode，并在 SDK 低于 27.1 时直接失败，不出降级包。
+      xcode: edge
+      vars:
+        CONFIG: Release
+    cache:
+      cache_paths:
+        - $CM_BUILD_DIR/Vendor/VLCKit/VLCKit-all.xcframework
+    # 想推送就自动编：取消下面注释（需要在 Codemagic 的应用设置里开启 webhook）
+    # triggering:
+    #   events:
+    #     - push
+    #   branch_patterns:
+    #     - pattern: 'claude/*'
+    #       include: true
+    #       source: true
+    scripts:
+      - name: 选用 Xcode（iOS SDK ≥ 27.1）
+        script: |
+          set -e
+          ls -d /Applications/Xcode*.app || true
+          # 按 Xcode 自身版本号挑最新的（含 beta）
+          XC=$(for x in /Applications/Xcode*.app; do
+                 v=$(defaults read "$x/Contents/version.plist" CFBundleShortVersionString 2>/dev/null) && echo "$v $x"
+               done | sort -V | tail -1 | cut -d' ' -f2-)
+          if [ -n "$XC" ]; then
+            echo "使用 $XC"
+            sudo xcode-select -s "$XC" || true
+          fi
+          xcodebuild -version
+          SDK=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "iOS SDK $SDK"
+          if [ "$(printf '%s\n27.1\n' "$SDK" | sort -V | head -1)" != "27.1" ]; then
+            echo "❌ iOS SDK $SDK < 27.1（这台机器的 Xcode 太旧，换 Xcode 版本或改用 GitHub 编译）"; exit 1
+          fi
+
+      - name: 下载 VLCKit（约 1GB，有缓存就跳过）
+        script: ./scripts/fetch-vlckit.sh
+
+      - name: 生成工程
+        script: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+
+      - name: 编译（不签名）
+        script: |
+          mkdir -p build
+          STATUS=0
+          xcodebuild -project DouDuo.xcodeproj -scheme DouDuo -configuration "$CONFIG" -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath build/dd build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO > build/xcodebuild.log 2>&1 || STATUS=$?
+          grep -E "error:|\*\* BUILD" build/xcodebuild.log | sort -u | head -80 || true
+          [ "$STATUS" -eq 0 ] || { echo "❌ xcodebuild 失败 ($STATUS)"; tail -40 build/xcodebuild.log; exit 1; }
+          # 主程序必须存在且是 arm64 可执行文件，否则不出包
+          APP=build/dd/Build/Products/$CONFIG-iphoneos/DouDuo.app
+          test -f "$APP/DouDuo"
+          file "$APP/DouDuo"
+
+      - name: 打包 IPA
+        script: |
+          VER=$(grep -E '^ +MARKETING_VERSION:' project.yml | head -1 | awk '{print $2}')
+          BUILD=$(grep -E '^ +CURRENT_PROJECT_VERSION:' project.yml | head -1 | awk '{print $2}' | tr -d '"')
+          mkdir -p build/ipa/Payload
+          cp -R "build/dd/Build/Products/$CONFIG-iphoneos/DouDuo.app" build/ipa/Payload/
+          (cd build/ipa && zip -qry "../DouDuo-$VER-$BUILD-unsigned.ipa" Payload)
+          ls -lh build/*.ipa
+    artifacts:
+      - build/*.ipa
+      - build/xcodebuild.log

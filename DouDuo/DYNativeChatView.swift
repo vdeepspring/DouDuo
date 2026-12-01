@@ -226,6 +226,9 @@ struct DYNativeChatView: View {
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .scrollDismissesKeyboard(.interactively)
+            // 顶部联系人胶囊、返回键和底部输入框都是透明玻璃：消息滚到它们下面会透出来，还被玻璃折射成乱码似的字。
+            // 让列表在这两块之前淡出——静止时第一条 / 最后一条完全不受影响（淡出带落在 top / bottom 留白里）。
+            .mask { Self.edgeFadeMask(top: topInset, bottom: bottomInset) }
             .overlay {
                 if model.loading && model.messages.isEmpty {
                     ProgressView().tint(.primary)
@@ -250,6 +253,18 @@ struct DYNativeChatView: View {
             #if DEBUG
             DYLiveModel.log("DDNATIVECHAT inset bottom=\(Int(v)) top=\(Int(topInset))")
             #endif
+        }
+    }
+
+    /// 上下两头的淡出遮罩：留白里靠外的部分全透明（藏在胶囊 / 输入框下面），最后 fade 点渐变到不透明
+    static let edgeFade: CGFloat = 16
+    static func edgeFadeMask(top: CGFloat, bottom: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            Color.clear.frame(height: max(0, top - edgeFade))
+            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: edgeFade)
+            Color.black
+            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: edgeFade)
+            Color.clear.frame(height: max(0, bottom - edgeFade))
         }
     }
 

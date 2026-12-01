@@ -551,6 +551,19 @@ struct PlayerPage: View {
     @State private var pageLife = PageLife()
     @AppStorage(DYVideoAmbient.key) private var ambientLevel = DYVideoAmbient.defaultLevel
     @State private var videoScale: CGFloat = 1
+    /// 视频画面所在容器在屏幕上的位置（全局坐标）。环境光和弹幕据此知道画面「真正」在哪：
+    /// Duo 外屏画面只排在侧栏左边、环境光却铺满整屏，以前环境光按整屏自己推算，铺满模式下以为没有空白、整条侧栏只剩静态模糊封面（自改）。
+    @State private var videoContainerGlobal: CGRect = .zero
+    @Environment(\.dyHingeClosed) private var hingeClosedForVideo
+    /// 画面实际矩形（全局坐标）：与下面画面遮罩、合屏左贴边同一套算法
+    private var videoGlobalRect: CGRect? {
+        let c = videoContainerGlobal
+        guard c.width > 1, c.height > 1 else { return nil }
+        let fitted = DYVideoFit.contentSize(container: c.size, videoAspect: videoAspect, fillWidth: fillsVideoPlane)
+        let dx = DYDuoMetrics.closedPortraitVideoOffset(viewport: c.size, videoAspect: videoAspect, fills: fillsVideoPlane,
+                                                        isDuo: DYDuoMetrics.isDuoHardware, isClosed: hingeClosedForVideo)
+        return CGRect(x: c.midX - fitted.width / 2 + dx, y: c.midY - fitted.height / 2, width: fitted.width, height: fitted.height)
+    }
     @Environment(\.dyUsesClassicVideoLayout) private var usesClassicVideoLayout
     @Environment(\.dyCommentVideoFrame) private var commentVideoFrame
     @Environment(\.accessibilityReduceMotion) private var commentReduceMotion
@@ -622,7 +635,8 @@ struct PlayerPage: View {
             // opaque letterbox below so uncovered areas reveal the blurred cover.
             // 实时环境光：盖在模糊封面上，出第一帧后淡入；VLC 兜底时没有 AVPlayerItem，保留封面
             if ambientLevel > 0, vlc == nil, let player {
-                DYAmbientBackdrop(player: player, active: isActive, dim: DYVideoAmbient.dim, fillWidth: fillWidth)
+                DYAmbientBackdrop(player: player, active: isActive, dim: DYVideoAmbient.dim, fillWidth: fillWidth,
+                                  videoFrame: showsVideoAboveComments ? nil : videoGlobalRect)
                     // 侧栏评论时也铺满上下安全区（左右由外层裁剪），底部不留白边 / 黑边
                     .ignoresSafeArea(edges: restrictsPlaybackToPane ? .vertical : .all)
                     .allowsHitTesting(false)
@@ -655,6 +669,7 @@ struct PlayerPage: View {
                     .animation(commentReduceMotion ? nil : .snappy, value: showsVideoAboveComments)
                     .allowsHitTesting(false)
                 }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { videoContainerGlobal = $0 }
             } else {
                 GeometryReader { outer in
                     // 评论打开、外屏把横屏视频移到评论上方：与经典同一套位移（DYVideoFit.commentPlacement），
@@ -682,9 +697,12 @@ struct PlayerPage: View {
                     .offset(x: lift.offset.width, y: lift.offset.height)
                     .animation(commentReduceMotion ? nil : .snappy, value: showsVideoAboveComments)
                 }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { videoContainerGlobal = $0 }
             }
             if !cleanScreen && isActive && !touchpadEngaged && (!danmaku.isEmpty || dmStress) {
                 DYDanmakuLayer(items: danmaku, clock: dmClock, topInset: topInset)
+                    // 弹幕只在画面左右范围内显示，不再滚进 Duo 侧栏 / 环境光那一条（自改）
+                    .mask { DYVideoSpanMask(video: showsVideoAboveComments ? nil : videoGlobalRect) }
             }
             // 手势层铺满整页（含视频上下黑边）：横滑快进 / 单击 / 双击 / 长按，竖滑漏给分页
             if player != nil || vlc != nil { gestures }
@@ -2679,4 +2697,23 @@ struct DDClockReader<Content: View>: View {
     @ObservedObject var clock: DDPlaybackClock
     @ViewBuilder let content: (Double) -> Content
     var body: some View { content(clock.current) }
+}
+
+
+/// 只留画面左右范围（上下不限）的遮罩；画面位置未知时整块放行
+struct DYVideoSpanMask: View {
+    let video: CGRect?
+    var body: some View {
+        GeometryReader { g in
+            let o = g.frame(in: .global)
+            if let v = video, v.width > 1 {
+                let minX = max(v.minX, o.minX), maxX = min(v.maxX, o.maxX)
+                Rectangle()
+                    .frame(width: max(0, maxX - minX), height: g.size.height)
+                    .offset(x: minX - o.minX)
+            } else {
+                Rectangle()
+            }
+        }
+    }
 }

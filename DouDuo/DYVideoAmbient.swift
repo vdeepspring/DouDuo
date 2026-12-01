@@ -24,11 +24,14 @@ struct DYAmbientBackdrop: UIViewRepresentable {
     var active: Bool
     var dim: Double
     var fillWidth: Bool
+    /// 画面实际矩形（全局坐标，播放器给）。有它就按真实空白放镜像、判断要不要取帧；没有才按整块自己推算
+    var videoFrame: CGRect? = nil
     func makeUIView(context: Context) -> DYAmbientFrameView { DYAmbientFrameView(player: player) }
     func updateUIView(_ v: DYAmbientFrameView, context: Context) {
         v.player = player
         v.dim = dim
         v.fillWidth = fillWidth
+        v.videoFrameGlobal = videoFrame
         v.hingeClosed = hingeClosed
         v.active = active
     }
@@ -41,6 +44,7 @@ final class DYAmbientFrameView: UIView {
     var dim: Double = 0.45 { didSet { dimView.backgroundColor = UIColor.black.withAlphaComponent(dim) } }
     var fillWidth = true { didSet { if fillWidth != oldValue { setNeedsLayout() } } }
     var hingeClosed = false { didSet { if hingeClosed != oldValue { setNeedsLayout() } } }
+    var videoFrameGlobal: CGRect? { didSet { if videoFrameGlobal != oldValue { setNeedsLayout() } } }
     private let imageView = UIImageView()
     private let dimView = UIView()
     private let mirrors = (0..<2).map { _ in DYAmbientMirror() }
@@ -85,6 +89,12 @@ final class DYAmbientFrameView: UIView {
     }
 
     private var videoRect: CGRect? {
+        // 优先用播放器给的真实位置（换到本视图坐标）：Duo 外屏画面只在侧栏左边，整屏推算会算错
+        if let g = videoFrameGlobal, g.width > 1, g.height > 1, window != nil, bounds.width > 1 {
+            let local = convert(g, from: nil)
+            let clipped = local.intersection(bounds)
+            if !clipped.isNull, clipped.width > 1 { return clipped }
+        }
         guard videoAspect > 0, bounds.width > 1, bounds.height > 1 else { return nil }
         let fitted = DYVideoFit.contentSize(container: bounds.size, videoAspect: Double(videoAspect), fillWidth: fillWidth)
         let dx = DYDuoMetrics.closedPortraitVideoOffset(viewport: bounds.size, videoAspect: Double(videoAspect), fills: fillWidth,
@@ -170,6 +180,10 @@ final class DYAmbientFrameView: UIView {
 
     /// 铺满模式下画面盖住整页，没有地方露背景，不取帧
     private var covered: Bool {
+        // 知道画面真实位置时按真实空白判断（Duo 外屏铺满时右边侧栏那一条仍要镜像）
+        if videoFrameGlobal != nil, let v = videoRect {
+            return v.minX <= 2 && v.minY <= 2 && bounds.maxX - v.maxX <= 2 && bounds.maxY - v.maxY <= 2
+        }
         guard let s = player.currentItem?.presentationSize, s.width > 1, s.height > 1,
               bounds.width > 1, bounds.height > 1 else { return false }
         return DYVideoFit.presentation(fillWidth: fillWidth, videoAspect: s.width / s.height,

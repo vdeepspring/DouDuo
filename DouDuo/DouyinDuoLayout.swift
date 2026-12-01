@@ -1015,12 +1015,14 @@ final class DYWindowInsets {
 /// Apple「Designing for iPhone Duo」没给固定数值，要求「Avoid fixed widths」、按系统实际布局走，所以运行时量：
 /// 1. 状态栏在侧边时 statusBarFrame 是竖长条，取它的宽；
 /// 2. 取不到就找窗口里系统标签栏胶囊（TabBarItemPlatterView，经典模式有），取它的宽；
+/// 3. 还取不到、但是 Duo 且有侧栏（安全区左 / 右 ≥ 60）：按侧栏宽 × 0.62 估（真机截图量出的比例）；
 /// 都没有（普通 iPhone、内屏竖放状态栏在顶上）就不改，胶囊保持 44pt。外屏 / 内屏分开存，落盘下次直接用。
 enum DYSystemCapsule {
     private static func key(_ regular: Bool) -> String { "douduo_system_capsule_w_" + (regular ? "regular" : "compact") }
     nonisolated(unsafe) private static var cache: [Bool: CGFloat] = [:]
     /// 最近一次量到的那一边（当前窗口）
     nonisolated(unsafe) private static var lastRegular: Bool?
+    nonisolated(unsafe) private static var lastProbe = ""
 
     static func width(regular: Bool) -> CGFloat? {
         if let w = cache[regular] { return w }
@@ -1055,12 +1057,27 @@ enum DYSystemCapsule {
             }
             walk(window, depth: 0)
         }
-        guard let found else { return }
+        let insets = window.safeAreaInsets
+        let column = max(insets.left, insets.right)
+        // 诊断：每次都记下系统给的状态栏位置和侧栏宽度，方便以后按真机数值校准
+        let probe = "status=\(window.windowScene?.statusBarManager?.statusBarFrame ?? .zero) insets=\(insets) regular=\(regular)"
+        if probe != lastProbe { lastProbe = probe; DYLiveModel.log("DDCAPSULE probe " + probe) }
+        let raw: CGFloat
+        if let found {
+            raw = found.width
+        } else if DYDuoMetrics.isDuoHardware, column >= 60 {
+            // 量不到（默认模式没有系统标签栏、状态栏位置也不给）：Duo 侧栏里时间胶囊约占侧栏宽 62%
+            // （按 Duo 外屏真机截图量：侧栏 250px、时间胶囊 155px），与缩放无关
+            source = "column"
+            raw = column * 0.62
+        } else {
+            return
+        }
         // 太窄 / 太宽都不像状态胶囊：夹在 44~64
-        let w = min(64, max(44, (found.width * 2).rounded() / 2))
+        let w = min(64, max(44, (raw * 2).rounded() / 2))
         guard cache[regular] != w else { return }
         cache[regular] = w
         UserDefaults.standard.set(Double(w), forKey: key(regular))
-        DYLiveModel.log("DDCAPSULE w=\(w) regular=\(regular) source=\(source) frame=\(found)")
+        DYLiveModel.log("DDCAPSULE w=\(w) regular=\(regular) source=\(source) raw=\(raw)")
     }
 }

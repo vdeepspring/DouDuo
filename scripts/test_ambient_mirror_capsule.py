@@ -21,4 +21,14 @@ check("min(64, max(44," in duo, "量到的宽度夹在 44~64")
 root = feed[feed.index("private func rootActionRail"):feed.index("private var layoutAModuleButton")]
 check("width: 54" not in root and "- 54" not in root, "简洁 / 极简右侧列不再写死 54")
 check("private var actionColumnWidth: CGFloat { DYRailCapsule.columnWidth }" in feed, "默认模式右侧列跟着变")
+player = (R / "ShortVideoPlayer.swift").read_text()
+check("videoFrame: showsVideoAboveComments ? nil : videoGlobalRect" in player and player.count("action: { videoContainerGlobal = $0 }") == 2,
+      "播放器把画面真实位置交给环境光（两种布局都量）")
+check("let local = convert(g, from: nil)" in amb and "if videoFrameGlobal != nil, let v = videoRect" in amb,
+      "环境光按真实位置放镜像、判断是否取帧（Duo 外屏铺满时侧栏那一条也有镜像）")
+check(".mask { DYVideoSpanMask(video: showsVideoAboveComments ? nil : videoGlobalRect) }" in player and "struct DYVideoSpanMask" in player,
+      "弹幕只在画面左右范围内显示，不滚进侧栏")
+check('source = "column"' in duo and "raw = column * 0.62" in duo and "DYDuoMetrics.isDuoHardware, column >= 60" in duo,
+      "量不到时 Duo 按侧栏宽 × 0.62 估胶囊宽（只限 Duo，普通 iPhone 横屏刘海不受影响）")
+check('DYLiveModel.log("DDCAPSULE probe "' in duo, "记录状态栏位置与侧栏宽度，便于校准")
 sys.exit(1 if fails else 0)

@@ -11,6 +11,13 @@ final class DYGalleryAudio: ObservableObject {
     private var currentURL: URL?
     private var wantsPlay = false
     private var mutedNow = false
+    private var itemObs: NSKeyValueObservation?
+    private var statusObs: NSKeyValueObservation?
+    private var rateObs: NSKeyValueObservation?
+    private var playRequestedAt: CFAbsoluteTime?
+
+    /// 用户点了画面暂停；换到别的作品、或这一页重新出现时自动恢复
+    @Published private(set) var userPaused = false
 
     /// 全局静音偏好（设置/菜单里的「静音」）
     static var globalMuted: Bool { UserDefaults.standard.bool(forKey: "douyin_muted_v1") }
@@ -21,10 +28,18 @@ final class DYGalleryAudio: ObservableObject {
         if currentURL != url {
             teardown()
             currentURL = url
+            userPaused = false
         }
         wantsPlay = active && url != nil
         guard let url else { return }
         if player == nil { build(url) }
+        apply()
+    }
+
+    /// 单击画面：暂停 / 继续背景音乐（与视频的单击一致）
+    func togglePause() {
+        guard player != nil else { return }
+        userPaused.toggle()
         apply()
     }
 
@@ -35,22 +50,55 @@ final class DYGalleryAudio: ObservableObject {
         q.isMuted = mutedNow
         looper = AVPlayerLooper(player: q, templateItem: item)
         player = q
+        observeReadiness(q)
+    }
+
+    /// 音乐数据到位后先 preroll：切到当前页时 play() 能立刻出声，不用再等缓冲。
+    private func observeReadiness(_ q: AVQueuePlayer) {
+        itemObs = q.observe(\.currentItem, options: [.initial, .new]) { [weak self, weak q] _, _ in
+            Task { @MainActor [weak self, weak q] in
+                guard let self, let q else { return }
+                self.statusObs = q.currentItem?.observe(\.status, options: [.initial, .new]) { [weak self, weak q] item, _ in
+                    guard item.status == .readyToPlay else { return }
+                    Task { @MainActor [weak self, weak q] in
+                        guard let self, let q, self.player === q, q.rate == 0, !self.wantsPlay else { return }
+                        q.preroll(atRate: 1) { _ in }
+                    }
+                }
+            }
+        }
+        rateObs = q.observe(\.timeControlStatus, options: [.new]) { [weak self] p, _ in
+            guard p.timeControlStatus == .playing else { return }
+            Task { @MainActor [weak self] in
+                guard let self, let t = self.playRequestedAt else { return }
+                self.playRequestedAt = nil
+                DYLiveModel.log("DDGALLERY 音乐起播 ms=\(Int((CFAbsoluteTimeGetCurrent() - t) * 1000))")
+            }
+        }
     }
 
     private func apply() {
         guard let p = player else { return }
         p.isMuted = mutedNow
-        if wantsPlay {
+        if wantsPlay, !userPaused {
             if DDPlayback.shared.coverHold { return }
             try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: DYLaunchMute.sessionOptions)
             try? AVAudioSession.sharedInstance().setActive(true)
-            if p.rate == 0 { p.play() }
+            if p.rate == 0 {
+                if playRequestedAt == nil { playRequestedAt = CFAbsoluteTimeGetCurrent() }
+                p.play()
+            }
         } else {
+            playRequestedAt = nil
             p.pause()
         }
     }
 
     func teardown() {
+        itemObs = nil
+        statusObs = nil
+        rateObs = nil
+        playRequestedAt = nil
         player?.pause()
         looper?.disableLooping()
         looper = nil
@@ -68,8 +116,31 @@ struct DYImageGallery: View {
     var hidesIndex = false
     /// 双击点赞
     var onDoubleTap: (() -> Void)? = nil
+    /// 单击：给了就交给调用方（沉浸模式下用来退出沉浸），没给就暂停 / 继续音乐
+    var onSingleTap: (() -> Void)? = nil
 
     @StateObject private var audio = DYGalleryAudio()
+    @State private var prefetchTask: Task<Void, Never>?
+
+    /// 横划前就把图片下好并解码好：当前页预取全部，相邻页先取前两张。
+    private func prefetch() {
+        prefetchTask?.cancel()
+        let urls = images.compactMap(URL.init(string:))
+        let count = isActive ? urls.count : min(2, urls.count)
+        guard count > 0 else { return }
+        let started = CFAbsoluteTimeGetCurrent()
+        prefetchTask = Task {
+            for url in urls.prefix(count) {
+                if Task.isCancelled { return }
+                guard let img = await ImageCache.shared.load(url) else { continue }
+                if let ready = await img.byPreparingForDisplay() {
+                    let cost = ready.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
+                    ImageCache.shared.storeMemory(ready, for: url, cost: cost)
+                }
+            }
+            DYLiveModel.log("DDGALLERY 预取 n=\(count)/\(urls.count) ms=\(Int((CFAbsoluteTimeGetCurrent() - started) * 1000))")
+        }
+    }
 
     var body: some View {
         TabView {
@@ -82,16 +153,35 @@ struct DYImageGallery: View {
             }
         }
         .tabViewStyle(.page(indexDisplayMode: hidesIndex ? .never : .always))
-        // simultaneous：不抢 TabView 左右翻图的滑动
-        .simultaneousGesture(TapGesture(count: 2).onEnded { onDoubleTap?() })
+        .overlay {
+            if isActive && audio.userPaused {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 52))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .shadow(radius: 12)
+                    .allowsHitTesting(false)
+            }
+        }
+        // simultaneous：不抢 TabView 左右翻图的滑动；双击点赞优先，单击暂停/继续音乐
+        .simultaneousGesture(TapGesture(count: 2).exclusively(before: TapGesture(count: 1)).onEnded { value in
+            switch value {
+            case .first: onDoubleTap?()
+            case .second: if let onSingleTap { onSingleTap() } else { audio.togglePause() }
+            }
+        })
         .accessibilityIdentifier("douyin.gallery")
         .onAppear {
             DYLiveModel.log("DDGALLERY 打开 n=\(images.count) music=\(musicURL?.host ?? "-") active=\(isActive) muted=\(muted)")
             audio.sync(url: musicURL, active: isActive, muted: muted)
+            prefetch()
         }
-        .onDisappear { audio.teardown() }
+        .onDisappear {
+            prefetchTask?.cancel()
+            audio.teardown()
+        }
         .onChange(of: isActive) { _, active in
             audio.sync(url: musicURL, active: active, muted: muted)
+            if active { prefetch() }
         }
         .onChange(of: muted) { _, m in
             audio.sync(url: musicURL, active: isActive, muted: m)

@@ -34,10 +34,13 @@ async function run({input=true,disabled=false,button=false,slate=true,reply={sta
  await test('disabled editor cannot send',async()=>{const r=await run({disabled:true});assert.equal(r.result.state,'disabled');assert.equal(r.requests,0);});
  await test('failed native editing never sends',async()=>{const r=await run({failInsert:true});assert.equal(r.result.state,'compose-error');assert.equal(r.requests,0);});
  await test('textarea preserves special characters through native setter',async()=>{const r=await run({slate:false,button:true});assert.equal(r.value,r.text);assert.equal(r.result.state,'sent');assert.equal(r.requests,1);});
- const readiness=source.match(/static let composerReadyJS = #"""\n([\s\S]*?)\n\s*"""#/);
- for(const [name,box,want] of [['loading',null,false],['mounted editor',{disabled:false,readOnly:false,getAttribute:()=>null},true],['disabled editor',{disabled:true,readOnly:false,getAttribute:()=>null},false]]){
-  await test('composer readiness: '+name,async()=>{assert(readiness,'missing composer readiness check');const got=vm.runInNewContext(readiness[1],{document:{querySelector:()=>box}});assert.equal(got,want);});
+ const readiness=source.match(/static let composerStateJS = #"""\n([\s\S]*?)\n\s*"""#/);
+ // 输入框状态返回对象（ready / wall），不再是一个 bool：登录墙、禁言要跟「还在加载」分开
+ const runState=(box,text)=>vm.runInNewContext(readiness[1],{document:{querySelector:()=>box,body:{innerText:text||''}}});
+ for(const [name,box,text,want] of [['loading',null,'',false],['mounted editor',{disabled:false,readOnly:false,getAttribute:()=>null},'',true],['disabled editor',{disabled:true,readOnly:false,getAttribute:()=>null},'',false],['login wall',null,'需先登录，才能开始聊天',false]]){
+  await test('composer readiness: '+name,async()=>{assert(readiness,'missing composer readiness check');assert.equal(runState(box,text).ready,want);});
  }
+ await test('composer readiness: login wall is named, not just "not ready"',async()=>{assert.equal(runState(null,'需先登录，才能开始聊天').wall,'login');});
  const extras=fs.readFileSync(path.join(__dirname,'../DouDuo/DouyinExtras.swift'),'utf8');
  const cmap=extras.match(/private static let cmap = #"""\n([\s\S]*?)\n\s*"""#/)[1];
  const publish=extras.match(/static let publishJS = cmap \+ #"""\n([\s\S]*?)\n\s*"""#/)[1];

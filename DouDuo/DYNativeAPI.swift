@@ -137,7 +137,8 @@ enum DYNativeCookies {
 extension DYNative {
     /// 已签名 GET。`extra` 追加在公共参数后面；身份参数（msToken / uifid / verifyFp）从 cookie 补。
     @MainActor
-    static func get(_ path: String, _ extra: [(String, String)], referer: String, needsLogin: Bool = false) async throws -> Response {
+    static func get(_ path: String, _ extra: [(String, String)], referer: String, needsLogin: Bool = false,
+                    base: String = DYNative.host) async throws -> Response {
         let ck = await DYNativeCookies.load()
         if needsLogin, (ck.map["sessionid"] ?? "").isEmpty { throw Failure.noLogin }
         var pairs = baseParams + extra
@@ -146,12 +147,12 @@ extension DYNative {
         if !uifid.isEmpty { pairs.append(("uifid", uifid)) }
         if let fp = ck.map["s_v_web_id"], !fp.isEmpty { pairs.append(("verifyFp", fp)); pairs.append(("fp", fp)) }
         let qs = query(pairs)
-        let url = URL(string: host + path + "?" + qs + "&a_bogus=" + enc(DYABogus.sign(query: qs, userAgent: userAgent)))!
+        let url = URL(string: base + path + "?" + qs + "&a_bogus=" + enc(DYABogus.sign(query: qs, userAgent: userAgent)))!
         var r = URLRequest(url: url)
         r.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         r.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
         r.setValue(referer, forHTTPHeaderField: "Referer")
-        r.setValue(host, forHTTPHeaderField: "Origin")
+        r.setValue(base, forHTTPHeaderField: "Origin")
         if !uifid.isEmpty { r.setValue(uifid, forHTTPHeaderField: "uifid") }
         r.setValue("1", forHTTPHeaderField: "x-tt-argus")
         if !DYDtrait.session.isEmpty { r.setValue(DYDtrait.session, forHTTPHeaderField: "x-tt-session-dtrait") }
@@ -375,5 +376,46 @@ extension DYNative {
         }
         DYLiveModel.log("DDNATIVE reply fail")
         return nil
+    }
+}
+
+// MARK: - 直播发言（写）
+
+enum DYLiveChatOutcome {
+    case sent(msgID: String?)
+    /// 平台明确拒绝（风控、禁言、参数不对），可以判断没发出去
+    case rejected(code: Int, message: String?)
+    /// 结果不明（网络断开、响应不是预期结构）：不能重发，否则可能重复
+    case unknown(String)
+    /// 这个会话不具备原生直发的条件，交给网页
+    case unavailable(String)
+}
+
+extension DYNative {
+    /// 直播发言：和发评论一样自己签 a_bogus，用共享的网页登录 cookie 直连 live.douyin.com。
+    /// 官网直播间没有发送按钮，编辑器只绑了回车，所以原生直发比在隐藏页里伪造输入更可靠。
+    @MainActor
+    static func sendLiveChat(roomID: String, webRID: String, content: String) async -> DYLiveChatOutcome {
+        let ck = await DYNativeCookies.load()
+        guard !(ck.map["sessionid"] ?? "").isEmpty else { return .unavailable("未登录") }
+        do {
+            let r = try await get("/webcast/room/chat/",
+                                  [("room_id", roomID), ("content", content), ("type", "0")],
+                                  referer: "https://live.douyin.com/\(webRID)", needsLogin: true,
+                                  base: "https://live.douyin.com")
+            guard let obj = (try? JSONSerialization.jsonObject(with: r.data)) as? [String: Any] else {
+                return .unknown("HTTP \(r.status) 响应无法解析")
+            }
+            let code = (obj["status_code"] as? Int) ?? Int(obj["status_code"] as? String ?? "") ?? -1
+            let data = obj["data"] as? [String: Any]
+            if code == 0 {
+                let mid = data?["msg_id_str"] ?? data?["msg_id"] ?? data?["id"]
+                return .sent(msgID: mid.map { "\($0)" })
+            }
+            let msg = (data?["prompts"] as? String) ?? (data?["message"] as? String) ?? (obj["status_msg"] as? String)
+            return .rejected(code: code, message: msg)
+        } catch {
+            return .unknown("\(error)")
+        }
     }
 }

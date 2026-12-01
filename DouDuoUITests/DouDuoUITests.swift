@@ -2798,7 +2798,7 @@ final class DouDuoUITests: XCTestCase {
         attach(app, "build95-comments-pull-closed")
     }
 
-    func testInnerShareUsesTrailingHalf() throws {
+    func testInnerShareCentersHalfWidth() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["DOUDUO_CHROME_MODE"] = "duoClassic"
@@ -2816,14 +2816,14 @@ final class DouDuoUITests: XCTestCase {
         XCTAssertTrue(app.buttons["douyin.forward.contact.layout-fixture-1"].waitForExistence(timeout: 15))
         let panel = app.otherElements["douyin.sheet.edgeSurface"].firstMatch
         XCTAssertTrue(panel.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertGreaterThanOrEqual(panel.frame.minX, app.windows.firstMatch.frame.width * 0.48)
+        XCTAssertEqual(panel.frame.midX, app.windows.firstMatch.frame.midX, accuracy: 1)
         let surface = app.otherElements["douyin.sheet.edgeSurface"].firstMatch
         XCTAssertEqual(surface.frame.width, app.windows.firstMatch.frame.width / 2, accuracy: 1)
         XCTAssertEqual(surface.frame.maxY, app.windows.firstMatch.frame.maxY, accuracy: 1)
         let actions = app.buttons["douyin.forward.action.copy"]
         XCTAssertGreaterThanOrEqual(surface.frame.maxY - actions.frame.maxY, 20)
         XCTAssertLessThanOrEqual(surface.frame.maxY - actions.frame.maxY, 40)
-        attach(app, "build94-inner-share-trailing-two-rows")
+        attach(app, "build94-inner-share-centered-two-rows")
         app.buttons["douyin.forward.close"].tap()
     }
 

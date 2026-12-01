@@ -18,7 +18,7 @@ for key, old in [('actionItemSpacing', 6), ('actionGroupSpacing', 10)]:
     value = re.search(r'let '+key+r': CGFloat = ([0-9.]+)', theme)
     assert value and float(value.group(1)) > old, 'spacing must increase: '+key
 rail = (root/'DouDuo/DYRailCapsule.swift').read_text()
-assert 'VStack(spacing: theme.media.actionItemSpacing)' in rail
+assert re.search(r'VStack\(spacing: (?:short \? \d+ : )?theme\.media\.actionItemSpacing\)', rail)
 assert 'VStack(spacing: theme.media.actionGroupSpacing)' in feed
 swift = '''import Foundation
 enum Metrics {

@@ -356,6 +356,21 @@ enum DYReservedNudge {
         return acc
     }
 
+    /// 横屏时摄像头在按钮列下方：按另一横屏方向（摄像头在上方）时的位置同样下移，
+    /// 但列底不压进下方遮挡区。返回下移量（0 = 不动）。坐标都是 geo 的本地坐标，
+    /// screenSpan 是整块屏幕在该坐标里的上下范围（遮挡区可能落在安全区外）。
+    static func mirroredBottomDrop(_ geo: GeometryProxy, rail: CGRect,
+                                   screenSpan: ClosedRange<CGFloat>, maxDrop: CGFloat) -> CGFloat {
+        let below = geo.reservedRegions(kind: .occlusion, layoutDirectionBehavior: .fixed)
+            .filter { $0.isActive }.map(\.frame)
+            .filter { $0.width > 1 && $0.height > 1 && $0.minX < rail.maxX && $0.maxX > rail.minX && $0.minY >= rail.maxY }
+        guard let nearest = below.map(\.minY).min() else { return 0 }
+        // 翻到上方后的遮挡区下沿 = 另一方向时按钮列的顶
+        let mirroredTop = screenSpan.lowerBound + screenSpan.upperBound - nearest
+        let drop = min(mirroredTop - rail.minY, nearest - rail.maxY, maxDrop)
+        return max(0, drop)
+    }
+
     private static func clear(_ box: CGRect, _ region: CGRect, preferDown: Bool,
                               railEdge: HorizontalEdge?, layoutDirection: LayoutDirection, verticalSpace: ClosedRange<CGFloat>?) -> CGSize {
         let left = CGSize(width: region.minX - box.maxX, height: 0)
@@ -592,9 +607,10 @@ private struct DYEdgeBottomPanel<Panel: View>: View {
             case .options: min(geo.size.height * 0.78, contentHeight ?? 320)
             case .share: min(geo.size.height, contentHeight ?? DDTheme.shareSheetHeight)
             }
-            let trailingHalf = kind != .comments && geo.size.width >= DYDuoMetrics.legacyWideMin
-            let panelWidth = trailingHalf ? geo.size.width / 2 : geo.size.width
-            ZStack(alignment: .bottomTrailing) {
+            let halfWidth = kind != .comments && geo.size.width >= DYDuoMetrics.legacyWideMin
+            let panelWidth = halfWidth ? geo.size.width / 2 : geo.size.width
+            // 宽屏下半屏宽面板水平居中，随横竖屏切换重新计算。
+            ZStack(alignment: .bottom) {
                 Color.clear.ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture { dismiss() }

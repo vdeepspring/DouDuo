@@ -52,14 +52,15 @@ struct DYAppLoginScreen: View {
                 }
                 if page.needsWeb {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("回到登录") { page.needsWeb = false }
+                        Button("回到登录") { page.returnToLogin(); mode = .code }
+                            .disabled(page.savingTrust)
                     }
                 }
             }
         }
         .onChange(of: page.loggedIn) { _, ok in if ok { dismiss() } }
         .onChange(of: nativeLogin.phase) { _, ph in if ph == .done { dismiss() } }
-        .onChange(of: page.askScan) { _, ask in if ask { mode = .qr } }
+
         // 登录页里换 cookie 是预期内的，登录守护别弹
         .onAppear {
             DYSessionWatch.shared.loginScreenOpen = true
@@ -176,7 +177,7 @@ struct DYAppLoginScreen: View {
                     .frame(width: 240, height: 240)
                     .padding(10).background(Color.white, in: RoundedRectangle(cornerRadius: WuWeiDesign.Spacing.lg))
                     .accessibilityIdentifier("douyin.login.qr")
-                Text(page.askScan ? "抖音要求扫码确认" : (page.qrStatus ?? "用另一台手机扫码登录"))
+                Text(page.qrStatus ?? "用另一台手机扫码登录")
                     .font(.headline).multilineTextAlignment(.center)
                     .accessibilityIdentifier("douyin.login.qr.status")
                 Text("拿另一台已登录抖音的手机 → 打开抖音 App → 左上角「扫一扫」→ 对准这块屏幕上的二维码 → 在那台手机上确认登录")
@@ -280,8 +281,7 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
     @Published var savingTrust = false
     /// 网页弹了人机验证 / 二次验证：把网页那层露出来
     @Published var needsWeb = false
-    /// 点了「登录」后网页要求扫码确认（新设备第一次登录常见）：界面切到扫码页
-    @Published var askScan = false
+
     private var loginClickedAt: Date?
     /// 打开登录页时已有的 sessionid。抖音那边过期的旧 cookie 不会自己消失——
     /// 只看「有没有」会把它当成已登录、登录页一打开就自己关掉。
@@ -292,6 +292,7 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
     private var poll: Timer?
     private var ready = false
     private var pending: [String] = []
+    private var pageGeneration = 0
 
     override init() {
         let cfg = WKWebViewConfiguration()
@@ -409,9 +410,14 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func login(phone: String, code: String) {
-        message = nil; busy = true
+        message = nil
         // 网页已经跳走（多半已登录）：不再往登录页塞点击，直接核对登录态
-        guard ready else { Task { await confirmLogin() }; return }
+        guard ready else {
+            message = "登录页面正在加载，请稍后再试"
+            Task { await confirmLogin() }
+            return
+        }
+        busy = true
         run(Self.js(fillPhone: phone) + #"""
         const ci = [...document.querySelectorAll('input')].find(i => /验证码/.test(i.placeholder || ''));
         if (!ci) return 'no-code-input';
@@ -428,7 +434,18 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
 
     func showCodeTab() { run(Self.base + "const t = find(/^验证码登录$/); if (t) t.click(); return 'tab';", tag: "tab") }
 
+    func returnToLogin() {
+        pageGeneration += 1
+        ready = false
+        pending.removeAll()
+        loginClickedAt = nil
+        qr = nil; lastQR = nil; qrStatus = nil
+        message = nil; busy = false; needsWeb = false
+        web.load(URLRequest(url: Self.url))
+    }
+
     func showQR(refresh: Bool = false) {
+        loginClickedAt = nil
         if refresh { qr = nil; qrStatus = nil }
         run(Self.base + #"""
         const t = find(/^扫码登录$/); if (t) t.click();
@@ -443,6 +460,7 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
         // 不管网页在哪一页，出现了新的 sessionid 就是登录成功
         Task { if await self.hasNewSession() { await self.confirmLogin() } }
         guard ready else { return }
+        let generation = pageGeneration
         web.callAsyncJavaScript(Self.base + #"""
         const qrs = [...document.querySelectorAll('img')].filter(i => String(i.src).startsWith('data:image/png') && i.naturalWidth >= 100);
         const qrImg = qrs.filter(vis).pop() || qrs[0];
@@ -451,19 +469,20 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
         const tip = leaf.find(t => /错误|有误|频繁|失败|过期|不正确|格式|稍后|上限|异常|风险/.test(t));
         const qrTip = leaf.find(t => /扫码成功|已扫码|确认登录|已失效|二维码已过期|刷新/.test(t));
         const frames = [...document.querySelectorAll('iframe')].filter(f => { const r = f.getBoundingClientRect(); return r.width > 200 && r.height > 150; }).length;
-        const scanAsk = leaf.find(t => /扫码验证|扫码确认|请使用抖音.*扫|抖音App扫码|扫一扫验证/.test(t)) || null;
-        const verify = !scanAsk && (frames > 0 || leaf.some(t => /安全验证|身份验证|拖动|滑块|请完成验证/.test(t)));
+        // 二次验证沿用网站当前页面，不切换到普通扫码登录。
+        const verify = frames > 0 || leaf.some(t => /安全验证|身份验证|拖动|滑块|请完成验证|使用原设备扫码|选择其他验证方式|扫码验证|扫码确认|扫一扫验证/.test(t));
+        const scanPrompt = leaf.some(t => /请使用抖音.*扫|抖音App扫码/.test(t));
         return JSON.stringify({
           path: location.pathname,
           qr: qrImg ? qrImg.src : null, cd: cd ? Number(cd) : 0, tip: tip || null, qrTip: qrTip || null, verify,
-          dry: window.__ddDry || [], scanAsk, cap: (window.__ddCap || []).splice(0), net: (window.__ddNet || []).splice(0),
+          dry: window.__ddDry || [], scanPrompt, cap: (window.__ddCap || []).splice(0), net: (window.__ddNet || []).splice(0),
           toast: leaf.filter(t => /验证码|频繁|失败|错误|稍后|风险|异常|上限|安全/.test(t)).slice(0, 4).join('|'),
           seen: leaf.slice(0, 60).join('|'),
           boxes: [...document.querySelectorAll('img,canvas,iframe')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 100 && r.height > 100; })
                    .map(e => e.tagName + ':' + Math.round(e.getBoundingClientRect().width) + 'x' + Math.round(e.getBoundingClientRect().height) + ':' + String(e.src || '').slice(0, 40)).join(',')
         });
         """#, arguments: [:], in: nil, in: .page) { [weak self] r in
-            guard let self, case .success(let v) = r, let s = v as? String,
+            guard let self, generation == self.pageGeneration, case .success(let v) = r, let s = v as? String,
                   let d = s.data(using: .utf8), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return }
             self.apply(j)
         }
@@ -497,12 +516,8 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
             }
         }
         qrStatus = j["qrTip"] as? String
-        if let t = j["scanAsk"] as? String, loginClickedAt != nil, !askScan {
-            askScan = true; busy = false
-            qrStatus = t
-            DYLiveModel.log("DDAPPLOGIN scan-ask " + t)
-        }
-        if (j["verify"] as? Bool) == true, !needsWeb { needsWeb = true; busy = false }
+        let needsScanAfterSubmit = loginClickedAt != nil && (j["scanPrompt"] as? Bool) == true
+        if !needsWeb, (j["verify"] as? Bool) == true || needsScanAfterSubmit { needsWeb = true; busy = false }
         if let src = j["qr"] as? String, src != lastQR,
            let b64 = src.split(separator: ",").last, let data = Data(base64Encoded: String(b64)),
            let img = UIImage(data: data) {

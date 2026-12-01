@@ -32,17 +32,20 @@ struct DYRailCapsule: View {
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
     @Environment(\.horizontalSizeClass) private var hSize
+    @Environment(\.verticalSizeClass) private var vSize
     static let columnWidth: CGFloat = 54
     static let width: CGFloat = 44
     static func width(_ hSize: UserInterfaceSizeClass?) -> CGFloat { width }
 
     private var railWidth: CGFloat { Self.width(hSize) }
+    /// 横屏矮屏（外屏横放等）：收紧行距和带数字的行高，整列不顶出屏幕上沿
+    private var short: Bool { vSize == .compact }
 
     var body: some View {
-        VStack(spacing: theme.media.actionItemSpacing) {
+        VStack(spacing: short ? 4 : theme.media.actionItemSpacing) {
             ForEach(slots.indices, id: \.self) { i in item(slots[i]) }
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, short ? 6 : 8)
         .frame(width: railWidth)
         .ddMediaGlassCapsule()
         .frame(width: Self.columnWidth)
@@ -71,7 +74,7 @@ struct DYRailCapsule: View {
                         .lineLimit(1).minimumScaleFactor(0.7)
                 }
             }
-            .frame(width: railWidth, height: slot.text.isEmpty && !slot.reservesText ? 36 : 50, alignment: .top)
+            .frame(width: railWidth, height: slot.text.isEmpty && !slot.reservesText ? 36 : (short ? 46 : 50), alignment: .top)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -4063,13 +4063,20 @@ struct DYForwardOfficialScreen: View {
     }
     func applyPicker() {
         pickerApply?.cancel()
-        guard let style = pickerStyle, !fullPage else { return }
-        pickerApply = Task { [weak self] in
-            for attempt in 0..<20 {
-                guard let self, !Task.isCancelled, let web = self.web else { return }
+        guard let style = pickerStyle, let web, !fullPage else { return }
+        let generation = navigationGeneration, work = expectedID
+        pickerApply = Task { [weak self, weak web] in
+            // 网页容器可能先出现，好友行稍后才填入；独立等到网页完成，不依赖缓存扫描回调。
+            let maxAttempts = 80
+            for attempt in 0..<maxAttempts {
+                guard let self, !Task.isCancelled, let web, self.web === web,
+                      self.navigationGeneration == generation, self.expectedID == work,
+                      web.url?.lastPathComponent == work else { return }
                 let n = (try? await web.callAsyncJavaScript("return window.__ddPicker ? window.__ddPicker.apply(cfg) : -1;",
                                                              arguments: ["cfg": style], contentWorld: .page) as? Int) ?? -2
-                if n > 0 || attempt == 19 { DYLiveModel.log("DDPICK apply n=\(n) attempt=\(attempt)") }
+                guard !Task.isCancelled, self.web === web, self.navigationGeneration == generation,
+                      self.expectedID == work, web.url?.lastPathComponent == work else { return }
+                if n > 0 || attempt == maxAttempts - 1 { DYLiveModel.log("DDPICK apply n=\(n) attempt=\(attempt)") }
                 if n > 0 { self.pickerReady = true; return }
                 try? await Task.sleep(for: .milliseconds(300))
             }
@@ -4188,6 +4195,7 @@ struct DYForwardOfficialScreen: View {
         DYLiveModel.log("DDFORWARD open-start work=\(work.suffix(6)) web=\(web != nil) inWindow=\(web?.window != nil) url=\(web?.url?.path ?? "-") scope=\(account.isEmpty ? "empty" : "ok") cache=\(DYPeopleCache.shared.scope == account)")
         opening = Task { [weak self] in
             var lastState = ""
+            var startedPicker = false
             for round in 0..<80 {
                 guard !Task.isCancelled, let self, let web = self.web,
                       self.navigationGeneration == generation, self.accountScope == account, self.expectedID == work else {
@@ -4212,11 +4220,17 @@ struct DYForwardOfficialScreen: View {
                    let state = response["state"], state == "ready" || state == "login" {
                     guard !Task.isCancelled, self.navigationGeneration == generation, self.accountScope == account, self.expectedID == work else { return }
                     if self.nativeOnly {
+                        guard web.url?.lastPathComponent == work else { return }
                         if state == "login" {
                             DYLiveModel.log("DDFORWARD native login-required")
                             self.readyForSend = false; self.loginRequired = true; self.loading = false
                             self.message = self.contacts.isEmpty ? "登录抖音后显示可转发的朋友" : "已显示朋友缓存，登录抖音后可转发"
                             return
+                        }
+                        // 网页直接显示好友行，不需要等待原生缓存扫描或回执组件就绪。
+                        if !startedPicker {
+                            startedPicker = true
+                            self.applyPicker()
                         }
                         let json = try? await web.callAsyncJavaScript("return JSON.stringify(window.__ddNativeForward.read(expected, true));", arguments: ["expected": work], contentWorld: .page) as? String
                         let parsed = json.flatMap { $0.data(using: .utf8) }.flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
@@ -4241,8 +4255,9 @@ struct DYForwardOfficialScreen: View {
                             if let revision = snapshot.revision {
                                 _ = try? await web.callAsyncJavaScript("return window.__ddNativeForward.ack(revision);", arguments: ["revision": revision], contentWorld: .page)
                             }
+                            guard !Task.isCancelled, self.navigationGeneration == generation, self.accountScope == account, self.expectedID == work else { return }
                             self.captchaAsked = false
-                            self.applyPicker()
+                            if !self.pickerReady { self.applyPicker() }
                             DYLiveModel.log("DDFORWARD native-contacts=\(self.contacts.count) groups=\(self.contacts.filter { $0.kind == 2 }.count) changed=\(snapshot.items.count) webGroups=\(snapshot.items.filter { $0.kind == 2 }.count) removed=\(snapshot.removed?.count ?? 0)")
                             return
                         }

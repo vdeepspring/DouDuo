@@ -21,7 +21,8 @@ check("if immersiveVideo { withAnimation(.easeOut(duration: 0.2)) { DYImmersiveS
       "沉浸时轻点退出（不暂停）")
 check("bindsNativeAudio(preference: autoPiP, cleanScreen: cleanScreen)" in player and "cleanScreen: immersiveVideo" not in player,
       "沉浸不改声音绑定")
-check("hidesIndex: immersed" in page and "immersive.on = false" in page, "图集沉浸：隐藏页码，轻点退出")
+check("hidesIndex: immersed" in page and "onSingleTap: immersed ? { withAnimation(.easeOut(duration: 0.2)) { immersive.on = false } } : nil" in page,
+      "图集沉浸：隐藏页码，轻点退出（不暂停音乐）")
 check('DYRailSlot(id: "douyin.search", icon: "magnifyingglass", tint: fg, action: onSearch)' in page
       and "douyin.cleanScreen" not in page and "DYFeedCleanScreen" not in feed, "右栏恢复搜索键，自加清屏键已撤掉")
 check('Button("沉浸模式"' in page, "「更多」里有沉浸模式")

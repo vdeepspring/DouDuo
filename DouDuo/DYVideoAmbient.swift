@@ -26,8 +26,11 @@ struct DYAmbientBackdrop: UIViewRepresentable {
     var fillWidth: Bool
     /// 画面实际矩形（全局坐标，播放器给）。有它就按真实空白放镜像、判断要不要取帧；没有才按整块自己推算
     var videoFrame: CGRect? = nil
+    /// 和画面边缘羽化层（盖在画面上面）共用镜像图
+    var link: DYAmbientLink? = nil
     func makeUIView(context: Context) -> DYAmbientFrameView { DYAmbientFrameView(player: player) }
     func updateUIView(_ v: DYAmbientFrameView, context: Context) {
+        v.link = link
         v.player = player
         v.dim = dim
         v.fillWidth = fillWidth
@@ -45,6 +48,7 @@ final class DYAmbientFrameView: UIView {
     var fillWidth = true { didSet { if fillWidth != oldValue { setNeedsLayout() } } }
     var hingeClosed = false { didSet { if hingeClosed != oldValue { setNeedsLayout() } } }
     var videoFrameGlobal: CGRect? { didSet { if videoFrameGlobal != oldValue { setNeedsLayout() } } }
+    var link: DYAmbientLink? { didSet { if link !== oldValue { setNeedsLayout() } } }
     private let imageView = UIImageView()
     private let dimView = UIView()
     private let mirrors = (0..<2).map { _ in DYAmbientMirror() }
@@ -129,6 +133,7 @@ final class DYAmbientFrameView: UIView {
         guard let v = videoRect else {
             for m in mirrors { m.isHidden = true }
             spread.frame = imageView.bounds; spread.colors = [UIColor.white.cgColor, UIColor.white.cgColor]
+            link?.place(windowRect: nil, edges: [])
             refreshLinkRate()
             return
         }
@@ -136,6 +141,7 @@ final class DYAmbientFrameView: UIView {
         let vertical = v.minY > 2 || bounds.maxY - v.maxY > 2
         let sideways = horizontal && !(vertical && (bounds.height - v.height) > (bounds.width - v.width))
         layoutSpread(v, horizontal: sideways)
+        var edges: [DYAmbientMirror.Side] = []
         if sideways {
             mirrors[0].place(.left, video: v, gap: CGRect(x: 0, y: v.minY, width: v.minX, height: v.height))
             mirrors[1].place(.right, video: v, gap: CGRect(x: v.maxX, y: v.minY, width: bounds.maxX - v.maxX, height: v.height))
@@ -145,6 +151,9 @@ final class DYAmbientFrameView: UIView {
         } else {
             for m in mirrors { m.isHidden = true }
         }
+        if !mirrors[0].isHidden { edges.append(sideways ? .left : .top) }
+        if !mirrors[1].isHidden { edges.append(sideways ? .right : .bottom) }
+        link?.place(windowRect: window == nil ? nil : convert(v, to: nil), edges: edges)
         refreshLinkRate()
     }
 
@@ -235,7 +244,7 @@ final class DYAmbientFrameView: UIView {
             var msrc = src.transformed(by: CGAffineTransform(scaleX: mscale, y: mscale))
             msrc = msrc.transformed(by: CGAffineTransform(translationX: -msrc.extent.minX, y: -msrc.extent.minY))
             let mirror = msrc.clampedToExtent().applyingGaussianBlur(sigma: 6.5).cropped(to: msrc.extent)
-                .applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -0.45])
+                .applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -0.12])
                 .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.05])
             let mg = Self.ci.createCGImage(mirror, from: msrc.extent)
             let aspect = src.extent.width / max(src.extent.height, 1)
@@ -245,7 +254,7 @@ final class DYAmbientFrameView: UIView {
                     self.working = false
                     if abs(aspect - self.videoAspect) > 0.01 { self.videoAspect = aspect; self.setNeedsLayout() }
                     // 跟手：不做淡入淡出，直接换
-                    if let mg { for m in self.mirrors { m.show(UIImage(cgImage: mg), animated: false) } }
+                    if let mg { self.showMirror(UIImage(cgImage: mg)) }
                 }
                 return
             }
@@ -269,7 +278,7 @@ final class DYAmbientFrameView: UIView {
                 if abs(aspect - self.videoAspect) > 0.01 { self.videoAspect = aspect; self.setNeedsLayout() }
                 if let cg { self.swap(self.imageView, UIImage(cgImage: cg)) }
                 // 镜像跟手：不做淡入淡出（以前每次 0.3 秒淡入，镜像总比画面慢半拍）
-                if let mg { for m in self.mirrors { m.show(UIImage(cgImage: mg), animated: false) } }
+                if let mg { self.showMirror(UIImage(cgImage: mg)) }
                 if let proj { DYDeskLightHub.publish(proj.image, glow: proj.glow, aspect: aspect) }
                 if !self.shown, cg != nil {
                     self.shown = true
@@ -287,6 +296,11 @@ final class DYAmbientFrameView: UIView {
                 }
             }
         }
+    }
+
+    private func showMirror(_ image: UIImage) {
+        for m in mirrors { m.show(image, animated: false) }
+        if shown { link?.show(image) }
     }
 
     private func swap(_ view: UIImageView, _ image: UIImage) {
@@ -370,3 +384,117 @@ private final class DYAmbientTick: NSObject {
     @objc func tick() { view?.tick() }
 }
 
+
+
+/// 环境光镜像和画面边缘羽化层之间的连接（播放页持有）：镜像每换一张图，羽化层同步换
+final class DYAmbientLink {
+    /// 羽化层重建（例如捏合缩放结束后）时，立刻补上最近一次的位置和图
+    weak var feather: DYAmbientFeatherView? {
+        didSet {
+            guard let feather, feather !== oldValue else { return }
+            feather.place(windowRect: rect, edges: edges)
+            if let image { feather.show(image) }
+        }
+    }
+    private var rect: CGRect?
+    private var edges: [DYAmbientMirror.Side] = []
+    private var image: UIImage?
+    func place(windowRect: CGRect?, edges: [DYAmbientMirror.Side]) {
+        rect = windowRect; self.edges = edges
+        feather?.place(windowRect: windowRect, edges: edges)
+    }
+    func show(_ image: UIImage) {
+        self.image = image
+        feather?.show(image)
+    }
+}
+
+/// 画面边缘羽化（自改，小红书式自然过渡）：在挨着空白那一边的画面最后约 28pt 上，
+/// 盖一层和镜像同一张的模糊画面，从里到外由透明渐变到不透明。画面边缘因此慢慢变糊，
+/// 到接缝处正好和（同一张图镜像出来的）模糊镜像接上，不再是「清楚画面 | 模糊镜像」一条硬线。
+struct DYAmbientFeather: UIViewRepresentable {
+    let link: DYAmbientLink
+    func makeUIView(context: Context) -> DYAmbientFeatherView {
+        let v = DYAmbientFeatherView()
+        link.feather = v
+        return v
+    }
+    func updateUIView(_ v: DYAmbientFeatherView, context: Context) {
+        if link.feather !== v { link.feather = v }
+    }
+}
+
+final class DYAmbientFeatherView: UIView {
+    static let band: CGFloat = 28
+    private let imageView = UIImageView()
+    private let fade = CAGradientLayer()
+    private var windowRect: CGRect?
+    private var edges: [DYAmbientMirror.Side] = []
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+        clipsToBounds = false
+        imageView.contentMode = .scaleToFill
+        imageView.layer.magnificationFilter = .linear
+        imageView.layer.mask = fade
+        imageView.isHidden = true
+        addSubview(imageView)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func place(windowRect: CGRect?, edges: [DYAmbientMirror.Side]) {
+        guard windowRect != self.windowRect || edges != self.edges else { return }
+        self.windowRect = windowRect
+        self.edges = edges
+        setNeedsLayout()
+    }
+
+    func show(_ image: UIImage) {
+        imageView.image = image
+        updateVisibility()
+    }
+
+    private func updateVisibility() {
+        imageView.isHidden = imageView.image == nil || edges.isEmpty || windowRect == nil
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        updateVisibility()
+        guard let r = windowRect, window != nil, !edges.isEmpty else { return }
+        let local = convert(r, from: nil)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        imageView.frame = local
+        fade.frame = imageView.bounds
+        let horizontal = edges.contains(.left) || edges.contains(.right)
+        let length = max(horizontal ? local.width : local.height, 1)
+        let f = min(0.45, Self.band / length)
+        let clear = UIColor(white: 1, alpha: 0).cgColor
+        let soft = UIColor(white: 1, alpha: 0.35).cgColor
+        let full = UIColor.white.cgColor
+        fade.startPoint = horizontal ? CGPoint(x: 0, y: 0.5) : CGPoint(x: 0.5, y: 0)
+        fade.endPoint = horizontal ? CGPoint(x: 1, y: 0.5) : CGPoint(x: 0.5, y: 1)
+        let leading = edges.contains(horizontal ? .left : .top)
+        let trailing = edges.contains(horizontal ? .right : .bottom)
+        var colors: [CGColor] = []
+        var locations: [NSNumber] = []
+        if leading {
+            colors += [full, soft, clear]
+            locations += [0, NSNumber(value: Double(f / 2)), NSNumber(value: Double(f))]
+        } else {
+            colors += [clear]; locations += [0]
+        }
+        if trailing {
+            colors += [clear, soft, full]
+            locations += [NSNumber(value: Double(1 - f)), NSNumber(value: Double(1 - f / 2)), 1]
+        } else {
+            colors += [clear]; locations += [1]
+        }
+        fade.colors = colors
+        fade.locations = locations
+        CATransaction.commit()
+    }
+}

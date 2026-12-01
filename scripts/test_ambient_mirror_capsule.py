@@ -11,7 +11,7 @@ def check(ok, msg):
     print(("PASS " if ok else "FAIL ") + msg)
     if not ok: fails.append(msg)
 check("let mscale = 160 / max(src.extent.width, 1)" in amb and "applyingGaussianBlur(sigma: 6.5)" in amb, "镜像用 160px 图、适中模糊")
-check("CIExposureAdjust" in amb, "镜像轻微压暗")
+check("kCIInputEVKey: -0.12" in amb, "镜像只轻微压暗（接缝处亮度和画面接近）")
 check("alpha: 0.96" in amb and "alpha: 0.72" in amb and "alpha: 0.4).cgColor" not in amb, "镜像靠缝几乎完整，往外只轻微变淡")
 check("static var width: CGFloat { DYSystemCapsule.current ?? defaultWidth }" in rail and "static let defaultWidth: CGFloat = 44" in rail,
       "胶囊宽度跟系统状态胶囊，量不到 44pt")
@@ -33,6 +33,11 @@ check('source = "column"' in duo and "raw = column * 0.62" in duo and "DYDuoMetr
 check('DYLiveModel.log("DDCAPSULE probe "' in duo, "记录状态栏位置与侧栏宽度，便于校准")
 check("CAFrameRateRange(minimum: 20, maximum: 30, preferred: 30)" in amb and "CAFrameRateRange(minimum: 10, maximum: 15, preferred: 15)" in amb,
       "两侧有镜像时取帧到 30（微热 15），只有色光时仍 6")
-check("m.show(UIImage(cgImage: mg), animated: self.shown)" not in amb and amb.count("animated: false) } }") == 2, "镜像换图不做淡入淡出（不再慢半拍）")
+check("animated: self.shown" not in amb and "for m in mirrors { m.show(image, animated: false) }" in amb and amb.count("self.showMirror(UIImage(cgImage: mg))") == 2,
+      "镜像换图不做淡入淡出（不再慢半拍）")
 check("let doGlow = !shown || desk || !mirrorsVisible || tickCount % Self.glowEvery == 0" in amb, "大面积色光仍低频更新省电")
+check("struct DYAmbientFeather" in amb and "static let band: CGFloat = 28" in amb, "画面边缘有约 28pt 的羽化带")
+check("DYAmbientFeather(link: ambientLink)" in player and "!showsVideoAboveComments, videoScale == 1" in player, "羽化层盖在画面上，缩放 / 评论上移时不画")
+check("link?.place(windowRect: window == nil ? nil : convert(v, to: nil), edges: edges)" in amb and "if shown { link?.show(image) }" in amb,
+      "羽化层和镜像同一张图、同一个位置")
 sys.exit(1 if fails else 0)

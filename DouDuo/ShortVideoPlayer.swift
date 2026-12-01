@@ -554,6 +554,8 @@ struct PlayerPage: View {
     /// 视频画面所在容器在屏幕上的位置（全局坐标）。环境光和弹幕据此知道画面「真正」在哪：
     /// Duo 外屏画面只排在侧栏左边、环境光却铺满整屏，以前环境光按整屏自己推算，铺满模式下以为没有空白、整条侧栏只剩静态模糊封面（自改）。
     @State private var videoContainerGlobal: CGRect = .zero
+    /// 环境光镜像 ↔ 画面边缘羽化层（同一张模糊图）
+    @State private var ambientLink = DYAmbientLink()
     @Environment(\.dyHingeClosed) private var hingeClosedForVideo
     /// 画面实际矩形（全局坐标）：与下面画面遮罩、合屏左贴边同一套算法
     private var videoGlobalRect: CGRect? {
@@ -636,7 +638,7 @@ struct PlayerPage: View {
             // 实时环境光：盖在模糊封面上，出第一帧后淡入；VLC 兜底时没有 AVPlayerItem，保留封面
             if ambientLevel > 0, vlc == nil, let player {
                 DYAmbientBackdrop(player: player, active: isActive, dim: DYVideoAmbient.dim, fillWidth: fillWidth,
-                                  videoFrame: showsVideoAboveComments ? nil : videoGlobalRect)
+                                  videoFrame: showsVideoAboveComments ? nil : videoGlobalRect, link: ambientLink)
                     // 侧栏评论时也铺满上下安全区（左右由外层裁剪），底部不留白边 / 黑边
                     .ignoresSafeArea(edges: restrictsPlaybackToPane ? .vertical : .all)
                     .allowsHitTesting(false)
@@ -698,6 +700,13 @@ struct PlayerPage: View {
                     .animation(commentReduceMotion ? nil : .snappy, value: showsVideoAboveComments)
                 }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { videoContainerGlobal = $0 }
+            }
+            // 画面挨着环境光那一边的边缘羽化（小红书式自然过渡）；捏合缩放、评论把画面上移时不画
+            if ambientLevel > 0, vlc == nil, player != nil, !showsVideoAboveComments, videoScale == 1 {
+                DYAmbientFeather(link: ambientLink)
+                    .ignoresSafeArea(edges: restrictsPlaybackToPane ? .vertical : .all)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
             if !cleanScreen && isActive && !touchpadEngaged && (!danmaku.isEmpty || dmStress) {
                 DYDanmakuLayer(items: danmaku, clock: dmClock, topInset: topInset)

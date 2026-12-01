@@ -73,7 +73,10 @@ workflows:
           mkdir -p build/ipa/Payload
           cp -R "build/dd/Build/Products/$CONFIG-iphoneos/DouDuo.app" build/ipa/Payload/
           (cd build/ipa && zip -qry "../DouDuo-$VER-$BUILD-unsigned.ipa" Payload)
-          ls -lh build/*.ipa
+          # 手机 Safari 点 .ipa 会直接跳「安装」（未签名装不上），再包一层 zip：下载后在「文件」App 里点开解压出 ipa
+          (cd build && zip -q "DouDuo-$VER-$BUILD-unsigned.ipa.zip" "DouDuo-$VER-$BUILD-unsigned.ipa")
+          ls -lh build/*.ipa build/*.zip
     artifacts:
+      - build/*.ipa.zip
       - build/*.ipa
       - build/xcodebuild.log

@@ -4307,7 +4307,9 @@ struct DYUpstreamVideoPage: View {
                             columnWidth: actionColumnWidth, outerPadding: chromeSidePadding,
                             opticalLeadingInset: theme.media.expandedRailOpticalInset))
                         .modifier(DYRailReservedNudge())
-                        .offset(x: hSize == .compact ? -9 : 0)
+                        // 外屏（compact）：-9 是按原来 54pt 外列对准系统时间胶囊中心调的。外列跟着胶囊变宽后右边贴着不动、
+                        // 中心会往左跑（宽 62 时偏 4pt，右边距比时间胶囊大一截），所以多出来的一半补回去，中心不动（自改）
+                        .offset(x: hSize == .compact ? -9 + (actionColumnWidth - 54) / 2 : 0)
                         .padding(.bottom, actionsLift)
                 }
                 .padding(.horizontal, chromeSidePadding)
@@ -4611,7 +4613,8 @@ struct DYClassicVideoPage: View {
         guard !inlineNavigation, bottomBar == 0 else { return chromeSidePadding }
         // Follow the runtime system column, including the existing optical inset
         // used by Duo chrome. The column midpoint includes the outer side margin.
-        return max(chromeSidePadding, systemColumnInset / 2 - railWidth / 2
+        // 按实际外列宽居中（自改）：外列跟系统胶囊变宽后不再是 54，用写死的 54 会让中心往左偏
+        return max(chromeSidePadding, systemColumnInset / 2 - DYRailCapsule.columnWidth / 2
                    + theme.media.expandedRailOpticalInset)
     }
     private var mediaBottomInset: CGFloat {

@@ -62,13 +62,25 @@ final class DYAmbientFrameView: UIView {
     private weak var attachedItem: AVPlayerItem?
     private var link: CADisplayLink?
     private static let ci = CIContext(options: [.cacheIntermediates: false])
-    private static let queue = DispatchQueue(label: "douduo.ambient", qos: .utility)
+    /// 镜像要和画面同一帧出来，处理不能排在低优先级后面（原来 .utility，真机上会被推迟好几帧）
+    private static let queue = DispatchQueue(label: "douduo.ambient", qos: .userInteractive)
     /// 上一帧还没处理完就不取新帧（不堆积）
     private var working = false
     /// 镜像要跟手（自改）：两侧有镜像时每秒最多 30 次、不做淡入淡出；大面积色光仍每 5 次才更新一次（变化慢，省电）
     private var tickCount = 0
     private var mirrorsVisible: Bool { mirrors.contains { !$0.isHidden } }
     private static let glowEvery = 5
+    /// 诊断：取帧到镜像换图的耗时（毫秒），每 120 次记一条 DDAMBIENT lag，真机校准用
+    private var lagSum: Double = 0
+    private var lagCount = 0
+    private func noteLag(since start: CFTimeInterval) {
+        lagSum += (CACurrentMediaTime() - start) * 1000
+        lagCount += 1
+        guard lagCount >= 120 else { return }
+        DYLiveModel.log(String(format: "DDAMBIENT lag avg=%.1fms rate=%.0f", lagSum / Double(lagCount),
+                               link?.preferredFrameRateRange.preferred ?? 0))
+        lagSum = 0; lagCount = 0
+    }
 
     init(player: AVPlayer) {
         self.player = player
@@ -180,7 +192,7 @@ final class DYAmbientFrameView: UIView {
         let primeOnly = !active && window != nil && !shown && !hot
         if (active || primeOnly) && window != nil && !hot && !DDPerfExperiment.off("AMBIENT") {
             guard link == nil else { return }
-            let l = CADisplayLink(target: DYAmbientTick(self), selector: #selector(DYAmbientTick.tick))
+            let l = CADisplayLink(target: DYAmbientTick(self), selector: #selector(DYAmbientTick.tick(_:)))
             l.preferredFrameRateRange = linkRate
             l.add(to: .main, forMode: .common)
             link = l
@@ -220,7 +232,9 @@ final class DYAmbientFrameView: UIView {
                                        screenAspect: bounds.width / bounds.height) == .aspectFill
     }
 
-    fileprivate func tick() {
+    /// target：这次刷新要上屏的时刻（CADisplayLink.targetTimestamp）。按它取帧，拿到的就是播放层这一刷要显示的那一帧；
+    /// 原来按「现在」取，拿到的是已经在屏上的上一帧，再加上处理时间，镜像总比画面慢一两帧。
+    fileprivate func tick(target: CFTimeInterval) {
         // 画面铺满时背景看不见，但桌面姿态的评论区还在等投光，照样取帧
         guard !covered || DYDeskLightHub.wanted, let item = player.currentItem else { return }
         // 秒开高清接管、头部缓存接在线流都会换 item，跟着换
@@ -229,11 +243,12 @@ final class DYAmbientFrameView: UIView {
             item.add(output)
             attachedItem = item
         }
-        let t = player.rate == 0 ? item.currentTime() : output.itemTime(forHostTime: CACurrentMediaTime())
+        let t = player.rate == 0 ? item.currentTime() : output.itemTime(forHostTime: target)
         guard !working, active || !shown, output.hasNewPixelBuffer(forItemTime: t) || (!shown && player.rate == 0),
               let pb = output.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil) else { return }
         // 缩图 + 模糊 + 生成图片放到后台队列（真机：环境光占主线程约 1 成），主线程只换图
         working = true
+        let started = CACurrentMediaTime()
         tickCount &+= 1
         let desk = DYDeskLightHub.wanted
         let previous = lastFrame
@@ -256,7 +271,7 @@ final class DYAmbientFrameView: UIView {
                     self.working = false
                     if abs(aspect - self.videoAspect) > 0.01 { self.videoAspect = aspect; self.setNeedsLayout() }
                     // 跟手：不做淡入淡出，直接换
-                    if let mg { self.showMirror(UIImage(cgImage: mg)) }
+                    if let mg { self.showMirror(UIImage(cgImage: mg)); self.noteLag(since: started) }
                 }
                 return
             }
@@ -280,7 +295,7 @@ final class DYAmbientFrameView: UIView {
                 if abs(aspect - self.videoAspect) > 0.01 { self.videoAspect = aspect; self.setNeedsLayout() }
                 if let cg { self.swap(self.imageView, UIImage(cgImage: cg)) }
                 // 镜像跟手：不做淡入淡出（以前每次 0.3 秒淡入，镜像总比画面慢半拍）
-                if let mg { self.showMirror(UIImage(cgImage: mg)) }
+                if let mg { self.showMirror(UIImage(cgImage: mg)); self.noteLag(since: started) }
                 if let proj { DYDeskLightHub.publish(proj.image, glow: proj.glow, aspect: aspect) }
                 if !self.shown, cg != nil {
                     self.shown = true
@@ -383,7 +398,7 @@ final class DYAmbientMirror: UIView {
 private final class DYAmbientTick: NSObject {
     weak var view: DYAmbientFrameView?
     init(_ v: DYAmbientFrameView) { view = v }
-    @objc func tick() { view?.tick() }
+    @objc func tick(_ link: CADisplayLink) { view?.tick(target: link.targetTimestamp) }
 }
 
 

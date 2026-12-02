@@ -33,8 +33,14 @@ check('source = "column"' in duo and "raw = column * 0.62" in duo and "DYDuoMetr
 check('DYLiveModel.log("DDCAPSULE probe "' in duo, "记录状态栏位置与侧栏宽度，便于校准")
 check("CAFrameRateRange(minimum: 20, maximum: 30, preferred: 30)" in amb and "CAFrameRateRange(minimum: 10, maximum: 15, preferred: 15)" in amb,
       "两侧有镜像时取帧到 30（微热 15），只有色光时仍 6")
-check("animated: self.shown" not in amb and "for m in mirrors { m.show(image, animated: false) }" in amb and amb.count("self.showMirror(UIImage(cgImage: mg))") == 2,
+check("animated: self.shown" not in amb and "for m in mirrors { m.show(image, animated: false) }" in amb and amb.count("self.showMirror(UIImage(cgImage: mg)); self.noteLag(since: started)") == 2,
       "镜像换图不做淡入淡出（不再慢半拍）")
+check("output.itemTime(forHostTime: target)" in amb and "view?.tick(target: link.targetTimestamp)" in amb,
+      "按这一刷要上屏的时刻取帧（和播放层同一帧），不是按现在")
+check('qos: .userInteractive' in amb, "镜像处理不排在低优先级队列后面")
+check(".offset(x: hSize == .compact ? -9 + (actionColumnWidth - 54) / 2 : 0)" in feed,
+      "默认模式外屏：外列变宽后补偏移，胶囊中心仍对准系统时间胶囊")
+check("systemColumnInset / 2 - DYRailCapsule.columnWidth / 2" in feed, "经典模式按实际外列宽居中，不再写死 54")
 check("let doGlow = !shown || desk || !mirrorsVisible || tickCount % Self.glowEvery == 0" in amb, "大面积色光仍低频更新省电")
 check("struct DYAmbientFeather" in amb and "static let band: CGFloat = 28" in amb, "画面边缘有约 28pt 的羽化带")
 check("DYAmbientFeather(link: ambientLink)" in player and "!showsVideoAboveComments, videoScale == 1" in player, "羽化层盖在画面上，缩放 / 评论上移时不画")

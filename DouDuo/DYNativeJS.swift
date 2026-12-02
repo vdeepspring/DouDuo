@@ -134,6 +134,10 @@ final class DYNativeJS {
     /// 脚本里的公共参数写死的是 Mac Safari。原生扫码登录的会话要换成登录时的 Windows Chrome 环境，
     /// 否则同一个登录在抖音眼里一会儿是 Chrome 一会儿是 Safari，几条写请求后就要求身份验证、再作废登录。
     static func alignEnvironment(_ qs: String) -> String {
+        DYNative.applyClientParams(alignBrowser(qs))
+    }
+
+    private static func alignBrowser(_ qs: String) -> String {
         guard DYNativeTicket.hasTicket, !qs.isEmpty else { return qs }
         let env = Dictionary(DYNative.chromeParams, uniquingKeysWith: { a, _ in a })
         let drop: Set<String> = ["pc_libra_divert", "update_version_code"]

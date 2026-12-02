@@ -19,25 +19,39 @@ enum DYPassportVerify {
     /// 单元测试目标里没有 DYLiveModel；App 启动时接到 ddlog
     static var log: (String) -> Void = { _ in }
 
-    /// 在抖音网页里加载官方身份验证 SDK 并发起验证。返回 JSON：{ status, stage, msg }
+    /// 验证由当前网页持有；桥接只读取进度，不跨导航等待用户完成。
     static let runJS = #"""
+    if (location.origin !== 'https://www.douyin.com') return null;
+    if (Object.hasOwn(self, key)) return self[key]();
     const sleep = ms => new Promise(r => setTimeout(r, ms));
     const out = (status, stage, msg) => JSON.stringify({ status: !!status, stage, msg: msg || null });
-    for (let i = 0; i < 150 && !self.webpackChunkdouyin_web; i++) await sleep(100);
-    const ch = self.webpackChunkdouyin_web;
-    if (!ch || typeof ch.push !== 'function') return out(false, 'no-webpack', '抖音网页没加载完');
-    let req = null;
-    try { ch.push([[Symbol('dd-verify')], {}, r => { req = r; }]); } catch (e) {}
-    if (typeof req !== 'function' || typeof req.e !== 'function') return out(false, 'no-require', '抖音网页没加载完');
-    let sdk = null;
-    try { await req.e('5747'); const m = req(581289); sdk = m && (m.default || m); } catch (e) {}
-    if (!sdk || typeof sdk.init !== 'function' || typeof sdk.verify !== 'function') return out(false, 'no-sdk', '抖音网页版本变了，找不到身份验证组件');
-    let conf = null;
-    try { conf = JSON.parse(decision); } catch (e) { return out(false, 'bad-decision', '抖音给的验证信息无法识别'); }
-    try { if (!sdk.isInit) sdk.init({ aid: 6383, isNewVerifyUI: true, newSecondVerificationCall: { reportAppLog() {} } }); } catch (e) { return out(false, 'init-error', '身份验证组件初始化失败'); }
-    let res = null;
-    try { res = await sdk.verify(conf); } catch (e) { return out(false, 'verify-error', '身份验证出错'); }
-    return out(res && res.status, 'done', res && !res.status ? (res.message || '身份验证未通过') : null);
+    let snapshot = out(false, 'preparing');
+    // 只向所在网页暴露只读查询，验证回执留在闭包内。
+    Object.defineProperty(self, key, { value: () => { void task; return snapshot; } });
+    const task = (async () => {
+      let req = null;
+      for (let i = 0; i < 75; i++) {
+        const ch = self.webpackChunkdouyin_web;
+        if (typeof ch?.push === 'function' && ch.push !== Array.prototype.push) {
+          try { ch.push([[Symbol('dd-verify')], {}, r => { req = r; }]); } catch (e) {}
+          if (typeof req === 'function' && typeof req.e === 'function') break;
+        }
+        await sleep(200);
+      }
+      if (typeof req !== 'function' || typeof req.e !== 'function') return out(false, 'no-require', '抖音网页没加载完');
+      let sdk = null;
+      try { await req.e('5747'); const m = req(581289); sdk = m && (m.default || m); } catch (e) {}
+      if (!sdk || typeof sdk.init !== 'function' || typeof sdk.verify !== 'function') return out(false, 'no-sdk', '抖音网页版本变了，找不到身份验证组件');
+      let conf = null;
+      try { conf = JSON.parse(decision); } catch (e) { return out(false, 'bad-decision', '抖音给的验证信息无法识别'); }
+      try { if (!sdk.isInit) sdk.init({ aid: 6383, isNewVerifyUI: true, newSecondVerificationCall: { reportAppLog() {} } }); } catch (e) { return out(false, 'init-error', '身份验证组件初始化失败'); }
+      snapshot = out(false, 'verifying');
+      const res = await sdk.verify(conf);
+      return out(res && res.status, 'done', res && !res.status ? (res.message || '身份验证未通过') : null);
+    })().then(result => { snapshot = result; }, () => {
+      snapshot = out(false, 'verify-error', '身份验证出错');
+    });
+    return snapshot;
     """#
 
     /// 弹出验证页，等用户完成。期间同一时刻只允许一个。
@@ -51,7 +65,7 @@ enum DYPassportVerify {
         switch result {
         case .passed: log("DDVERIFY phase=passed")
         case .cancelled: log("DDVERIFY phase=cancelled")
-        case .failed(let why): log("DDVERIFY phase=failed why=\(why.prefix(40))")
+        case .failed: log("DDVERIFY phase=failed")
         }
         return result
     }
@@ -63,7 +77,8 @@ enum DYPassportVerify {
     static func runDemoIfRequested() {
         guard let dec = ProcessInfo.processInfo.environment["DOUDUO_VERIFY_DEMO"], !dec.isEmpty else { return }
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(4))
+            let delay = Double(ProcessInfo.processInfo.environment["DOUDUO_VERIFY_DEMO_DELAY"] ?? "") ?? 4
+            try? await Task.sleep(for: .seconds(delay))
             let r = await run(decision: dec)
             let text: String
             switch r { case .passed: text = "passed"; case .cancelled: text = "cancelled"; case .failed(let w): text = "failed:" + w }
@@ -87,8 +102,15 @@ enum DYPassportVerify {
         let decision: String
         private var web: WKWebView!
         private var cont: CheckedContinuation<Outcome, Never>?
-        private var loaded: CheckedContinuation<Void, Never>?
-        private var didLoad = false
+        private var navigationGeneration = 0
+        private var ready = false
+        private var provisionalNavigation: WKNavigation?
+        private let stateKey = "__ddPassport_\(UUID().uuidString)"
+        private let hint = UILabel()
+        private var progress: String?
+        private var pollTask: Task<Void, Never>?
+        private var timeoutTask: Task<Void, Never>?
+        private let deadline = ContinuousClock.now + .seconds(180)
 
         init(decision: String) {
             self.decision = decision
@@ -101,13 +123,16 @@ enum DYPassportVerify {
             await withCheckedContinuation { (c: CheckedContinuation<Outcome, Never>) in
                 cont = c
                 host.present(self, animated: true)
-                Task { @MainActor in await self.runVerify() }
+                setProgress("preparing")
+                pollTask = Task { await self.runVerify() }
             }
         }
 
         private func finish(_ o: Outcome) {
             guard let c = cont else { return }
             cont = nil
+            pollTask?.cancel()
+            timeoutTask?.cancel()
             dismiss(animated: true)
             c.resume(returning: o)
         }
@@ -130,8 +155,7 @@ enum DYPassportVerify {
             let title = UILabel()
             title.text = "抖音要求身份验证"
             title.font = .preferredFont(forTextStyle: .headline)
-            let hint = UILabel()
-            hint.text = "按抖音页面提示完成验证，通过后自动重发这条评论；取消则不发，草稿保留。"
+            hint.text = "正在加载抖音验证组件；取消不会重发评论，草稿会保留。"
             hint.font = .preferredFont(forTextStyle: .footnote)
             hint.textColor = .secondaryLabel
             hint.numberOfLines = 0
@@ -158,51 +182,67 @@ enum DYPassportVerify {
             web.load(URLRequest(url: URL(string: "https://www.douyin.com/jingxuan")!))
         }
 
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            navigationGeneration += 1
+            provisionalNavigation = navigation
+        }
+
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            if provisionalNavigation === navigation { provisionalNavigation = nil }
+            ready = false
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+            if provisionalNavigation === navigation { provisionalNavigation = nil }
+        }
+
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             DYPassportVerify.log("DDVERIFY phase=page-loaded path=\(webView.url?.path ?? "-")")
-            didLoad = true
-            loaded?.resume(); loaded = nil
+            ready = webView.url?.scheme == "https" && webView.url?.host == "www.douyin.com"
+        }
+
+        private func setProgress(_ stage: String) {
+            guard progress != stage else { return }
+            progress = stage
+            let verifying = stage == "verifying"
+            hint.text = verifying
+                ? "请按抖音页面提示完成验证，通过后会重发这条评论；取消会保留草稿。"
+                : "正在加载抖音验证组件；取消不会重发评论，草稿会保留。"
+            DYPassportVerify.log("DDVERIFY phase=\(stage)")
+            timeoutTask?.cancel()
+            let phaseDeadline = verifying ? deadline : min(deadline, .now + .seconds(20))
+            timeoutTask = Task { [weak self] in
+                do { try await Task.sleep(until: phaseDeadline, clock: .continuous) } catch { return }
+                self?.finish(.failed(verifying ? "未收到抖音的验证结果" : "抖音验证组件加载超时"))
+            }
         }
 
         private func runVerify() async {
-            if !isViewLoaded { loadViewIfNeeded() }
-            if !didLoad {
-                await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-                    loaded = c
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .seconds(20))
-                        self.loaded?.resume(); self.loaded = nil
-                    }
-                }
-            }
-            guard cont != nil else { return }
-            // 抖音首页加载后会自己跳一次（/jingxuan → /?recommend=1 等），跳转会打断正在跑的脚本。
-            // 打断了就等页面稳定再跑，最多 3 次；每次失败都把真实错误记下来。
-            var j: [String: Any]?
-            for attempt in 1...3 {
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
                 guard cont != nil else { return }
+                guard ready, provisionalNavigation == nil, !web.isLoading else { continue }
+                let generation = navigationGeneration
                 do {
-                    let r = try await web.callAsyncJavaScript(DYPassportVerify.runJS, arguments: ["decision": decision], contentWorld: .page)
-                    if let s = r as? String, let d = s.data(using: .utf8),
-                       let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
-                        j = o
-                        if (o["stage"] as? String) == "no-webpack" || (o["stage"] as? String) == "no-require", attempt < 3 {
-                            DYPassportVerify.log("DDVERIFY phase=retry attempt=\(attempt) stage=\(o["stage"] as? String ?? "-")")
-                            try? await Task.sleep(for: .seconds(2)); continue
-                        }
-                        break
+                    let r = try await web.callAsyncJavaScript(DYPassportVerify.runJS, arguments: ["key": stateKey, "decision": decision], contentWorld: .page)
+                    guard cont != nil else { return }
+                    guard generation == navigationGeneration, ready,
+                          let s = r as? String, let d = s.data(using: .utf8),
+                          let result = try JSONSerialization.jsonObject(with: d) as? [String: Any],
+                          let stage = result["stage"] as? String else { continue }
+                    if stage == "preparing" || stage == "verifying" {
+                        setProgress(stage)
+                        continue
                     }
-                    DYPassportVerify.log("DDVERIFY phase=retry attempt=\(attempt) type=\(r.map { String(describing: type(of: $0)) } ?? "nil")")
+                    let passed = stage == "done" && (result["status"] as? Bool) == true
+                    DYPassportVerify.log("DDVERIFY phase=result stage=\(stage) status=\(passed ? 1 : 0)")
+                    finish(passed ? .passed : .failed(result["msg"] as? String ?? "身份验证未通过"))
+                    return
                 } catch {
-                    let e = error as NSError
-                    DYPassportVerify.log("DDVERIFY phase=js-error attempt=\(attempt) code=\(e.code) msg=\(String((e.userInfo["WKJavaScriptExceptionMessage"] as? String ?? e.localizedDescription).prefix(90)))")
+                    guard cont != nil else { return }
+                    DYPassportVerify.log("DDVERIFY phase=js-error code=\((error as NSError).code)")
                 }
-                try? await Task.sleep(for: .seconds(2))
             }
-            guard let j else { finish(.failed("身份验证页没有返回结果")); return }
-            DYPassportVerify.log("DDVERIFY phase=result stage=\(j["stage"] as? String ?? "-") status=\((j["status"] as? Bool) == true ? 1 : 0)")
-            if (j["status"] as? Bool) == true { finish(.passed) }
-            else { finish(.failed(j["msg"] as? String ?? "身份验证未通过")) }
         }
     }
 }

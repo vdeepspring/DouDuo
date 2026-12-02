@@ -964,9 +964,12 @@ struct DYHingeStateRoot: ViewModifier {
                     return width < DYDuoMetrics.legacyWideMin || width < height
                 } action: { compactWindow = $0 }
                 .onHingeChange { _, context in
+                    DYLiveModel.log("DDHINGE root status=\(String(describing: context.hinge?.status))")
+                    // 全屏弹页（如身份验证页）盖上来时系统会短暂报「没有铰链」，手机并没有折。
+                    // 这时沿用上一次的状态：否则评论区会从叠在视频下面切成底部弹层，验证页一关就卡住关不掉。
+                    guard context.hinge?.status != nil else { return }
                     closed = context.hinge?.status == .closed
                     fullyOpen = context.hinge?.status == .fullyOpen
-                    DYLiveModel.log("DDHINGE root status=\(String(describing: context.hinge?.status))")
                 }
         } else {
             content

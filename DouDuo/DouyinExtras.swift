@@ -848,6 +848,36 @@ extension DouyinBridge {
     """#
 }
 
+/// 播放时保持屏幕常亮：短视频 / 直播正在出画时登记，暂停、切后台、离开页面时撤销。
+/// 没有任何登记者（或 App 不在前台）就交还给系统自动锁定。
+@MainActor enum DDScreenAwake {
+    private static var holders: Set<UUID> = []
+    private static var observing = false
+
+    static func set(_ owner: UUID, awake: Bool) {
+        install()
+        if awake { holders.insert(owner) } else { holders.remove(owner) }
+        apply()
+    }
+
+    private static func install() {
+        guard !observing else { return }
+        observing = true
+        let nc = NotificationCenter.default
+        for name in [UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification,
+                     UIApplication.didEnterBackgroundNotification] {
+            nc.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { apply() }
+            }
+        }
+    }
+
+    private static func apply() {
+        let want = !holders.isEmpty && UIApplication.shared.applicationState == .active
+        if UIApplication.shared.isIdleTimerDisabled != want { UIApplication.shared.isIdleTimerDisabled = want }
+    }
+}
+
 /// 当前在播视频的进度（PlayerPage 周期性写入；发弹幕时取）
 @MainActor enum DDNowPlaying {
     static var id = ""
@@ -1306,6 +1336,7 @@ final class DYListPlayback {
     var liked: Set<String>
     var collected: Set<String>
     var loadingMore = false
+    var loadingOlder = false
     @ObservationIgnored private var offlineCheckpoint: DYOfflineVideoStore.PlaybackCheckpoint?
 
     init(items: [DYAweme], start: Int) {
@@ -1351,6 +1382,7 @@ struct DYListPlayer: View {
     /// 画面还在往上走就已经出声了。当前条只在收尾动画停住时（DYPagingSpeedBridge.didSettle）才切。
     @State private var scrollPos: String?
     let loadMore: (() async -> [DYAweme])?
+    let loadOlder: (() async -> [DYAweme])?
     let onAuthor: (DYAweme) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var preloader = DYPreloader()
@@ -1383,7 +1415,8 @@ struct DYListPlayer: View {
     }
 
     init(bridge: DouyinBridge, title: String, playback: DYListPlayback,
-         loadMore: (() async -> [DYAweme])? = nil, onAuthor: @escaping (DYAweme) -> Void,
+         loadMore: (() async -> [DYAweme])? = nil, loadOlder: (() async -> [DYAweme])? = nil,
+         onAuthor: @escaping (DYAweme) -> Void,
          commentFocus: DYCommentFocus? = nil, hardStopOnDismiss: Bool = false, presentsAuthor: Bool = false,
          offlineLibrary: Bool = false) {
         self.bridge = bridge; self.title = title
@@ -1395,6 +1428,7 @@ struct DYListPlayer: View {
         _showComments = State(initialValue: commentFocus != nil)
         _playback = State(initialValue: playback)
         self.loadMore = loadMore
+        self.loadOlder = loadOlder
         self.onAuthor = onAuthor
     }
 
@@ -1459,6 +1493,7 @@ struct DYListPlayer: View {
             }
             preloader.update(playback.items, current: i)
             // 不再预解首帧：界面已不用首帧图顶替，省 CPU 和解码
+            loadOlderIfNeeded(around: i)
             if i >= playback.items.count - 4, let loadMore, !playback.loadingMore {
                 playback.loadingMore = true
                 Task {
@@ -1472,6 +1507,7 @@ struct DYListPlayer: View {
         .onAppear {
             if !offlineLibrary, let i = playback.items.firstIndex(where: { $0.id == playback.currentID }) {
                 preloader.update(playback.items, current: i)
+                loadOlderIfNeeded(around: i)
             }
         }
         .onDisappear {
@@ -1587,6 +1623,17 @@ struct DYListPlayer: View {
     /// 自动连播翻页带滑动动画；分页代理没接上时退回直接切
     private func advance(from: String, to: String) {
         if !DYPagerAdvance.request(from: from, to: to) { withAnimation { playback.currentID = to } }
+    }
+
+    @MainActor private func loadOlderIfNeeded(around i: Int) {
+        guard !offlineLibrary, i <= 3, let loadOlder, !playback.loadingOlder else { return }
+        playback.loadingOlder = true
+        Task {
+            let older = await loadOlder()
+            let seen = Set(playback.items.map(\.id))
+            playback.items.insert(contentsOf: older.filter { !seen.contains($0.id) }, at: 0)
+            playback.loadingOlder = false
+        }
     }
 
     private func playNext(after id: String) {

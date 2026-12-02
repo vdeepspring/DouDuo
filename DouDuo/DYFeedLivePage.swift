@@ -56,7 +56,6 @@ struct DYFeedLivePage: View {
     @State private var liveLikes: Int?
     @State private var liveViewers: String?
     @State private var liveTotal: String?
-    @Environment(\.dyHingeClosed) private var hingeClosed
 
     private var room: DYLiveRoom { live.room }
     private var fg: Color { theme.media.onMedia.color(for: scheme) }
@@ -64,26 +63,6 @@ struct DYFeedLivePage: View {
     var body: some View {
         ZStack {
             Color.black
-            if isCurrent {
-                GeometryReader { g in
-                    let mode: ContentMode = fillWidth && live.portrait == (g.size.height >= g.size.width) ? .fill : .fit
-                    let frame = DYFeedLiveWarm.shared.frame(for: live.roomID)
-                    let aspect = frame.map { $0.size.width / max($0.size.height, 1) } ?? (live.portrait ? 9.0 / 16 : 16.0 / 9)
-                    let box = mode == .fill ? g.size
-                        : DYVideoFit.contentSize(container: g.size, videoAspect: aspect, fillWidth: false)
-                    Group {
-                        if let frame {
-                            Image(uiImage: frame).resizable().aspectRatio(contentMode: .fill)
-                        }
-                    }
-                    .frame(width: box.width, height: box.height).clipped()
-                    .position(x: g.size.width / 2 + DYDuoMetrics.closedPortraitVideoOffset(
-                                  viewport: g.size, videoAspect: aspect, fills: mode == .fill,
-                                  isDuo: DYDuoMetrics.isDuoHardware, isClosed: hingeClosed),
-                              y: g.size.height / 2)
-                }
-                .allowsHitTesting(false)
-            }
             // 环境光：画面没铺满（横屏直播 / 竖屏直播在折叠屏外屏）时四周跟着画面颜色变，同视频页
             if isCurrent, ambientLevel > 0 {
                 DYLiveAmbientBackdrop(controller: warm?.controller ?? player, active: isCurrent,
@@ -250,11 +229,18 @@ struct DYFeedLivePage: View {
             shownAt = CACurrentMediaTime()
             // 预热时是音量 0、没静音：直接把音量拉回来，声音立刻有（不走取消静音，那会重启音频输出）
             // 只有拿到出声权（分页器已提交到这一页）才拉音量；预热可以提前，出声不行
-            let token = muted ? nil : DDAudioFloor.token(item.id)
-            h.controller.outputMuted = token == nil
-            if token == nil { h.controller.mediaPlayer.audio?.isMuted = true }
-            h.controller.mediaPlayer.audio?.volume = token == nil ? 0 : 100
-            if let token { noteGranted(h.controller, token: token) }
+            if DYFeedLiveWarm.plain {
+                // 划动时才连的那一路：已经停在这一页了，按静音设置直接出声
+                h.controller.outputMuted = muted
+                h.controller.mediaPlayer.audio?.isMuted = muted
+                h.controller.mediaPlayer.audio?.volume = muted ? 0 : 100
+            } else {
+                let token = muted ? nil : DDAudioFloor.token(item.id)
+                h.controller.outputMuted = token == nil
+                if token == nil { h.controller.mediaPlayer.audio?.isMuted = true }
+                h.controller.mediaPlayer.audio?.volume = token == nil ? 0 : 100
+                if let token { noteGranted(h.controller, token: token) }
+            }
             h.controller.onError = {
                 Task { @MainActor in
                     // 预热那一路断了：丢掉它，走现连

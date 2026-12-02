@@ -447,3 +447,68 @@ enum DDStatusBarRefresh {
         DYLiveModel.log("DDSTATUSBAR refresh hidden=\(hidden)")
     }
 }
+
+#if DEBUG
+/// 客户端标识 A/B 探针：DOUDUO_CLIENTAB=1。同一接口交替用网页标识（pc_client_type=1）与
+/// Mac 客户端标识（pc_client_type=3 / update_version_code=808000）原生直连，只记条数与拦截类型
+@MainActor enum DDClientABProbe {
+    static func run() async {
+        try? await Task.sleep(nanoseconds: 6_000_000_000)
+        func log(_ s: String) { DYLiveModel.log("DDCLIENTAB " + s) }
+        func shape(_ r: DYNative.Response) -> String {
+            let o = (try? JSONSerialization.jsonObject(with: r.data)) as? [String: Any] ?? [:]
+            let code = o["status_code"].map { "\($0)" } ?? "-"
+            let nilT = (o["search_nil_info"] as? [String: Any]).map { "\($0["search_nil_type"] ?? "")" } ?? "-"
+            let n = (o["data"] as? [Any])?.count ?? (o["aweme_list"] as? [Any])?.count ?? (o["user_list"] as? [Any])?.count
+                ?? (o["aweme_detail"] != nil ? 1 : (o["user"] != nil ? 1 : 0))
+            return "http=\(r.status) bytes=\(r.data.count) code=\(code) n=\(n) nil=\(nilT) ms=\(r.ms)"
+        }
+        let variants: [(String, [String: String]?)] = [("web", nil), ("mac", DYNative.macClientParams)]
+        log("start native=\(DYNativeTicket.hasTicket) ua=\(DYNative.userAgent.contains("Windows") ? "chrome" : "safari")")
+        // 取素材：一条推荐视频 id + 作者 sec_uid
+        DYNative.clientOverride = .some(nil)
+        var awemes: [(String, String)] = []
+        if let r = try? await DYNative.get("/aweme/v1/web/tab/feed/", [("count", "10"), ("refresh_index", "1"), ("video_type_select", "1"), ("pull_type", "0")], referer: "https://www.douyin.com/"),
+           let o = (try? JSONSerialization.jsonObject(with: r.data)) as? [String: Any], let list = o["aweme_list"] as? [[String: Any]] {
+            for a in list { if let id = a["aweme_id"] as? String, let sec = (a["author"] as? [String: Any])?["sec_uid"] as? String { awemes.append((id, sec)) } }
+        }
+        log("seed n=\(awemes.count)")
+        let words = ["猫", "狗", "风景", "美食", "汽车", "篮球", "旅行", "咖啡"]
+        var wi = 0
+        for round in 0..<4 {
+            // 每轮交替先后顺序，避免「先发的总吃亏」
+            let order = round % 2 == 0 ? variants : variants.reversed()
+            for (name, params) in order {
+                DYNative.clientOverride = .some(params)
+                let kw = words[wi % words.count]; wi += 1
+                let sp: [(String, String)] = [("search_channel", "aweme_general"), ("keyword", kw), ("search_source", "normal_search"),
+                    ("query_correct_type", "1"), ("is_filter_search", "0"), ("from_group_id", ""), ("offset", "0"), ("count", "10"),
+                    ("need_filter_settings", "1"), ("list_type", "single")]
+                if let r = try? await DYNative.get("/aweme/v1/web/general/search/single/", sp, referer: "https://www.douyin.com/search/" + kw) {
+                    log("r\(round) \(name) general \(shape(r))")
+                } else { log("r\(round) \(name) general err") }
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                var vp = sp; vp[0] = ("search_channel", "aweme_video_web"); vp[1] = ("keyword", words[(wi + 3) % words.count])
+                if let r = try? await DYNative.get("/aweme/v1/web/search/item/", vp, referer: "https://www.douyin.com/search/x") {
+                    log("r\(round) \(name) item \(shape(r))")
+                } else { log("r\(round) \(name) item err") }
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                if !awemes.isEmpty {
+                    let (id, sec) = awemes[(round * 2 + (name == "mac" ? 1 : 0)) % awemes.count]
+                    if let r = try? await DYNative.get("/aweme/v1/web/aweme/detail/", [("aweme_id", id)], referer: "https://www.douyin.com/video/" + id) {
+                        log("r\(round) \(name) detail \(shape(r))")
+                    }
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    if let r = try? await DYNative.get("/aweme/v1/web/user/profile/other/", [("sec_user_id", sec), ("publish_video_strategy_type", "2"), ("personal_center_strategy", "1")], referer: "https://www.douyin.com/user/" + sec) {
+                        log("r\(round) \(name) profile \(shape(r))")
+                    }
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                }
+            }
+        }
+        DYNative.clientOverride = nil
+        if let r = try? await DYNative.get("/aweme/v1/web/user/profile/self/", [], referer: "https://www.douyin.com/") { log("after self \(shape(r))") }
+        log("done")
+    }
+}
+#endif

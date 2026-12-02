@@ -825,6 +825,7 @@ struct PlayerPage: View {
         }
         .onDisappear {
             releaseTouchpad()
+            DDScreenAwake.set(playbackID, awake: false)
             DYPlaybackVisibility.shared.report(playbackID, active: false, userPaused: false)
             if playbackIsActive { DYLiveModel.log("DDB13 disappear \(id.suffix(6)) at=\(String(format: "%.2f", DDNowPlaying.time))") }
             DDNowPlaying.release(playbackID, whilePlaying: playbackIsActive)
@@ -905,12 +906,14 @@ struct PlayerPage: View {
         // onReceive 每次都用当前这一版视图跑，且不会让 PlayerPage 整页重算。
         .onReceive(clock.$current) { _ in pushRailProgress(); syncTouchpad() }
         .onChange(of: touchpadEngaged) { _, _ in syncTouchpad() }
-        .onChange(of: isPlaying) { _, _ in syncTouchpad() }
+        .onChange(of: isPlaying) { _, _ in syncTouchpad(); syncScreenAwake() }
         .onChange(of: userPaused) { _, paused in
             DYPlaybackVisibility.shared.report(playbackID, active: isActive, userPaused: paused)
+            syncScreenAwake()
         }
         .onChange(of: isActive, initial: true) { _, active in
             DYPlaybackVisibility.shared.report(playbackID, active: active, userPaused: userPaused)
+            syncScreenAwake()
         }
         .onChange(of: seeking) { _, _ in pushRailProgress() }
         .onChange(of: seekPreview) { _, _ in if seeking { pushRailProgress() } }
@@ -1966,6 +1969,11 @@ struct PlayerPage: View {
         }
         seamAudio.setActive(true, isPlaying: true, rate: playRate, muted: outMuted)
         DYLiveModel.log("DDRESUME \(id) 音频会话被关后恢复 t=\(String(format: "%.2f", p.currentTime().seconds)) by=\(reason)")
+    }
+
+    /// 当前页正在播且没被手动暂停时保持屏幕常亮
+    private func syncScreenAwake() {
+        DDScreenAwake.set(playbackID, awake: isActive && isPlaying && !userPaused)
     }
 
     private func pauseForBackground() {

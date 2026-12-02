@@ -213,9 +213,9 @@ final class DYLiveModel: ObservableObject {
     private var startedAt = ProcessInfo.processInfo.systemUptime
     private var streamGeneration = UUID()
     private let lifecycleID = UUID()
-    private var visible = false
+    private var visible = false { didSet { syncScreenAwake() } }
     /// 前后台过渡已经开始。重复回调不能再改策略，也不能再重连一次。
-    private var suspended = false
+    private var suspended = false { didSet { syncScreenAwake() } }
     /// 后台声音关闭时，这次进后台已经停掉媒体。回前台必须重开，不能复用。
     private var stoppedForBackground = false
     /// 这次离开前台的墙钟时间。不用会在睡眠中停住的 systemUptime。
@@ -752,6 +752,11 @@ final class DYLiveModel: ObservableObject {
             userMuted: muted,
             backgroundSound: backgroundSoundEnabled,
             interrupted: audioInterrupted)
+    }
+
+    /// 直播间在前台出画时保持屏幕常亮
+    private func syncScreenAwake() {
+        DDScreenAwake.set(lifecycleID, awake: visible && !suspended)
     }
 
     private func suspendForBackground() {

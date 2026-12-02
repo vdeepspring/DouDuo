@@ -910,8 +910,12 @@ struct DYMessagesScreen: View {
         .dyPhotoViewer($photo)
         .fullScreenCover(item: $videoPlay) { p in
             // 信息里点开的分享视频：一关掉就把它的声音彻底收掉（见 DYListPlayer.hardStopOnDismiss）
-            DYListPlayer(bridge: bridge, title: p.item.desc.isEmpty ? "视频" : p.item.desc,
-                         items: [p.item], start: 0, onAuthor: { _ in }, hardStopOnDismiss: true)
+            if p.items.isEmpty {
+                DYListPlayer(bridge: bridge, title: p.item.desc.isEmpty ? "视频" : p.item.desc,
+                             items: [p.item], start: 0, onAuthor: { _ in }, hardStopOnDismiss: true)
+            } else {
+                DYChatWorkPlayer(bridge: bridge, play: p, chat: nativeChat)
+            }
         }
         .sheet(item: $chatAuthor) { author in
             NavigationStack {
@@ -1453,8 +1457,14 @@ struct DYMessagesScreen: View {
         Task { @MainActor in
             do {
                 let item = try await bridge.awemeDetail(id)
-                videoPlay = DYMessagePlay(item: item)
-                DYLiveModel.log("DDMSGVIDEO jump \(id) via=native kind=\(item.images.isEmpty ? "video" : "gallery\(item.images.count)")")
+                var items = nativeChat.sharedWorkCards
+                if let i = items.firstIndex(where: { $0.id == id }) {
+                    items[i] = item
+                    videoPlay = DYMessagePlay(item: item, items: items, start: i)
+                } else {
+                    videoPlay = DYMessagePlay(item: item)
+                }
+                DYLiveModel.log("DDMSGVIDEO jump \(id) via=native kind=\(item.images.isEmpty ? "video" : "gallery\(item.images.count)") list=\(items.count)")
             } catch {
                 DYLiveModel.log("DDMSGVIDEO detail fail \(id): \(error.localizedDescription)")
             }
@@ -4710,6 +4720,82 @@ private struct DYMessagePlay: Identifiable {
     let id = UUID()
     let item: DYAweme
     var focus: DYCommentFocus? = nil
+    var items: [DYAweme] = []
+    var start: Int = 0
+}
+
+private struct DYChatWorkPlayer: View {
+    let bridge: DouyinBridge
+    let play: DYMessagePlay
+    @ObservedObject var chat: DYNativeChatModel
+    @State private var playback: DYListPlayback
+    @State private var resolved: Set<String>
+    @State private var failed: Set<String> = []
+    @State private var toast: String?
+
+    init(bridge: DouyinBridge, play: DYMessagePlay, chat: DYNativeChatModel) {
+        self.bridge = bridge
+        self.play = play
+        self.chat = chat
+        _playback = State(initialValue: DYListPlayback(items: play.items, start: play.start))
+        _resolved = State(initialValue: Set(play.items.filter { $0.play != nil || !$0.images.isEmpty }.map(\.id)))
+    }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            DYListPlayer(bridge: bridge, title: "聊天视频", playback: playback,
+                         loadOlder: { await loadOlderCards() },
+                         onAuthor: { _ in }, hardStopOnDismiss: true)
+            if let toast {
+                Text(toast).font(.footnote.weight(.medium)).foregroundStyle(.white)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(Capsule().fill(.black.opacity(0.62)))
+                    .padding(.top, 60)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onChange(of: playback.currentID) { _, new in
+            if let new { resolveAround(new) }
+        }
+        .onAppear { if let id = playback.currentID { resolveAround(id) } }
+    }
+
+    @MainActor private func resolveAround(_ id: String) {
+        guard let i = playback.items.firstIndex(where: { $0.id == id }) else { return }
+        for j in max(0, i - 1)...min(playback.items.count - 1, i + 1) {
+            resolve(playback.items[j].id)
+        }
+    }
+
+    @MainActor private func resolve(_ id: String) {
+        guard !resolved.contains(id), !failed.contains(id) else { return }
+        resolved.insert(id)
+        Task {
+            do {
+                let item = try await bridge.awemeDetail(id)
+                if let i = playback.items.firstIndex(where: { $0.id == id }) { playback.items[i] = item }
+            } catch {
+                resolved.remove(id)
+                failed.insert(id)
+                if playback.currentID == id { showToast("视频不可用") }
+                DYLiveModel.log("DDMSGVIDEO resolve fail \(id): \(error.localizedDescription)")
+            }
+        }
+    }
+
+    @MainActor private func loadOlderCards() async -> [DYAweme] {
+        let known = Set(playback.items.map(\.id))
+        await chat.loadOlder()
+        return chat.sharedWorkCards.filter { !known.contains($0.id) }
+    }
+
+    @MainActor private func showToast(_ text: String) {
+        toast = text
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            if toast == text { toast = nil }
+        }
+    }
 }
 
 extension DYMessagesScreen {

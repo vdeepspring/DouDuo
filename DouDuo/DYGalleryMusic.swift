@@ -2,8 +2,16 @@ import AVFoundation
 import Combine
 import SwiftUI
 
+// BEGIN DYGalleryAudioGate
+enum DYGalleryAudioGate {
+    static func canPlay(wantsPlay: Bool, userPaused: Bool, suspended: Bool, uncovered: Bool) -> Bool {
+        wantsPlay && !userPaused && !suspended && uncovered
+    }
+}
+// END DYGalleryAudioGate
+
 /// 图文（图集）作品的背景音乐。
-/// 这里用 AVQueuePlayer + AVPlayerLooper 循环播放作品的音乐地址，跟随「当前页 / 静音」开关。
+/// 这里用 AVQueuePlayer + AVPlayerLooper 循环播放作品的音乐地址，跟随「当前页 / 静音 / 遮罩层级」开关。
 @MainActor
 final class DYGalleryAudio: ObservableObject {
     private var player: AVQueuePlayer?
@@ -11,6 +19,8 @@ final class DYGalleryAudio: ObservableObject {
     private var currentURL: URL?
     private var wantsPlay = false
     private var mutedNow = false
+    private var suspended = false
+    private var uncovered = true
     private var itemObs: NSKeyValueObservation?
     private var statusObs: NSKeyValueObservation?
     private var rateObs: NSKeyValueObservation?
@@ -22,9 +32,11 @@ final class DYGalleryAudio: ObservableObject {
     /// 全局静音偏好（设置/菜单里的「静音」）
     static var globalMuted: Bool { UserDefaults.standard.bool(forKey: "douyin_muted_v1") }
 
-    /// 只在页面成为当前页时 true；切走/进后台立刻停
-    func sync(url: URL?, active: Bool, muted: Bool) {
+    /// 只在页面成为当前页且未被遮罩挡住时播放；切走/进后台立刻停
+    func sync(url: URL?, active: Bool, muted: Bool, uncovered: Bool = true, clearSuspended: Bool = false) {
         mutedNow = muted
+        self.uncovered = uncovered
+        if clearSuspended { suspended = false }
         if currentURL != url {
             teardown()
             currentURL = url
@@ -33,6 +45,17 @@ final class DYGalleryAudio: ObservableObject {
         wantsPlay = active && url != nil
         guard let url else { return }
         if player == nil { build(url) }
+        apply()
+    }
+
+    func setSuspended(_ suspended: Bool) {
+        self.suspended = suspended
+        apply()
+    }
+
+    func resume(uncovered: Bool) {
+        suspended = false
+        self.uncovered = uncovered
         apply()
     }
 
@@ -80,8 +103,7 @@ final class DYGalleryAudio: ObservableObject {
     private func apply() {
         guard let p = player else { return }
         p.isMuted = mutedNow
-        if wantsPlay, !userPaused {
-            if DDPlayback.shared.coverHold { return }
+        if DYGalleryAudioGate.canPlay(wantsPlay: wantsPlay, userPaused: userPaused, suspended: suspended, uncovered: uncovered) {
             try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: DYLaunchMute.sessionOptions)
             try? AVAudioSession.sharedInstance().setActive(true)
             if p.rate == 0 {
@@ -99,6 +121,7 @@ final class DYGalleryAudio: ObservableObject {
         statusObs = nil
         rateObs = nil
         playRequestedAt = nil
+        wantsPlay = false
         player?.pause()
         looper?.disableLooping()
         looper = nil
@@ -119,8 +142,14 @@ struct DYImageGallery: View {
     /// 单击：给了就交给调用方（沉浸模式下用来退出沉浸），没给就暂停 / 继续音乐
     var onSingleTap: (() -> Void)? = nil
 
+    @Environment(\.ddCoverLevel) private var coverLevel
     @StateObject private var audio = DYGalleryAudio()
+    @State private var playbackID = UUID()
     @State private var prefetchTask: Task<Void, Never>?
+
+    private func syncAudio(url: URL?, active: Bool, muted: Bool) {
+        audio.sync(url: url, active: active, muted: muted, uncovered: DDPlayback.shared.isUncovered(level: coverLevel))
+    }
 
     /// 横划前就把图片下好并解码好：当前页预取全部，相邻页先取前两张。
     private func prefetch() {
@@ -171,26 +200,41 @@ struct DYImageGallery: View {
         })
         .accessibilityIdentifier("douyin.gallery")
         .onAppear {
-            DYLiveModel.log("DDGALLERY 打开 n=\(images.count) music=\(musicURL?.host ?? "-") active=\(isActive) muted=\(muted)")
-            audio.sync(url: musicURL, active: isActive, muted: muted)
+            let uncovered = DDPlayback.shared.isUncovered(level: coverLevel)
+            DYLiveModel.log("DDGALLERY 打开 n=\(images.count) music=\(musicURL?.host ?? "-") active=\(isActive) muted=\(muted) cover=\(coverLevel) uncovered=\(uncovered)")
+            DDPlayback.shared.register(
+                playbackID,
+                stop: { audio.setSuspended(true) },
+                start: { audio.resume(uncovered: DDPlayback.shared.isUncovered(level: coverLevel)) },
+                coverLevel: coverLevel
+            )
+            syncAudio(url: musicURL, active: isActive, muted: muted)
             prefetch()
         }
         .onDisappear {
             prefetchTask?.cancel()
+            DDPlayback.shared.unregister(playbackID)
             audio.teardown()
         }
         .onChange(of: isActive) { _, active in
-            audio.sync(url: musicURL, active: active, muted: muted)
+            syncAudio(url: musicURL, active: active, muted: muted)
             if active { prefetch() }
         }
         .onChange(of: muted) { _, m in
-            audio.sync(url: musicURL, active: isActive, muted: m)
+            syncAudio(url: musicURL, active: isActive, muted: m)
+        }
+        .onChange(of: musicURL) { _, url in
+            syncAudio(url: url, active: isActive, muted: muted)
+        }
+        .onChange(of: images) { _, list in
+            if !list.isEmpty { prefetch() }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
-            audio.sync(url: musicURL, active: false, muted: muted)
+            audio.setSuspended(true)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-            audio.sync(url: musicURL, active: isActive, muted: muted)
+            let uncovered = DDPlayback.shared.isUncovered(level: coverLevel)
+            audio.sync(url: musicURL, active: isActive, muted: muted, uncovered: uncovered, clearSuspended: uncovered)
         }
     }
 }

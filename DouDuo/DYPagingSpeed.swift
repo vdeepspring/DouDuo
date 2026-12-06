@@ -243,7 +243,7 @@ final class DYPagingDelegate: NSObject, UIScrollViewDelegate {
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         original?.scrollViewDidScroll?(scrollView)
-        if scrollView.isDragging, link == nil { recordSample(scrollView) }
+        if scrollView.isDragging, link == nil { recordSample(scrollView); noteIntent(scrollView) }
         guard link != nil, !writing, let e = expected, abs(scrollView.contentOffset.y - e.y) > 0.5 else { return }
         writing = true
         scrollView.setContentOffset(e, animated: false)
@@ -251,7 +251,20 @@ final class DYPagingDelegate: NSObject, UIScrollViewDelegate {
         jumpFixes += 1
     }
 
+    /// 手指往下一条推了一小段（约 1/16 屏）就告诉直播预连：划动这段时间够把直播连上
+    private var intentSent = false
+    private func noteIntent(_ scrollView: UIScrollView) {
+        guard !intentSent, let startY = dragStartY, scrollView.bounds.height > 0,
+              scrollView.contentOffset.y - startY > scrollView.bounds.height / 16 else { return }
+        intentSent = true
+        let items = ids()
+        guard let base = dragBaseID ?? currentID(), let i = items.firstIndex(of: base), i + 1 < items.count else { return }
+        let next = items[i + 1]
+        MainActor.assumeIsolated { DYFeedLiveWarm.shared.intent(to: next) }
+    }
+
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        intentSent = false
         // 先记住被打断的收尾要去哪一页，再停动画
         dragBaseID = targetID ?? currentID()
         stop()
@@ -335,6 +348,7 @@ final class DYPagingDelegate: NSObject, UIScrollViewDelegate {
             DYLiveModel.log("DDSWIPESKIP target=\(targetID?.suffix(4) ?? "-") cur=\(currentID()?.suffix(4) ?? "-")")
             // 弹回原页（没拖够 / 下一条未就绪被拦 / 连划时甩回原页）：明确的取消事件，权还给原页
             DDAudioFloor.cancel("bounce")
+            MainActor.assumeIsolated { DYFeedLiveWarm.shared.intentCancelled() }
         }
     }
     @objc private func panChanged(_ gesture: UIPanGestureRecognizer) {

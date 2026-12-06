@@ -51,6 +51,9 @@ enum DYLiveEnterClient {
     }()
 
     private static var statsCache: [String: (like: Int?, viewers: String?, total: String?)] = [:]
+    /// 进房接口说已经下播的房间（推荐列表是早先拉的，划到时主播可能已经下播）
+    private static var endedRooms = Set<String>()
+    static func isEnded(webRid: String) -> Bool { !webRid.isEmpty && endedRooms.contains(webRid) }
     static func cachedStats(webRid: String) -> (like: Int?, viewers: String?, total: String?)? { statsCache[webRid] }
     static func stats(webRid: String) async -> (like: Int?, viewers: String?, total: String?)? {
         if let c = statsCache[webRid] { return c }
@@ -81,7 +84,9 @@ enum DYLiveEnterClient {
             guard let (data, resp) = try? await session.data(for: r) else { return nil }
             let http = (resp as? HTTPURLResponse)?.statusCode ?? -1
             if let s = DYLiveEnterStreams.parse(data) { return s }
-            DYLiveModel.log("DDLIVE_H264 why=enter-miss http=\(http) bytes=\(data.count) attempt=\(attempt)")
+            let status = DYLiveEnterStreams.roomStatus(data)
+            if status == 4 { endedRooms.insert(webRid) }
+            DYLiveModel.log("DDLIVE_H264 why=enter-miss http=\(http) bytes=\(data.count) attempt=\(attempt) status=\(status.map(String.init) ?? "-")")
             // 空包多半是这个 ttwid 被限了：换一个再试一次；有内容但不是在播的房间就不用再试
             if !data.isEmpty { return nil }
         }
@@ -213,9 +218,9 @@ final class DYLiveModel: ObservableObject {
     private var startedAt = ProcessInfo.processInfo.systemUptime
     private var streamGeneration = UUID()
     private let lifecycleID = UUID()
-    private var visible = false
+    private var visible = false { didSet { syncScreenAwake() } }
     /// 前后台过渡已经开始。重复回调不能再改策略，也不能再重连一次。
-    private var suspended = false
+    private var suspended = false { didSet { syncScreenAwake() } }
     /// 后台声音关闭时，这次进后台已经停掉媒体。回前台必须重开，不能复用。
     private var stoppedForBackground = false
     /// 这次离开前台的墙钟时间。不用会在睡眠中停住的 systemUptime。
@@ -752,6 +757,11 @@ final class DYLiveModel: ObservableObject {
             userMuted: muted,
             backgroundSound: backgroundSoundEnabled,
             interrupted: audioInterrupted)
+    }
+
+    /// 直播间在前台出画时保持屏幕常亮
+    private func syncScreenAwake() {
+        DDScreenAwake.set(lifecycleID, awake: visible && !suspended)
     }
 
     private func suspendForBackground() {
@@ -1617,9 +1627,15 @@ struct DYLiveFeed: View {
                         .allowsHitTesting(false)
                         .accessibilityIdentifier("live.ambient")
                 }
+                // 画面层缩到画面本身大小：VLC 渲染层的留边不透明，按整格铺开再左贴边时会在另一侧留下黑条
+                let hostSize = DYLiveLayoutAVideo.aspect(of: model.playbackVideoSize) > 0
+                    ? DYVideoFit.contentSize(container: videoFrame.size,
+                                             videoAspect: Double(DYLiveLayoutAVideo.aspect(of: model.playbackVideoSize)),
+                                             fillWidth: fillWidth)
+                    : videoFrame.size
                 DYLiveVideoHost(controller: model.vlc, view: model.videoView, fillWidth: fillWidth,
                                 letterbox: shown.layout == .existing ? (ambientLevel > 0 ? .clear : .black) : .black)
-                    .frame(width: videoFrame.width, height: videoFrame.height)
+                    .frame(width: hostSize.width, height: hostSize.height)
                     .position(x: videoFrame.midX + DYDuoMetrics.closedPortraitVideoOffset(
                                   viewport: videoFrame.size,
                                   videoAspect: model.playbackVideoSize.height > 1

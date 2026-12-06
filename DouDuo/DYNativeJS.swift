@@ -22,10 +22,14 @@ final class DYNativeJS {
          "/web/aweme/detail/", "/web/user/profile/other/"].contains(where: { body.contains($0) })
     }
 
+    static func isWrite(_ body: String) -> Bool {
+        body.contains("'POST'") || body.contains("\"POST\"")
+    }
+
     static func name(of body: String) -> String? {
         let key = body.hashValue
         // 写脚本能不能原生跑取决于当前是哪种登录（网页登录不许原生写），切换登录后要立刻生效：先判、不进缓存
-        if body.contains("'POST'") || body.contains("\"POST\""), !DYNative.writeEnabled { return nil }
+        if isWrite(body), !DYNative.writeEnabled { return nil }
         if let c = nameCache[key] { return c }
         let banned = ["document.", "window.", "location.", "localStorage", "navigator.",
                       "MutationObserver", "XMLHttpRequest", "fetch(", "byted_acrawler", "webpackChunk"]
@@ -114,7 +118,8 @@ final class DYNativeJS {
         }
         DYLiveModel.log("DDNATIVEJS \(name) \(out != nil ? "ok" : "fail \(String((jsError ?? "nil").prefix(100)))") ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
         guard let out else { return nil }
-        if DYNative.nativeOnly { return out }   // 只走原生：被拦/空结果照实交给界面，方便定位
+        // 只走原生模式，或原生票据写请求：绝不回落到 Safari 网页环境（避免双端 UA 混用触发风控 / 掉登录）
+        if DYNative.nativeOnly || (Self.isWrite(body) && DYNativeTicket.hasTicket) { return out }
         // 原生拿到的是「被拦 / 空列表」时不当成功：交给网页再取一次（网页有完整的安全 SDK 环境）
         if let d = out.data(using: .utf8), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
             if let s = o["status"] as? Int, s != 200 {
@@ -134,6 +139,10 @@ final class DYNativeJS {
     /// 脚本里的公共参数写死的是 Mac Safari。原生扫码登录的会话要换成登录时的 Windows Chrome 环境，
     /// 否则同一个登录在抖音眼里一会儿是 Chrome 一会儿是 Safari，几条写请求后就要求身份验证、再作废登录。
     static func alignEnvironment(_ qs: String) -> String {
+        DYNative.applyClientParams(alignBrowser(qs))
+    }
+
+    private static func alignBrowser(_ qs: String) -> String {
         guard DYNativeTicket.hasTicket, !qs.isEmpty else { return qs }
         let env = Dictionary(DYNative.chromeParams, uniquingKeysWith: { a, _ in a })
         let drop: Set<String> = ["pc_libra_divert", "update_version_code"]

@@ -472,3 +472,20 @@ enum DYEncryptedImageCache {
         return try? AES.GCM.open(box, using: SymmetricKey(data: key))
     }
 }
+
+extension DYNativeChatModel {
+    var sharedWorkCards: [DYAweme] {
+        var seen = Set<String>()
+        var cards: [DYAweme] = []
+        for message in messages {
+            guard case .video(let itemID, let cover, let title, let author, let w, let h) = message.body,
+                  !itemID.isEmpty, seen.insert(itemID).inserted else { continue }
+            cards.append(DYAweme(id: itemID, desc: title, width: Double(w), height: Double(h), duration: 0, play: nil,
+                                 cover: cover?.absoluteString, images: [],
+                                 author: .init(name: author, avatar: nil, secUid: nil),
+                                 stats: .init(digg: 0, comment: 0, collect: 0, share: 0),
+                                 music: "", userDigged: nil, isCollect: nil))
+        }
+        return cards
+    }
+}

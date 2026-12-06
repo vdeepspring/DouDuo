@@ -145,7 +145,7 @@ extension DouyinBridge {
 
     /// aweme_type 107 = 西瓜视频 → 1，其余 0（网页版 774598 模块）
     static func typeMap(_ items: [DYAweme]) -> String {
-        let m = Dictionary(items.map { ($0.id, $0.awemeType == 107 ? 1 : 0) }, uniquingKeysWith: { a, _ in a })
+        let m = Dictionary(items.map { ($0.id, $0.diggItemType) }, uniquingKeysWith: { a, _ in a })
         let d = (try? JSONSerialization.data(withJSONObject: m, options: [.sortedKeys])) ?? Data("{}".utf8)
         return String(data: d, encoding: .utf8) ?? "{}"
     }

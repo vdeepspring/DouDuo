@@ -738,7 +738,7 @@ struct FCLogRow: View {
                     .font(.caption).foregroundStyle(FCFeedbackApp.textTertiary)
             }
             Spacer(minLength: 8)
-            Toggle("附带操作日志", isOn: $on).labelsHidden().tint(FCFeedbackApp.accent)
+            Toggle("附带操作日志", isOn: $on).labelsHidden().tint(Color(uiColor: .systemGreen))
         }
         .padding(.vertical, 2)
         .accessibilityIdentifier("fc.feedback.log")

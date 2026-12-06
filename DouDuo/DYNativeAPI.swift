@@ -40,7 +40,36 @@ enum DYNative {
     @MainActor static var userAgent: String { DYNativeTicket.hasTicket ? DYPassport.userAgent : DouyinWeb.userAgent }
     static let host = "https://www.douyin.com"
 
-    @MainActor static var baseParams: [(String, String)] { DYNativeTicket.hasTicket ? chromeParams : safariParams }
+    @MainActor static var baseParams: [(String, String)] {
+        let base = DYNativeTicket.hasTicket ? chromeParams : safariParams
+        guard let o = clientParams else { return base }
+        var out = base.map { (k, v) in (k, o[k] ?? v) }
+        for (k, v) in o.sorted(by: { $0.key < $1.key }) where !out.contains(where: { $0.0 == k }) { out.append((k, v)) }
+        return out
+    }
+
+    /// 抖音 Mac 客户端（Electron 壳）的客户端标识：只换这几项，UA 与浏览器指纹仍跟登录环境走
+    static let macClientParams: [String: String] = ["pc_client_type": "3", "update_version_code": "808000", "pc_libra_divert": "Mac"]
+    static let clientKey = "douduo_native_client_v1"
+    /// DEBUG 探针临时指定；nil 时看开关（"mac" = 桌面客户端标识）
+    @MainActor static var clientOverride: [String: String]??
+    @MainActor static var clientParams: [String: String]? {
+        if let o = clientOverride { return o }
+        return UserDefaults.standard.string(forKey: clientKey) == "mac" ? macClientParams : nil
+    }
+
+    /// 把客户端标识写进已拼好的 query（有则替换、无则追加）
+    @MainActor static func applyClientParams(_ qs: String) -> String {
+        guard let o = clientParams, !qs.isEmpty else { return qs }
+        var seen = Set<String>()
+        var parts: [String] = []
+        for item in qs.split(separator: "&", omittingEmptySubsequences: true) {
+            let k = String(item.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)[0])
+            if let v = o[k] { parts.append("\(k)=\(enc(v))"); seen.insert(k) } else { parts.append(String(item)) }
+        }
+        for (k, v) in o.sorted(by: { $0.key < $1.key }) where !seen.contains(k) { parts.append("\(k)=\(enc(v))") }
+        return parts.joined(separator: "&")
+    }
 
     /// 原生扫码登录会话的公共参数（照 Amor5207/douyin-tv 的 base()：Windows / Chrome 131 / Blink）
     static let chromeParams: [(String, String)] = [
@@ -307,6 +336,7 @@ fileprivate struct DYRawComment: Decodable {
     let sticker: DYRawSticker?
     let reply_id: DYFlexID?
     let reply_to_reply_id: DYFlexID?
+    let reply_to_username: String?
     let reply_comment: [DYRawComment]?
 
     private static func pick(_ o: DYRawURL?) -> (u: String, w: Double, h: Double)? {
@@ -329,7 +359,8 @@ fileprivate struct DYRawComment: Decodable {
                          avatar: user?.avatar_thumb?.url_list?.first, digg: digg_count ?? 0,
                          time: create_time ?? 0, replies: topLevel ? (reply_comment_total ?? 0) : 0, ip: ip_label,
                          sec: user?.sec_uid, userDigged: user_digged ?? 0, images: images, sticker: stk,
-                         pinned: nil, parent: reply_id?.value, uid: user?.uid?.value, replyTo: reply_to_reply_id?.value)
+                         pinned: nil, parent: reply_id?.value, uid: user?.uid?.value, replyTo: reply_to_reply_id?.value,
+                         replyToName: reply_to_username)
     }
 }
 

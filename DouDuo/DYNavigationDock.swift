@@ -148,6 +148,8 @@ final class DYImmersiveState {
 
 struct DYImmersiveExitButton: View {
     let tint: Color
+    /// 视频页播放时淡出；推荐流里的直播卡没有暂停态，要一直显示，否则退不出沉浸
+    var hidesWhilePlaying = true
     let action: () -> Void
     @Environment(\.appTheme) private var theme
     var body: some View {
@@ -158,7 +160,7 @@ struct DYImmersiveExitButton: View {
                 .frame(width: DYRailCapsule.width, height: DYRailCapsule.width)
                 .contentShape(Circle())
                 .ddMediaGlassCircle()
-                .modifier(DYHiddenWhilePlaying(enabled: true))
+                .modifier(DYHiddenWhilePlaying(enabled: hidesWhilePlaying))
                 .frame(width: DYRailCapsule.columnWidth)
         }
         .buttonStyle(.plain)

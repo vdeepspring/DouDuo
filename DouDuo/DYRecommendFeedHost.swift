@@ -102,6 +102,19 @@ extension DYRecommendFeedHost {
         saveSession()
     }
 
+    /// 推荐里的直播间划到时已经下播：提示一下，自动切到下一条，并把这张卡从列表拿掉（不告诉抖音）
+    func dropEndedLive(_ id: String) {
+        guard let i = feed.items.firstIndex(where: { $0.id == id }) else { return }
+        let next = i + 1 < feed.items.count ? feed.items[i + 1].id : (i > 0 ? feed.items[i - 1].id : nil)
+        scrollEndTask?.cancel(); userScrolling = false
+        if currentID == id { currentID = next; scrollID = next }
+        feed.items.remove(at: i)
+        resume[id] = nil
+        saveSession()
+        showToast("直播间已关闭")
+        if next == nil { Task { await feed.loadMore(bridge); currentID = feed.items.first?.id; scrollID = currentID } }
+    }
+
     /// 不感兴趣：立刻从列表拿掉并切到下一条，后台告诉抖音（失败只提示，不把视频塞回来）
     func dislike(_ id: String) {
         guard let i = feed.items.firstIndex(where: { $0.id == id }) else { return }
@@ -135,6 +148,7 @@ extension DYRecommendFeedHost {
         #if DEBUG
         if ProcessInfo.processInfo.environment["DOUDUO_HASHTAG_FIXTURE"] == "1" { return }
         #endif
+        feed.syncLikedOverrides()
         guard initialized, !refreshing, !feed.offlinePlayback, tab == .recommend,
               let first = feed.items.first else { return }
         if currentID == nil {
@@ -440,6 +454,8 @@ extension DYRecommendFeedHost {
         if !feed.offlinePlayback {
             preloader.clear()
             feed.reset()
+            feed.liked.removeAll()
+            feed.collected.removeAll()
             currentID = nil
         }
         bridge.reload()

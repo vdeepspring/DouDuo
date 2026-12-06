@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import Network
+import UIKit
 
 @MainActor
 final class DYOfflineDownloads: ObservableObject {
@@ -239,8 +240,12 @@ final class DYOfflineDownloads: ObservableObject {
     }
 
     private func finish(_ summary: Result) {
+        let manual = !automaticTask
         let showResult = !automaticTask || summary.success || (progress?.saved ?? 0) > 0
         if showResult { result = summary }
+        if manual, summary.success, !Task.isCancelled {
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        }
         preparing = false
         progress = nil
         task = nil

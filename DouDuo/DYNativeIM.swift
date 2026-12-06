@@ -270,9 +270,10 @@ enum DYIMError: LocalizedError {
 final class DYNativeIM {
     static let shared = DYNativeIM()
     static let host = "https://imapi.douyin.com"
-    enum Cmd: Int { case send = 100, messages = 301, info = 610, initSync = 2043 }
+    enum Cmd: Int { case send = 100, messages = 301, deleteConversation = 603, info = 610, initSync = 2043 }
     static let paths: [Cmd: String] = [.send: "/v1/message/send", .messages: "/v1/message/get_by_conversation",
-                                       .info: "/v2/conversation/get_info_list", .initSync: "/v1/message/get_message_by_init"]
+                                       .info: "/v2/conversation/get_info_list", .initSync: "/v1/message/get_message_by_init",
+                                       .deleteConversation: "/v1/conversation/delete"]
 
     private var seq = UInt64(10000 + Int(Date().timeIntervalSince1970) % 50000)
     private(set) var selfUID: UInt64 = 0
@@ -471,25 +472,26 @@ final class DYNativeIM {
         return (token, did)
     }
 
-    /// 发送（经网页 SDK 签名）。返回解出的顶层字段；网络/页面失败原样抛出。
-    private func sendViaPage(_ payload: Data, identity: (token: String, deviceID: String)) async throws -> DYPB.Fields {
+    /// 发命令（经网页 SDK 签名）。返回解出的顶层字段；网络/页面失败原样抛出。
+    /// 发送消息要带身份令牌；删除会话等其它写命令 identity 传 nil。
+    private func sendViaPage(_ cmd: Cmd = .send, _ payload: Data, identity: (token: String, deviceID: String)?) async throws -> DYPB.Fields {
         // verifyFp / fp / msToken / a_bogus 由网页安全 SDK 自己补（抓包确认），这里不加，免得重复
-        let url = Self.host + Self.paths[.send]!
-        let body = envelope(.send, payload, identity: identity)
+        let url = Self.host + Self.paths[cmd]!
+        let body = envelope(cmd, payload, identity: identity)
         let t0 = Date()
         let (http, data, names) = try await pageXHR(url, method: "POST", body: body, accept: "application/x-protobuf", extra: Self.officialGuardHeaders)
-        DYLiveModel.log("DDNATIVEIM send via=page http=\(http) bytes=\(data.count) ms=\(Int(Date().timeIntervalSince(t0) * 1000)) sdkHeaders=\(names.filter { $0.hasPrefix("bd-") || $0.hasPrefix("x-") }.joined(separator: ","))")
-        if data.count <= 64 { DYLiveModel.log("DDNATIVEIM send-resp hex=\(data.map { String(format: "%02x", $0) }.joined()) shape=\(DYPB.shape(data))") }
+        DYLiveModel.log("DDNATIVEIM cmd=\(cmd.rawValue) via=page http=\(http) bytes=\(data.count) ms=\(Int(Date().timeIntervalSince(t0) * 1000)) sdkHeaders=\(names.filter { $0.hasPrefix("bd-") || $0.hasPrefix("x-") }.joined(separator: ","))")
+        if data.count <= 64 { DYLiveModel.log("DDNATIVEIM cmd=\(cmd.rawValue) resp hex=\(data.map { String(format: "%02x", $0) }.joined()) shape=\(DYPB.shape(data))") }
         guard http == 200, let top = DYPB.decode(data) else { throw DYIMError.badResponse("HTTP \(http)") }
         let status = top.int(3) ?? 0
         let msg = String((top.string(4) ?? "").prefix(60)).filter { $0.isASCII }
-        DYLiveModel.log("DDNATIVEIM cmd=100 via=page status=\(status) msg=\(msg)")
+        DYLiveModel.log("DDNATIVEIM cmd=\(cmd.rawValue) via=page status=\(status) msg=\(msg)")
         if status != 0 {
             if msg.lowercased().contains("session") { throw DYIMError.noLogin }
             throw DYIMError.rejected("\(status) \(msg)")
         }
         if let uid = top.int(13), uid > 0 { selfUID = uid }
-        return top.sub(6)?.sub(Cmd.send.rawValue) ?? [:]
+        return top.sub(6)?.sub(cmd.rawValue) ?? [:]
     }
 
     /// 发一条命令。网络错误原样抛出（调用方据此区分「肯定没发」和「可能发了」）。
@@ -763,7 +765,7 @@ final class DYNativeIM {
         msg += DYPB.field(6, 7) + DYPB.field(7, c.ticket) + DYPB.field(8, clientID)
         let body: DYPB.Fields
         do {
-            body = try await sendViaPage(msg, identity: identity)
+            body = try await sendViaPage(.send, msg, identity: identity)
         } catch let e as DYIMError {
             DYLiveModel.log("DDNATIVEIM send fail \(e)")
             if case .badResponse = e {
@@ -793,6 +795,24 @@ final class DYNativeIM {
             return found
         }
         throw DYIMError.unconfirmed
+    }
+
+    /// 删除会话（官方私信页 MarkConversationDelete：cmd 603 / v1/conversation/delete，
+    /// DeleteConversationRequestBody：1 id / 2 short_id / 3 type / 4 last_message_index / 6 badge_count）。
+    /// 不再靠隐藏网页里模拟右键菜单——会话列表走原生后，网页虚拟列表里常常没有那一行，菜单点不到。
+    /// 服务端明确答复 status=0 才算删掉；先不带身份令牌，被拒再带令牌重试一次。
+    func deleteConversation(_ conversationID: String) async throws {
+        guard let c = try await conversation(conversationID) else { throw DYIMError.badResponse("找不到会话") }
+        let payload = DYPB.field(1, c.id) + DYPB.field(2, c.shortID) + DYPB.field(3, UInt64(c.type))
+            + DYPB.field(4, c.last?.index ?? 0) + DYPB.field(6, UInt64(max(0, c.badge)))
+        do {
+            _ = try await sendViaPage(.deleteConversation, payload, identity: nil)
+        } catch DYIMError.rejected(let why) {
+            DYLiveModel.log("DDNATIVEIM delete reject=\(why) retry-with-identity")
+            let identity = try await identityTokenViaPage()
+            _ = try await sendViaPage(.deleteConversation, payload, identity: identity)
+        }
+        conversations.removeValue(forKey: c.id)
     }
 
     /// 发送后回读：最多 3 次、间隔 0.8 秒

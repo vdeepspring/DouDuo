@@ -19,8 +19,13 @@ import QuartzCore
 //   - 跳转/暂停后重新开始就清屏，从当前时间往后排。
 
 enum DYDanmakuStyle {
-    /// 抖音的弹幕比原来大一号（原来 15）
-    static let fontSize: CGFloat = 17
+    /// 字号、透明度可在设置里调（存 UserDefaults）。字号范围保证文字高度不超过行高 laneHeight
+    static let fontSizeKey = "douyin_danmaku_font_size_v1"
+    static let opacityKey = "douyin_danmaku_opacity_v1"
+    static let defaultFontSize: Double = 17
+    static let fontSizeRange: ClosedRange<Double> = 14...20
+    static let defaultOpacity: Double = 0.95
+    static let opacityRange: ClosedRange<Double> = 0.3...1.0
     static let laneHeight: CGFloat = 32
     /// 一条弹幕从右边进屏到左边完全出屏用的时间：短的偏慢、长的偏快（抖音观感）
     /// 过屏时长按长度线性插值：屏宽的弹幕约 8.5s，宽度为屏宽 60% 以上的长弹幕约 6.0s
@@ -61,6 +66,8 @@ final class DYDanmakuEngineView: UIView {
     private var lastShown: [String: Double] = [:]   // 去重：同文本 10s 内不重复
     private var link: CADisplayLink?
     private var clock = DYDanmakuClock()
+    private var fontSize: CGFloat = CGFloat(DYDanmakuStyle.defaultFontSize)
+    private var textOpacity: CGFloat = CGFloat(DYDanmakuStyle.defaultOpacity)
     private var lanes = 0
     private var lastT: Double = -1
     private var deduplicate = true
@@ -83,11 +90,18 @@ final class DYDanmakuEngineView: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     func update(items: [DYDanmaku], clock c: DYDanmakuClock, regionTop: CGFloat, regionHeight: CGFloat,
-                lanes l: Int, density: DYDanmakuPolicy.Density, deduplicate dd: Bool) {
+                lanes l: Int, density: DYDanmakuPolicy.Density, deduplicate dd: Bool,
+                fontSize fs: CGFloat, opacity op: CGFloat) {
         let jumped = c.epoch != clock.epoch
         clock = c
         lanes = l
         deduplicate = dd
+        // 字号 / 透明度变了：已缓存的弹幕图片作废，之后出场的按新设置重新绘制
+        if fs != fontSize || op != textOpacity {
+            fontSize = fs
+            textOpacity = op
+            images.removeAll(); sizes.removeAll()
+        }
         maxPerSecond = density.maxPerSecond * 3   // 抖音密度：每秒能出的条数比原来宽
         CATransaction.begin(); CATransaction.setDisableActions(true)
         clip.frame = CGRect(x: 0, y: regionTop, width: bounds.width, height: regionHeight)
@@ -280,13 +294,13 @@ final class DYDanmakuEngineView: UIView {
     private func image(for d: DYDanmaku) -> CGImage? {
         if let i = images[d.id] { return i }
         if images.count > 800 { images.removeAll(); sizes.removeAll() }
-        let font = UIFont.systemFont(ofSize: DYDanmakuStyle.fontSize, weight: .semibold)
+        let font = UIFont.systemFont(ofSize: fontSize, weight: .semibold)
         let shadow = NSShadow()
         shadow.shadowColor = UIColor.black.withAlphaComponent(0.7)
         shadow.shadowBlurRadius = 1.5
         shadow.shadowOffset = CGSize(width: 0, height: 1)
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: font, .foregroundColor: UIColor.white.withAlphaComponent(0.95), .shadow: shadow,
+            .font: font, .foregroundColor: UIColor.white.withAlphaComponent(textOpacity), .shadow: shadow,
         ]
         let text = d.text as NSString
         let size = text.size(withAttributes: attrs)
@@ -321,11 +335,14 @@ struct DYDanmakuLiveSurface: UIViewRepresentable {
     let lanes: Int
     let density: DYDanmakuPolicy.Density
     let deduplicate: Bool
+    var fontSize: CGFloat = CGFloat(DYDanmakuStyle.defaultFontSize)
+    var opacity: CGFloat = CGFloat(DYDanmakuStyle.defaultOpacity)
 
     func makeUIView(context: Context) -> DYDanmakuEngineView { DYDanmakuEngineView() }
     func updateUIView(_ v: DYDanmakuEngineView, context: Context) {
         v.update(items: items, clock: clock, regionTop: regionTop, regionHeight: regionHeight,
-                 lanes: lanes, density: density, deduplicate: deduplicate)
+                 lanes: lanes, density: density, deduplicate: deduplicate,
+                 fontSize: fontSize, opacity: opacity)
     }
     static func dismantleUIView(_ v: DYDanmakuEngineView, coordinator: ()) { v.stop() }
 }

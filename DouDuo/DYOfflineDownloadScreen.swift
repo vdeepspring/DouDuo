@@ -32,6 +32,7 @@ struct DYOfflineDownloadScreen: View {
                 }
                 .accessibilityIdentifier("offline.count")
                 Toggle("自动下载", isOn: $automaticDownload)
+                    .tint(Color(uiColor: .systemGreen))
                     .accessibilityIdentifier("offline.automatic")
             } footer: {
                 Text("自动下载仅在 Wi-Fi 下补足所选数量。")

@@ -1,4 +1,4 @@
-// 机型代号 → 名称（反馈中心共用文件，GuoDuo / DouDuo 两边一致）：由 Xcode device_traits.db 生成，新机型出来后重跑一次
+// 机型代号 → 名称（反馈中心共用文件，GuoDuo / 抖多两边一致）：由 Xcode device_traits.db 生成，新机型出来后重跑一次
 enum FCDeviceNames {
     static let table: [String: String] = [
         "iPad2,1": "iPad 2",

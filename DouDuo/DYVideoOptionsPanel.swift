@@ -17,6 +17,7 @@ struct DYVideoOptionsPanel: View {
     var onDislike: (() -> Void)?
     var onSendDanmaku: (() -> Void)?
     var onWatchLater: (() -> Void)?
+    var onSettings: (() -> Void)?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -98,6 +99,16 @@ struct DYVideoOptionsPanel: View {
                             .padding(.horizontal, 16)
                             .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
                             .accessibilityIdentifier("douyin.watchlater.add")
+                        }
+                        if let onSettings {
+                            Divider().padding(.leading, 16)
+                            Button("设置", systemImage: "gearshape") {
+                                dismiss()
+                                onSettings()
+                            }
+                            .padding(.horizontal, 16)
+                            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                            .accessibilityIdentifier("douyin.options.settings")
                         }
                     }
                     .optionGroup()

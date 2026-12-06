@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// 反馈中心在 DouDuo 里的配置：名称 / 颜色 / 日志（FCFeedback.swift 是两个 App 共用的，别在那里写 App 专属的东西）
+/// 反馈中心在抖多里的配置：名称 / 颜色 / 日志（FCFeedback.swift 是两个 App 共用的，别在那里写 App 专属的东西）
 enum FCFeedbackApp {
-    static let name = "DouDuo"
+    static let name = "抖多"
     /// 官网反馈接口的项目名
     static let project = "DouDuo"
 

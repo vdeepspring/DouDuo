@@ -1,4 +1,4 @@
-// DouDuo 三姿态：外屏 / 半折叠 / 内屏平放。
+// 抖多三姿态：外屏 / 半折叠 / 内屏平放。
 // iOS 27.1 用 ArrangementView.overlay（书本：视频 leading、评论 trailing；桌面：视频在上、评论在下）。
 // 更低版本回退容器宽度 wide>=700，不读方向、不读 UIScreen。
 import SwiftUI
@@ -964,9 +964,12 @@ struct DYHingeStateRoot: ViewModifier {
                     return width < DYDuoMetrics.legacyWideMin || width < height
                 } action: { compactWindow = $0 }
                 .onHingeChange { _, context in
+                    DYLiveModel.log("DDHINGE root status=\(String(describing: context.hinge?.status))")
+                    // 全屏弹页（如身份验证页）盖上来时系统会短暂报「没有铰链」，手机并没有折。
+                    // 这时沿用上一次的状态：否则评论区会从叠在视频下面切成底部弹层，验证页一关就卡住关不掉。
+                    guard context.hinge?.status != nil else { return }
                     closed = context.hinge?.status == .closed
                     fullyOpen = context.hinge?.status == .fullyOpen
-                    DYLiveModel.log("DDHINGE root status=\(String(describing: context.hinge?.status))")
                 }
         } else {
             content

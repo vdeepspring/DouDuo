@@ -30,4 +30,12 @@ check('"DDSEEKSTUCK' in ws, "卡死写日志")
 
 fs = p[p.index("    private func finishSeek() {"):][:1800]
 check("if gen != seekGen {" in fs and "未起播就又拖" in fs, "日志：被下一次拖动打断单独记，不误记成未起播")
+
+# 跳转没落地期间 currentTime() 还是旧位置：不许拿它覆盖下载的播放位置；从发出跳转起就挂兜底
+check("seekInFlight = pos; watchSeekNeverLands(p, target: pos, gen: gen)" in sk, "发出跳转就记落点并挂兜底")
+check("if gen == seekGen { seekInFlight = nil }" in sk, "跳转完成（含被打断）才清落点")
+ob = p[p.index("    private func attachObservers(_ p: AVPlayer) {"):][:4000]
+check("if playbackIsActive, seekInFlight == nil {" in ob, "跳转没落地时不报旧位置给下载")
+nl = p[p.index("    private func watchSeekNeverLands("):][:900]
+check("deadline: .now() + 6" in nl and "seekInFlight != nil" in nl and "rebuild()" in nl, "6 秒没落地在落点重建")
 sys.exit(1 if fails else 0)

@@ -44,8 +44,18 @@ enum DYNativeConversationSync {
         }
         lastFull = Date()
         guard cache.accountScope == account else { return .init() }
-        let list = all.filter { !$0.hiddenInMainList }
-        DYLiveModel.log("DDNATIVECHAT filter total=\(all.count) shown=\(list.count) pending=\(all.filter { $0.type == 1 && $0.mode != 0 && $0.onlySystem }.count) folded=\(all.filter { $0.settingExt["a:s_is_folded"] == "1" }.count) strangerMode=\(all.filter { $0.mode != 0 }.count)")
+        // 用户删除过的会话由本地墓碑挡住，不被同步拉回列表；删除后有新消息的会话清掉墓碑回到列表（与官方一致）
+        var tombstones = cache.deletedConversations
+        var revived: [String] = []
+        for c in all {
+            let id = "conversation:" + c.id
+            guard let t = tombstones[id], let last = c.last.map({ Double($0.createdMS) / 1000 }), last > t else { continue }
+            tombstones.removeValue(forKey: id)
+            revived.append(id)
+        }
+        if !revived.isEmpty { cache.reviveDeleted(revived) }
+        let list = all.filter { !$0.hiddenInMainList && tombstones["conversation:" + $0.id] == nil }
+        DYLiveModel.log("DDNATIVECHAT filter total=\(all.count) shown=\(list.count) pending=\(all.filter { $0.type == 1 && $0.mode != 0 && $0.onlySystem }.count) folded=\(all.filter { $0.settingExt["a:s_is_folded"] == "1" }.count) strangerMode=\(all.filter { $0.mode != 0 }.count) tombstones=\(tombstones.count) revived=\(revived.count)")
         let people = list.flatMap { c -> [(uid: UInt64, sec: String)] in
             c.type == 1 ? [(c.peerUID, c.peerSec)] : []
         }

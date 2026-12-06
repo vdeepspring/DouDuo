@@ -1,6 +1,6 @@
 # 四种界面模式的维护规矩
 
-DouDuo 有四种界面：**默认 / 简洁 / 极简 / 经典**（`DDChromeMode`：`classic` / `rail` / `minimal` / `duoClassic`）。
+抖多有四种界面：**默认 / 简洁 / 极简 / 经典**（`DDChromeMode`：`classic` / `rail` / `minimal` / `duoClassic`）。
 
 **原则：交互统一，同一份代码。** 只有「菜单放在哪」或「手势冲突」的地方允许分开写。新功能默认四种模式都要有；改一个 bug，四种模式一起好。
 

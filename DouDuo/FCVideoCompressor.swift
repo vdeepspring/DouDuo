@@ -1,7 +1,7 @@
 import AVFoundation
 import CoreGraphics
 
-/// 反馈中心共用文件（GuoDuo / DouDuo 两边一致）。反馈附件视频压缩：长边 1280、≤30 帧、H.264、按时长定码率（目标 ≈9MB，0.3–2.5Mbps 之间），转成 SDR。
+/// 反馈中心共用文件（GuoDuo / 抖多两边一致）。反馈附件视频压缩：长边 1280、≤30 帧、H.264、按时长定码率（目标 ≈9MB，0.3–2.5Mbps 之间），转成 SDR。
 /// 不拷贝原视频的元数据（拍摄地点、设备信息都不会带上）。
 enum FCVideoCompressor {
     static let threshold = 10 * 1024 * 1024

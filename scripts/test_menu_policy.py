@@ -186,7 +186,7 @@ class MenuPolicyTests(unittest.TestCase):
         # 经典长按面板只留当前视频相关：铺满 / 静音 / 听书 / 自动连播 / 不感兴趣 / 倍速 / 发弹幕
         panel = (ROOT / "DouDuo/DYVideoOptionsPanel.swift").read_text()
         for token in ('"douyin.options.fit"', '"douyin.options.muted"', '"douyin.options.bgplay"', '"douyin.options.autonext"',
-                      '"douyin.dislike"', '"douyin.options.rate.', '"发弹幕"'):
+                      '"douyin.dislike"', '"douyin.options.rate.', '"发弹幕"', '"douyin.options.settings"'):
             self.assertIn(token, panel)
         for gone in ("ambientLevel", "landscapeOnly", "portraitRatio", "landscapeRatio",
                      "danmakuEnabled", "弹幕密度", "内容偏好"):

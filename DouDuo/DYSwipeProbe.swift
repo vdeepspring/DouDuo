@@ -69,10 +69,9 @@ enum DYSwipeProbe {
 
 import AVFoundation
 import UIKit
+import os
 
-/// 静音保活（照搬 GuoDuo 540ee7b）：前台时常开一路全零音频，音频输出链路一直不断。
-/// GuoDuo 真机（蓝牙耳机）：每换一集 AVPlayer 都要重新拉起蓝牙音频链路，画面等声音约 1.4 秒；挂上后切集 1.7 → 0.5 秒。
-/// 每次都是另一个播放器重新起音频输出，链路空下来就要重连。全零样本不出声；进后台一律停。
+/// 前台仅为蓝牙输出保留静音音轨，避免切片时重连；扬声器等输出不应被静音引擎持续占用。
 @MainActor enum DDAudioKeepAlive {
     private static var engine: AVAudioEngine?
     private static var observers: [NSObjectProtocol] = []
@@ -89,26 +88,66 @@ import UIKit
             nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
                 MainActor.assumeIsolated { if wanted { start() } }
             },
+            nc.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { reconcileRoute() }
+            },
         ]
     }()
 
     private static let queue = DispatchQueue(label: "douduo.keepalive", qos: .userInitiated)
     private static var starting = false
-    private static var generation = 0
+    private nonisolated static let generation = OSAllocatedUnfairLock(initialState: 0)
+
+    private static var canRun: Bool {
+        wanted && UIApplication.shared.applicationState != .background && hasBluetoothOutput
+    }
+
+    private nonisolated static var hasBluetoothOutput: Bool {
+        return AVAudioSession.sharedInstance().currentRoute.outputs.contains {
+            switch $0.portType {
+            case .bluetoothA2DP, .bluetoothHFP, .bluetoothLE: return true
+            default: return false
+            }
+        }
+    }
+
+    private nonisolated static func mayStart(_ gen: Int) -> Bool {
+        // The route can change before its notification reaches the main queue.
+        hasBluetoothOutput && generation.withLock { $0 == gen }
+    }
+
+    private static func reconcileRoute() {
+        if canRun { start() }
+        else if engine != nil || starting { stop() }
+    }
 
     static func start() {
         _ = lifecycle
         wanted = true
-        guard UIApplication.shared.applicationState != .background else { return }
+        guard canRun else { return }
+        let gen = generation.withLock { $0 }
         if let engine {
-            if !engine.isRunning { queue.async { try? engine.start() } }
+            if !engine.isRunning {
+                queue.async {
+                    guard !engine.isRunning, mayStart(gen) else { return }
+                    try? engine.start()
+                }
+            }
             return
         }
         guard !starting else { return }
         starting = true
-        let gen = generation
         let t0 = CACurrentMediaTime()
         queue.async {
+            defer {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        starting = false
+                        if !generation.withLock({ $0 == gen }) { reconcileRoute() }
+                    }
+                }
+            }
+            guard mayStart(gen) else { return }
             let e = AVAudioEngine()
             let fmt = e.outputNode.inputFormat(forBus: 0)
             var failure: String?
@@ -120,18 +159,17 @@ import UIKit
                 }
                 e.attach(src)
                 e.connect(src, to: e.mainMixerNode, format: fmt)
+                guard mayStart(gen) else { return }
                 do { try e.start() } catch { failure = error.localizedDescription }
             } else { failure = "no-format" }
             let ms = Int((CACurrentMediaTime() - t0) * 1000)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    starting = false
-                    if let failure { DYLiveModel.log("DDKEEPALIVE start-fail \(failure)"); return }
-                    guard gen == generation, wanted, engine == nil,
-                          UIApplication.shared.applicationState != .background else {
+                    guard generation.withLock({ $0 == gen }), canRun, engine == nil else {
                         queue.async { e.stop() }
                         return
                     }
+                    if let failure { DYLiveModel.log("DDKEEPALIVE start-fail \(failure)"); return }
                     attach(e, format: fmt, ms: ms)
                 }
             }
@@ -144,12 +182,16 @@ import UIKit
         let nc = NotificationCenter.default
         // 换耳机 / 来电打断后引擎会停：重新拉起（格式变化直接重建）
         observers = [
-            nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: e, queue: .main) { _ in
-                MainActor.assumeIsolated { stop(); start() }
+            nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: e, queue: .main) { [weak e] _ in
+                MainActor.assumeIsolated {
+                    guard let e, engine === e else { return }
+                    stop()
+                    reconcileRoute()
+                }
             },
             nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { n in
                 let ended = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.ended.rawValue
-                MainActor.assumeIsolated { if ended, let engine, !engine.isRunning { queue.async { try? engine.start() } } }
+                MainActor.assumeIsolated { if ended { reconcileRoute() } }
             },
         ]
     }
@@ -158,7 +200,7 @@ import UIKit
     static func release() { wanted = false; stop() }
 
     static func stop() {
-        generation += 1
+        generation.withLock { $0 += 1 }
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
         if let e = engine { queue.async { e.stop() } }

@@ -1,4 +1,4 @@
-# 抖音 web 接口清单（DouDuo 已接入 vs 未接入）
+# 抖音 web 接口清单（抖多已接入 vs 未接入）
 
 来源：抖音 PC web 前端 bundle（`lf-douyin-pc-web.douyinstatic.com/obj/douyin-pc-web/ies/douyin_web/*.js`，43 个大 bundle，14MB）
 提取方式：`grep -rhoE '/aweme/v1/[a-zA-Z0-9_/]+'`，去重后 **223 个 `/aweme/v1/web/*` 接口**。

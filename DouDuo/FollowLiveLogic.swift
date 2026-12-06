@@ -560,6 +560,14 @@ struct DYLiveEnterStreams: Equatable {
     var viewers: String? = nil
     var totalViewers: String? = nil
 
+    /// 回包里的房间状态：2 在播，4 已下播；回包不对返回 nil
+    static func roomStatus(_ data: Data) -> Int? {
+        guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (o["status_code"] as? Int) == 0,
+              let room = ((o["data"] as? [String: Any])?["data"] as? [[String: Any]])?.first else { return nil }
+        return (room["status"] as? NSNumber)?.intValue
+    }
+
     static func parse(_ data: Data) -> DYLiveEnterStreams? {
         guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               (o["status_code"] as? Int) == 0,
@@ -627,6 +635,13 @@ enum DYFollowLiveLogicTests {
         let unavailable = DYFollowLiveStats(http: 200, code: 0, hasList: true, list: 1, kept: 0, dropped: 1, parsed: true)
         check(DYFollowLiveClassify.kind(status: 200, itemCount: 0, stats: unavailable) == .filtered, "选中的房间没有线路")
 
+        let endedBody = Data(#"{"status_code":0,"data":{"room_status":2,"data":[{"id_str":"7714649909135149862","status":4,"title":"t"}]}}"#.utf8)
+        check(DYLiveEnterStreams.parse(endedBody) == nil, "已下播的房间没有线路")
+        check(DYLiveEnterStreams.roomStatus(endedBody) == 4, "已下播的房间状态应为 4")
+        let onAirBody = Data(#"{"status_code":0,"data":{"data":[{"id_str":"1","status":2,"stream_url":{"flv_pull_url":{},"hls_pull_url_map":{"HD1":"https://x/a.m3u8"}}}]}}"#.utf8)
+        check(DYLiveEnterStreams.roomStatus(onAirBody) == 2, "在播的房间状态应为 2")
+        check(DYLiveEnterStreams.parse(onAirBody) != nil, "在播的房间能取到线路")
+        check(DYLiveEnterStreams.roomStatus(Data()) == nil, "空回包没有状态")
         func requestCount(_ script: String) -> Int { script.components(separatedBy: "await req").count - 1 }
         check(!DYFollowLiveScripts.list.contains("room/web/enter"), "展示列表不应请求房间详情")
         check(DYFollowLiveScripts.list.contains("webcast/web/feed/follow/"), "列表仍只走关注直播接口")

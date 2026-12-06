@@ -96,7 +96,7 @@ Duo 的 `XCUIApplication.frame` 和 XCTest 截图可能仍指向外屏。几何�
 - Release 真机构建成功；确认 1.3.15（99）、`iphoneos`、不含标签/搜索素材测试入口。打包验证 arm64 和 ZIP 完整性，并移除签名。
 - 回归结束已关闭本次 Duo 模拟器与 Device Hub。
 
-交付：`DouDuo-1.3.15-build99-unsigned.ipa`，SHA-256：`df38843325a05986793c97f0c903c51f1784b8ec15db55d58e39536efc497399`。
+交付：`抖多-1.3.15-build99-unsigned.ipa`，SHA-256：`df38843325a05986793c97f0c903c51f1784b8ec15db55d58e39536efc497399`。
 
 ## 构建 100：搜索播放与闪烁修复（2026-11-14）
 
@@ -108,7 +108,7 @@ Duo 的 `XCUIApplication.frame` 和 XCTest 截图可能仍指向外屏。几何�
 - Release 真机构建成功，版本 1.3.15（100），平台 `iphoneos`。已核对发行二进制不含标签、搜索、播放素材开关或播放探针；打包验证 arm64、ZIP 完整性并移除签名。
 - 回归结束已关闭本次 Duo 模拟器与 Device Hub。
 
-交付：`DouDuo-1.3.15-build100-unsigned.ipa`，SHA-256：`519de34b05fcd9b36b9a642998cbda8e0ea5e8b5273db04c3039b4ab269ebf4d`。IPA 与 `.ipa.sha256` 已复制到约定的 iCloud `ipa/未签名/DouDuo` 目录，构建 99 等历史文件保留。
+交付：`抖多-1.3.15-build100-unsigned.ipa`，SHA-256：`519de34b05fcd9b36b9a642998cbda8e0ea5e8b5273db04c3039b4ab269ebf4d`。IPA 与 `.ipa.sha256` 已复制到约定的 iCloud `ipa/未签名/抖多` 目录，构建 99 等历史文件保留。
 
 
 ## 截图交付约定

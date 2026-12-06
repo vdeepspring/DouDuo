@@ -1,4 +1,4 @@
-# DouDuo · iPhone Duo 标准化改版方案（v1.3.0）
+# 抖多 · iPhone Duo 标准化改版方案（v1.3.0）
 
 > 依据：skill `iphone-duo-design`（Apple HIG「Designing for iPhone Duo」+ Tech Talk 111461/111463/111466）
 > 工具链：Xcode 27.2 / iOS 27.2 SDK（已具备 `ArrangementView`、`GeometryProxy.reservedRegions`、`glassEffect`）。
@@ -66,7 +66,7 @@
 
 ## 3. 提交规则
 
-规则：只本地 commit，**不 push**（DouDuo 是公开仓，半成品分支不上 GitHub）；不改版本号；不 `git add -A`；commit message 中文 `feat/fix(模块): …`；编译验证用 `-derivedDataPath build/dd` 别和别人抢 DerivedData。
+规则：只本地 commit，**不 push**（抖多是公开仓，半成品分支不上 GitHub）；不改版本号；不 `git add -A`；commit message 中文 `feat/fix(模块): …`；编译验证用 `-derivedDataPath build/dd` 别和别人抢 DerivedData。
 
 ## 4. 验收标准
 1. 推荐/关注/直播/列表播放页均显示系统时间、信号、电量；顶栏不压状态栏。

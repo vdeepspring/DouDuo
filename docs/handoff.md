@@ -1,14 +1,14 @@
 # DouDuo 自改版交接文档
 
-更新：2026-12-02。之后改在自己的 Mac 上开发。
+更新：2026-12-06（合入原作者 2.1.0）。之后改在自己的 Mac 上开发。
 
 ## 1. 代码在哪
 
 | 项 | 值 |
 |---|---|
 | 仓库 | `vdeepspring/DouDuo`（从原作者 `81199000/DouDuo` fork） |
-| 开发分支 | `claude/peaceful-cray-5qfyr5` |
-| 当前版本 | **2.0.5.6（build 145）**，基于原作者 **2.0.5（138）** |
+| 开发分支 | `claude/epic-gates-g9hr3z`（之前是 `claude/peaceful-cray-5qfyr5`） |
+| 当前版本 | **2.1.0.1（build 146）**，基于原作者 **2.1.0（145）** |
 | Mac 上的代码 | T7 移动硬盘「Xcode」卷：`/Volumes/Xcode/DouDuo` |
 
 版本号约定：在原作者版本号后面加第 4 位，例如 2.0.5 → 2.0.5.1、2.0.5.2…；build 号每次加 1，不要比上一次装的小。
@@ -67,6 +67,7 @@ cp -R build/dd/Build/Products/Release-iphoneos/DouDuo.app build/ipa/Payload/
 | 弹幕不进侧栏 | 弹幕只在画面左右范围内显示 | 同上 |
 | 右侧胶囊宽度 | 跟系统侧栏时间胶囊同宽：运行时量；量不到时在 Duo 上按侧栏宽 × 0.62 估 | 同上 |
 | 检查更新 | 自编版本在上游没有更新说明，读不到时照常检查更新 | — |
+| 直播 / 播放减卡顿 | 直播弹幕和点赞数只刷小块（DYLiveChatBox + DYLiveChatSubscriber）；图片后台预解码；预热播放器领走后交还系统缓冲；ddlog.txt 超 2MB 截半 | — |
 
 检查脚本只检查代码写法，不是真的跑起来测，直接运行 `python3 scripts/xxx.py`。
 `test_hashtags.py` / `test_menu_policy.py` 这类需要 Swift 的脚本，只能在 Mac 上跑。
@@ -86,6 +87,8 @@ git merge upstream/main
 - 历史上出过的情况：
   - 原作者自己加回了「竖屏时固定 70% 竖屏视频」，我们就删掉了自己重复加的那个。
   - 2.0.5 加了「图集单击暂停音乐」，我们给 `DYImageGallery` 加了 `onSingleTap`，沉浸时单击只退出。
+  - 2.1.0 原作者把环境光改成「黑边边缘延展」（`DYAmbientExtend`），和我们的镜像改的是同一个文件，这次保留我们的镜像，没采用。
+  - 2.1.0 原作者的沉浸「暂停时界面回来」已保留；`test_immersive_statusbar.py` 里播放器那条断言改成我们的 `dyImmersiveVideo`。
 
 ## 6. 待办和未确认的事
 

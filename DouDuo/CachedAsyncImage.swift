@@ -87,10 +87,17 @@ final class ImageCache {
     func diskCachedAsync(_ url: URL) async -> UIImage? {
         let path = diskPath(url)
         guard let data = try? Data(contentsOf: path) else { return nil }
-        guard let img = UIImage(data: data) else { return nil }
+        guard let img = Self.decoded(data) else { return nil }
         let cost = img.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
         cache.setObject(img, forKey: url as NSURL, cost: cost)
         return img
+    }
+
+    /// UIImage(data:) 是懒解码：第一次上屏才在主线程解。视频封面是整屏大图，正好赶在滑到下一条那一帧解 → 卡一下。
+    /// 这里在后台（磁盘 / 网络加载任务里）就解好，上屏只是贴图。
+    nonisolated static func decoded(_ data: Data) -> UIImage? {
+        guard let img = UIImage(data: data) else { return nil }
+        return img.preparingForDisplay() ?? img
     }
 
     /// 读原图磁盘缓存的原始字节（后台线程调用）
@@ -141,7 +148,7 @@ final class ImageCache {
                 let resp: URLResponse
                 (data, resp) = try await URLSession.shared.data(for: req)
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                guard let img = UIImage(data: data) else {
+                guard let img = Self.decoded(data) else {
                     // 诊断：图片拉回来但解不出来（403 文本 / heic 不支持等）——之前一律静默变空白
                     DYLiveModel.log("DDIMG fail http=\(code) bytes=\(data.count) head=\(data.prefix(4).map { String(format: "%02x", $0) }.joined()) host=\(url.host ?? "") ext=\(url.pathExtension)")
                     return nil

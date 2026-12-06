@@ -140,7 +140,23 @@ enum DDLogWriter {
             handle = try? FileHandle(forWritingTo: url)
             handle?.seekToEndOfFile()
         }
+        trimIfNeeded()
         handle?.write(Data(line.utf8))
+    }
+
+    /// Release 里日志只增不减：超过 2MB 只留后一半（最近的），免得一直涨。只在 queue 上调用
+    private static let maxBytes: UInt64 = 2 * 1024 * 1024
+    private static func trimIfNeeded() {
+        guard let h = handle, h.offsetInFile > maxBytes,
+              let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+                .appendingPathComponent("ddlog.txt") else { return }
+        try? h.close()
+        handle = nil
+        if let data = try? Data(contentsOf: url) {
+            try? data.suffix(data.count / 2).write(to: url, options: .atomic)
+        }
+        handle = try? FileHandle(forWritingTo: url)
+        handle?.seekToEndOfFile()
     }
 }
 
@@ -1547,7 +1563,13 @@ struct DYLiveFeed: View {
     var classicPreviewChrome: Bool = true
     var onChannelDrag: ((CGFloat, CGFloat) -> Void)? = nil
     var onChannelDragEnd: ((CGFloat, CGFloat, CGFloat, Bool) -> Void)? = nil
-    @StateObject private var chat = DYLiveChat()
+    /// ⚠️ 不直接 @StateObject DYLiveChat：新弹幕每秒好几条，整页（分页 + 所有房间页）会跟着重算。
+    /// 包一层不转发通知的盒子；弹幕 / 点赞数由房间页里的 DYLiveChatSubscriber 自己订阅，
+    /// 输入框只关心的两个低频状态镜像到下面的 @State。
+    @StateObject private var chatBox = DYLiveChatBox()
+    private var chat: DYLiveChat { chatBox.chat }
+    @State private var composer: DYLiveChat.Composer = .loading
+    @State private var canSendNatively = false
     @State private var draft = ""
     @State private var sending = false
     /// 输入框还没连上时先排队的文字：连通后自动发出去，不用让用户干等 15 秒再打一遍
@@ -1780,7 +1802,9 @@ struct DYLiveFeed: View {
             }
             chat.open(id)
         }
-        .onChange(of: chat.composer) { _, state in
+        .onReceive(chat.$composer.removeDuplicates()) { composer = $0 }
+        .onReceive(chat.$canSendNatively.removeDuplicates()) { canSendNatively = $0 }
+        .onChange(of: composer) { _, state in
             switch state {
             case .ready:
                 // 排队的那句话：连通后自动发出，用户不用重新打字
@@ -2311,9 +2335,7 @@ struct DYLiveFeed: View {
             LazyVStack(spacing: 0) {
                 ForEach(model.rooms) { room in
                     DYLiveRoomPage(room: room, model: model, isCurrent: model.currentID == room.id,
-                                   messages: model.currentID == room.id && chat.loadedRoom == room.webRid ? chat.messages : [],
-                                   ticker: model.currentID == room.id && chat.loadedRoom == room.webRid ? chat.ticker : nil,
-                                   stats: model.currentID == room.id && chat.loadedRoom == room.webRid ? chat.stats : DYLiveRoomStats(),
+                                   chat: model.currentID == room.id ? chat : nil,
                                    keyboardOverlap: model.currentID == room.id ? keyboardOverlap : 0,
                                    input: AnyView(commentInput), onWeb: onWeb,
                                    videoPane: video, interactionPane: interaction,
@@ -2454,8 +2476,8 @@ struct DYLiveFeed: View {
 
     /// 输入框提示：登录墙 / 禁言 / 加载中要分开说，不能一律显示「连接中」
     private var composerHint: String {
-        if chat.canSendNatively { return "说点什么…" }
-        switch chat.composer {
+        if canSendNatively { return "说点什么…" }
+        switch composer {
         case .ready: return "说点什么…"
         case .loading: return "评论区连接中…（可以先把话打完）"
         case .loginRequired: return "登录后才能发言"
@@ -2465,8 +2487,8 @@ struct DYLiveFeed: View {
 
     /// 登录墙和发言限制时按钮置灰；只是还在加载时允许点，点了排队自动发
     private var isSendBlocked: Bool {
-        if chat.canSendNatively { return false }
-        switch chat.composer {
+        if canSendNatively { return false }
+        switch composer {
         case .loginRequired, .unavailable: return true
         case .loading, .ready: return false
         }
@@ -2545,10 +2567,9 @@ private struct DYLiveRoomPage: View {
     let room: DYLiveRoom
     @ObservedObject var model: DYLiveModel
     let isCurrent: Bool
-    let messages: [DYLiveIMEvent]
-    var ticker: DYLiveIMEvent? = nil
-    /// 头部：本场点赞、在线人数、前三名观众（来自弹幕数据）
-    var stats = DYLiveRoomStats()
+    /// 只有当前房间才传。弹幕列表、本场点赞、在线人数、前三名观众都从它来，
+    /// 由下面几处 DYLiveChatSubscriber 各自订阅：新弹幕只重算那一小块，不带着整页（含画面）一起算
+    var chat: DYLiveChat? = nil
     let keyboardOverlap: CGFloat
     let input: AnyView
     let onWeb: (URL) -> Void
@@ -2658,10 +2679,14 @@ private struct DYLiveRoomPage: View {
                         Spacer(minLength: 12)
                         HStack(alignment: .bottom, spacing: 12) {
                             VStack(alignment: .leading, spacing: 12) {
-                                if !messages.isEmpty || ticker != nil {
-                                    // 官方：横屏只露 5 行、竖屏多几行，上沿虚化淡出
-                                    DYLiveChatOverlay(messages: messages, ticker: ticker,
-                                                      rows: geo.size.width > geo.size.height ? 5 : 8)
+                                if let chat {
+                                    let rows = geo.size.width > geo.size.height ? 5 : 8
+                                    DYLiveChatSubscriber(chat: chat, webRid: room.webRid) { messages, ticker, _ in
+                                        if !messages.isEmpty || ticker != nil {
+                                            // 官方：横屏只露 5 行、竖屏多几行，上沿虚化淡出
+                                            DYLiveChatOverlay(messages: messages, ticker: ticker, rows: rows)
+                                        }
+                                    }
                                 }
                                 // 底部一排（官方同款）：输入框（表情在框里）· 礼物 · 转发 · 更多。底对齐：表情面板展开时别的按钮不跟着飘上去
                                 HStack(alignment: .bottom, spacing: 10) {
@@ -2803,10 +2828,12 @@ private struct DYLiveRoomPage: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(room.owner).font(.system(size: 16, weight: .semibold)).lineLimit(1)
                                 // 官方：进房后名字下面写「本场点赞」；还没收到时先用列表里的在看人数
-                                Text(stats.likeTotal.map { "\(DYLiveRoomStats.short($0))本场点赞" } ?? "\(room.viewers) 在看")
-                                    .font(.caption2).monospacedDigit().lineLimit(1).fixedSize()
-                                    .contentTransition(.numericText())
-                                    .accessibilityIdentifier("live.room.likes")
+                                withStats { stats in
+                                    Text(stats.likeTotal.map { "\(DYLiveRoomStats.short($0))本场点赞" } ?? "\(room.viewers) 在看")
+                                        .font(.caption2).monospacedDigit().lineLimit(1).fixedSize()
+                                        .contentTransition(.numericText())
+                                        .accessibilityIdentifier("live.room.likes")
+                                }
                             }
                         }
                         .contentShape(Rectangle())
@@ -2841,11 +2868,13 @@ private struct DYLiveRoomPage: View {
             .layoutPriority(1)   // 主播名 / 本场点赞先占位，右边的观众头像放不下就先去掉
             Spacer(minLength: 8)
             // 前三名观众头像 + 在线人数（官方同款）。窄屏放不下时先去掉头像，只留人数
-            if stats.online != nil || stats.topViewers?.isEmpty == false {
-                ViewThatFits(in: .horizontal) {
-                    viewerStrip(avatars: true)
-                    viewerStrip(avatars: false)
-                    Color.clear.frame(width: 0, height: 0)
+            withStats { stats in
+                if stats.online != nil || stats.topViewers?.isEmpty == false {
+                    ViewThatFits(in: .horizontal) {
+                        viewerStrip(stats, avatars: true)
+                        viewerStrip(stats, avatars: false)
+                        Color.clear.frame(width: 0, height: 0)
+                    }
                 }
             }
             if showsClose {
@@ -2869,7 +2898,17 @@ private struct DYLiveRoomPage: View {
         try? await Task.sleep(for: .seconds(3))
         if followMsg == failure { followMsg = nil }
     }
-    private func viewerStrip(avatars: Bool) -> some View {
+    /// 头部用到的直播数据（本场点赞、在线人数、前三名观众）：只有这一小块订阅聊天更新
+    @ViewBuilder
+    private func withStats<Content: View>(@ViewBuilder _ content: @escaping (DYLiveRoomStats) -> Content) -> some View {
+        if let chat {
+            DYLiveChatSubscriber(chat: chat, webRid: room.webRid) { _, _, stats in content(stats) }
+        } else {
+            content(DYLiveRoomStats())
+        }
+    }
+
+    private func viewerStrip(_ stats: DYLiveRoomStats, avatars: Bool) -> some View {
         HStack(spacing: 6) {
             if avatars, let tops = stats.topViewers, !tops.isEmpty {
                 HStack(spacing: -8) {

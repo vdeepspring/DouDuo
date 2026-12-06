@@ -533,6 +533,27 @@ final class DYLiveChat: NSObject, ObservableObject, WKNavigationDelegate, WKScri
     """#
 }
 
+/// 只持有、不转发通知：直播页拿着它不会因为每条新弹幕整页重算。
+/// ⚠️ 直接 @StateObject DYLiveChat 时，热门直播间每秒都有新弹幕 / 点赞数，持有者（DYLiveFeed）
+/// 会跟着整页重算（分页 ScrollView + 每个房间页一起刷）→ 直播一顿一顿。
+@MainActor
+final class DYLiveChatBox: ObservableObject {
+    let chat = DYLiveChat()
+}
+
+/// 订阅聊天数据的那一小块：新弹幕 / 点赞数 / 在线人数只重算这里。
+/// webRid 跟聊天当前连着的房间对不上时（刚翻台、还没连上）给空数据，免得串到上一间。
+struct DYLiveChatSubscriber<Content: View>: View {
+    @ObservedObject var chat: DYLiveChat
+    let webRid: String
+    @ViewBuilder let content: (_ messages: [DYLiveIMEvent], _ ticker: DYLiveIMEvent?, _ stats: DYLiveRoomStats) -> Content
+
+    var body: some View {
+        let on = chat.loadedRoom == webRid
+        content(on ? chat.messages : [], on ? chat.ticker : nil, on ? chat.stats : DYLiveRoomStats())
+    }
+}
+
 /// 挂进窗口，JS 定时器 / WebSocket 才不被系统节流
 struct DYLiveChatHost: UIViewRepresentable {
     let chat: DYLiveChat

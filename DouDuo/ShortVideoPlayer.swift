@@ -2212,7 +2212,7 @@ struct PlayerPage: View {
             if playbackIsActive { DDNowPlaying.note(id, pos, owner: playbackID) }
             dmClock.sync(pos, playing: v.isPlaying && !seeking, rate: Double(v.mediaPlayer.rate))
             if !rateBoost, v.isPlaying, v.mediaPlayer.rate != Float(effectiveRate) { v.setRate(Float(effectiveRate)) }
-            if v.duration > 0 { duration = v.duration }
+            if v.duration > 0, v.duration != duration { duration = v.duration }
         }
         v.onEnd = { [weak v] in
             DispatchQueue.main.async {
@@ -2319,7 +2319,8 @@ struct PlayerPage: View {
                 if seamAudio.mode == .fallbackAVPlayer, !rateBoost, p.rate > 0, p.rate != Float(effectiveRate), !AVPlayer.softRatePending {
                     seamAudio.setRate(Float(effectiveRate))
                 }
-                if let d = p.currentItem?.duration.seconds, d.isFinite, d > 0 { duration = d }
+                // 只在变化时写 @State：每 0.25s 写一次同值也可能让整页（弹幕层、手势层）重算
+                if let d = p.currentItem?.duration.seconds, d.isFinite, d > 0, d != duration { duration = d }
                 // 头部缓存 → 在线流：提前预热，到点直接交接（不等 ended，避免尾部没数据干等）
                 if offlineContext?.localOnly != true, let h = headEndSeconds, h > 0, !continued {
                     if nextPlayer == nil, t.seconds > h - 4 { primeContinuation() }

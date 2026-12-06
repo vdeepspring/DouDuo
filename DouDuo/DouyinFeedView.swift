@@ -1577,6 +1577,9 @@ final class DYPreloader {
         players.removeValue(forKey: id)
         obs.removeValue(forKey: id)?.invalidate()
         handedOut.insert(id)
+        // 预热时后面几条为省流量只留 15 秒前向缓冲；变成正在看的这条就交还系统自动管理
+        // （跟紧挨的下一条同一口径），否则网一抖只有十几秒余量
+        p.currentItem?.preferredForwardBufferDuration = 0
         return p
     }
 

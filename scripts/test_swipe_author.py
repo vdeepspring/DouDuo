@@ -27,5 +27,11 @@ check("authorPane: (id: authorInPane ? authorFullTarget?.id : nil," in host
 check("onExpand: { authorExpanded = true })" in host and "authorExpanded = false }" in host,
       "侧栏「进入主页」切成整页，关掉时复位")
 check("minColumns: inlineChrome ? 3 : 2)" in extras, "侧栏作品至少 3 列")
+check(host.count(".dySwipeRightToClose { closeAuthorFull() }") == 2, "侧栏和整页作者页都能任意位置右滑关闭")
+check("publisher(for: DYTwoFingerCurrentVideo.changed)" in host
+      and "guard authorInPane, !authorWorkOpen, let shown = authorFullTarget," in host,
+      "侧栏开着时换视频，作者栏跟着换成新作者（作品播放器开着时不跟）")
+check(".padding(.trailing, inlineChrome ? DYDuoMetrics.windowRightInset : 0)" in extras,
+      "侧栏资料头部整块让开右侧状态栏列")
 check(".sheet(item: $authorTarget)" in host and ".presentationDetents([.medium, .large])" in host, "点头像仍是半屏弹出")
 sys.exit(1 if fails else 0)

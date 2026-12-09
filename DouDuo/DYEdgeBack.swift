@@ -38,6 +38,18 @@ struct DYEdgeBackStrip: ViewModifier {
 }
 
 extension View {
+    /// 整页任意位置右滑关闭（作者页用）：横向明显、够远或够快才算，竖向滚动不受影响
+    func dySwipeRightToClose(_ action: @escaping () -> Void) -> some View {
+        simultaneousGesture(
+            DragGesture(minimumDistance: 24, coordinateSpace: .global)
+                .onEnded { v in
+                    if DYEdgeBackStrip.shouldGoBack(translation: v.translation, predicted: v.predictedEndTranslation) {
+                        action()
+                    }
+                }
+        )
+    }
+
     /// 左缘右滑返回上一层（`enabled = false` 时不挂感应带，不占左缘）。
     func dyEdgeBack(enabled: Bool = true, _ action: @escaping () -> Void) -> some View {
         modifier(DYEdgeBackStrip(enabled: enabled, action: action))

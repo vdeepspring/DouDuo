@@ -3035,8 +3035,6 @@ struct DYUserHeader: View {
     /// 「关注 / 粉丝」数字可点（传了回调才显示为按钮）；不传保持纯展示，作者页不受影响
     var onFollowing: (() -> Void)? = nil
     var onFollowers: (() -> Void)? = nil
-    /// 头像 / 名字这一行右侧让出的宽度（内屏作者栏铺进状态栏列时，躲开右上角的时间 / 信号）
-    var topRowTrailingInset: CGFloat = 0
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 14) {
@@ -3050,7 +3048,6 @@ struct DYUserHeader: View {
                     }
                 }
             }
-            .padding(.trailing, topRowTrailingInset)
             // 窄栏（内屏右侧 1/3 作者栏）放不下一行时先收间距，再拆两行；数字和字不许断行
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 20) { likesFollowing; followersWorks }
@@ -3167,7 +3164,10 @@ struct DYAuthorScreen: View {
                 .padding(.trailing, DYDuoMetrics.windowRightInset)
             }
             if let u = user {
-                DYUserHeader(user: u, topRowTrailingInset: inlineChrome ? DYDuoMetrics.windowRightInset : 0)
+                // 资料头部整块让开右侧状态栏列（真机那一列有头像胶囊 + 时间 + 信号，一直到统计行的高度）；
+                // 只有下面的作品网格铺进去
+                DYUserHeader(user: u)
+                    .padding(.trailing, inlineChrome ? DYDuoMetrics.windowRightInset : 0)
             } else if let err {
                 Text(err).foregroundStyle(Color.primary.opacity(0.7)).font(.footnote)
             } else {

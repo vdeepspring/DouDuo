@@ -2654,6 +2654,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                                                   onExpand: { authorExpanded = true })
                                }
                                .background(Color.ddBackground)
+                               .dySwipeRightToClose { closeAuthorFull() }
                                .id(a.id)
                            }
                        },
@@ -2806,6 +2807,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                 }
                 .background(Color.ddBackground.ignoresSafeArea())
                 .dyEdgeBack { closeAuthorFull() }
+                .dySwipeRightToClose { closeAuthorFull() }
                 .accessibilityAddTraits(.isModal)
                 .id(a.id)
                 .transition(.move(edge: .trailing))
@@ -2816,11 +2818,21 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
         }
         .animation(.snappy(duration: 0.3), value: authorFullTarget?.id)
         .animation(.snappy(duration: 0.3), value: authorExpanded)
+        // 侧栏开着时上滑 / 下滑换了视频：作者栏跟着换成新视频的作者
+        .onReceive(NotificationCenter.default.publisher(for: DYTwoFingerCurrentVideo.changed)) { _ in
+            followCurrentVideoAuthor()
+        }
 
     }
 
     /// 关左滑打开的作者页：动画交给上面的 .animation(value:)，向右退出
     private func closeAuthorFull() { authorFullTarget = nil; authorExpanded = false }
+    /// 只在侧栏里跟随：整页盖着时视频划不动；作者栏里点开了作品时，当前条是作者自己的作品，不跟
+    private func followCurrentVideoAuthor() {
+        guard authorInPane, !authorWorkOpen, let shown = authorFullTarget,
+              let next = DYTwoFingerCurrentVideo.author, next.id != shown.id else { return }
+        authorFullTarget = next
+    }
     /// 内屏右侧作者栏：内容占「扣掉右侧状态栏后」宽度的 1/3（状态栏那一列另算，挂在栏的右边）。
     /// DYCommentPaneMetrics 的比例是按「含 trailing 安全区的整宽」算的；Duo 内屏右侧状态栏不在 SwiftUI 安全区里
     /// （safeAreaInsets.trailing = 0），要用窗口量到的 windowRightInset 扣。

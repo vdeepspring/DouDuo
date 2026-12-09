@@ -75,7 +75,8 @@ final class DYAmbientFrameView: UIView {
     private weak var attachedItem: AVPlayerItem?
     private var link: CADisplayLink?
     private static let ci = CIContext(options: [.cacheIntermediates: false])
-    private static let queue = DispatchQueue(label: "douduo.ambient", qos: .utility)
+    /// 镜像要和画面同一帧出来，处理不能排在低优先级后面（原来 .utility，真机上会被推迟好几帧；自改）
+    private static let queue = DispatchQueue(label: "douduo.ambient", qos: .userInteractive)
     /// 上一帧还没处理完就不取新帧（不堆积）
     private var working = false
     /// 当前排版用的是哪种黑边样式（设置里切换后 tick 发现不一致就重排）
@@ -84,6 +85,17 @@ final class DYAmbientFrameView: UIView {
     private var tickCount = 0
     private var mirrorsVisible: Bool { mirrors.contains { !$0.isHidden } }
     private static let glowEvery = 5
+    /// 诊断：取帧到镜像换图的耗时（毫秒），每 120 次记一条 DDAMBIENT lag，真机校准用
+    private var lagSum: Double = 0
+    private var lagCount = 0
+    private func noteLag(since start: CFTimeInterval) {
+        lagSum += (CACurrentMediaTime() - start) * 1000
+        lagCount += 1
+        guard lagCount >= 120 else { return }
+        DYLiveModel.log(String(format: "DDAMBIENT lag avg=%.1fms rate=%.0f", lagSum / Double(lagCount),
+                               link?.preferredFrameRateRange.preferred ?? 0))
+        lagSum = 0; lagCount = 0
+    }
     /// 对照开关：AMBNOMASK 不给全屏光晕挂渐变遮罩
     /// 换图不做淡入淡出：每秒 12 次换图叠 0.3s 过渡会让整屏一直重合成，GPU 大头在这；帧间平滑已在算法里做了。
     /// 对照开关 AMBFADE 恢复旧的淡入淡出
@@ -270,7 +282,7 @@ final class DYAmbientFrameView: UIView {
         let primeOnly = !active && window != nil && !shown && !hot
         if (active || primeOnly) && window != nil && !hot && !DDPerfExperiment.off("AMBIENT") {
             guard link == nil else { return }
-            let l = CADisplayLink(target: DYAmbientTick(self), selector: #selector(DYAmbientTick.tick))
+            let l = CADisplayLink(target: DYAmbientTick(self), selector: #selector(DYAmbientTick.tick(_:)))
             // 环境光不用 60 帧，12 帧左右看着就是连续的
             // 处理都在后台队列；黑边延展贴着画面边缘，帧率太低接缝会跟不上画面，取 12 帧
             l.preferredFrameRateRange = linkRate
@@ -314,7 +326,9 @@ final class DYAmbientFrameView: UIView {
                                        screenAspect: bounds.width / bounds.height) == .aspectFill
     }
 
-    fileprivate func tick() {
+    /// target：这次刷新要上屏的时刻（CADisplayLink.targetTimestamp）。按它取帧，拿到的就是播放层这一刷要显示的那一帧；
+    /// 原来按「现在」取，拿到的是已经在屏上的上一帧，再加上处理时间，镜像总比画面慢一两帧（自改）
+    fileprivate func tick(target: CFTimeInterval) {
         // 设置里换了黑边样式：当场重排倒影/延展、换取帧帧率，不用等重建页面
         let styleNow = Self.style
         if styleNow != appliedStyle {
@@ -334,11 +348,12 @@ final class DYAmbientFrameView: UIView {
             item.add(output)
             attachedItem = item
         }
-        let t = player.rate == 0 ? item.currentTime() : output.itemTime(forHostTime: CACurrentMediaTime())
+        let t = player.rate == 0 ? item.currentTime() : output.itemTime(forHostTime: target)
         guard !working, active || !shown, output.hasNewPixelBuffer(forItemTime: t) || (!shown && player.rate == 0),
               let pb = output.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil) else { return }
         // 缩图 + 模糊 + 生成图片放到后台队列（真机：环境光占主线程约 1 成），主线程只换图
         working = true
+        let started = CACurrentMediaTime()
         let desk = DYDeskLightHub.wanted
         let previous = lastFrame
         let prevExtend = extendAcc
@@ -364,7 +379,7 @@ final class DYAmbientFrameView: UIView {
                     self.working = false
                     if abs(aspect - self.videoAspect) > 0.01 { self.videoAspect = aspect; self.setNeedsLayout() }
                     // 跟手：不做淡入淡出，直接换
-                    if let mirrorImage { self.showMirror(UIImage(cgImage: mirrorImage)) }
+                    if let mirrorImage { self.showMirror(UIImage(cgImage: mirrorImage)); self.noteLag(since: started) }
                 }
                 return
             }
@@ -418,7 +433,7 @@ final class DYAmbientFrameView: UIView {
                     for m in self.mirrors { m.show(UIImage(cgImage: mg), animated: self.shown && !Self.noFade) }
                 }
                 // 镜像跟手：不做淡入淡出
-                if let mirrorImage { self.showMirror(UIImage(cgImage: mirrorImage)) }
+                if let mirrorImage { self.showMirror(UIImage(cgImage: mirrorImage)); self.noteLag(since: started) }
                 if let ext, ext.sideways == (self.extendSideways ?? sideways) {
                     self.extendAcc = ext.acc
                     if let a = ext.near, let b = ext.far {
@@ -762,7 +777,7 @@ enum DYAmbientCompose {
 private final class DYAmbientTick: NSObject {
     weak var view: DYAmbientFrameView?
     init(_ v: DYAmbientFrameView) { view = v }
-    @objc func tick() { view?.tick() }
+    @objc func tick(_ link: CADisplayLink) { view?.tick(target: link.targetTimestamp) }
 }
 
 /// 环境光镜像和画面边缘羽化层之间的连接（播放页持有）：镜像每换一张图，羽化层同步换

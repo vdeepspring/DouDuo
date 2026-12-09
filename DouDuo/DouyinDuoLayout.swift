@@ -463,7 +463,8 @@ struct DYInlineCommentPlacement {
     static func applies(to aweme: DYAweme?, enabled: Bool) -> Bool {
         guard enabled, let aweme,
               aweme.images.isEmpty, aweme.play != nil else { return false }
-        return aweme.videoAspect.isFinite && aweme.videoAspect > 1
+        // 自改（小红书式）：竖屏视频也缩到评论上方，不再被评论面板盖住；原来只有横屏视频（宽高比 > 1）才移上去
+        return aweme.videoAspect.isFinite && aweme.videoAspect > 0
     }
 
     @MainActor init?(_ geo: GeometryProxy, aweme: DYAweme?, enabled: Bool, showsCaption: Bool,
@@ -522,8 +523,9 @@ struct DYInlineCommentOverlay: ViewModifier {
                             .contentShape(Rectangle())
                             .onTapGesture(perform: onClose)
                             .accessibilityHidden(true)
+                        // 自改（小红书式）：视频移到上方后，评论面板用实底，不再透出后面的环境光
                         DYEdgePanelSurface(width: placement.panelWidth, height: placement.panelHeight,
-                                           onClose: onClose) {
+                                           opaque: true, onClose: onClose) {
                             DYCommentPanel(bridge: bridge, aweme: aweme, onClose: onClose, focus: focus)
                                 .id(aweme.id)
                         }
@@ -634,6 +636,7 @@ private struct DYEdgePanelSurface<Panel: View>: View {
     @State private var dragOffset: CGFloat = 0
     let width: CGFloat
     let height: CGFloat
+    var opaque = false
     let onClose: () -> Void
     @ViewBuilder var panel: () -> Panel
 
@@ -653,11 +656,25 @@ private struct DYEdgePanelSurface<Panel: View>: View {
                 }))
         }
         .frame(width: width, height: height, alignment: .top)
-        .dyPanelGlass(in: shape)
+        .modifier(DYEdgePanelFill(opaque: opaque, shape: shape))
         .clipShape(shape)
         .offset(y: dragOffset)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("douyin.sheet.edgeSurface")
+    }
+}
+
+/// 面板底：默认玻璃；opaque 时实底（深色 #1C1C1E 一类 / 浅色白），小红书评论区同款
+private struct DYEdgePanelFill<S: Shape>: ViewModifier {
+    let opaque: Bool
+    let shape: S
+    func body(content: Content) -> some View {
+        if opaque {
+            content.background(Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .secondarySystemBackground : .systemBackground }),
+                               in: shape)
+        } else {
+            content.dyPanelGlass(in: shape)
+        }
     }
 }
 

@@ -610,6 +610,26 @@ struct PlayerPage: View {
     private var showsVideoAboveComments: Bool { isActive && commentVideoFrame != nil }
 
     private var fillsVideoPlane: Bool { fillWidth && !showsVideoAboveComments }
+    /// 评论区开着（视频移到评论上方，或侧栏评论把播放限制在左边一栏）：不显示环境光（自改）
+    private var commentsHideAmbient: Bool { showsVideoAboveComments || restrictsPlaybackToPane }
+    /// 环境光当前是否显示：开评论立刻 false（不淡出），关评论后延迟再淡入（见 onChange(of: commentsHideAmbient)）
+    @State private var ambientShown = true
+    @State private var ambientReveal: Task<Void, Never>?
+    private func syncAmbient(hidden: Bool) {
+        ambientReveal?.cancel()
+        if hidden {
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) { ambientShown = false }
+            return
+        }
+        guard !ambientShown else { return }
+        // 画面放大动画（.snappy 约 0.35 秒）落定、取帧恢复出新图之后再淡入
+        ambientReveal = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled, !commentsHideAmbient else { return }
+            withAnimation(.easeOut(duration: 0.3)) { ambientShown = true }
+        }
+    }
     /// 实际播放速度（含按住的临时 2 倍）：播放器、音频引擎、弹幕时钟和倍速角标都认这一个值
     private var actualRate: Double { rateBoost ? 2 : effectiveRate }
     private var playRate: Float { Float(actualRate) }
@@ -674,10 +694,14 @@ struct PlayerPage: View {
             // opaque letterbox below so uncovered areas reveal the blurred cover.
             // 实时环境光：盖在模糊封面上，出第一帧后淡入；VLC 兜底时没有 AVPlayerItem，保留封面
             if ambientLevel > 0, vlc == nil, let player {
-                DYAmbientBackdrop(player: player, active: isActive, dim: DYVideoAmbient.dim, fillWidth: fillWidth,
+                // 自改：评论区打开（侧栏 / 视频移到评论上方）时环境光立刻藏起来、停止取帧；关评论后等画面动画落定再淡回来。
+                // 过渡中显示环境光会错位（它只知道终点位置，画面还在动），真机录屏里是一块压在评论栏上的模糊画面。
+                // 不销毁这层：重建要给正在播的 item 重挂取帧输出，画面和声音会顿一下
+                DYAmbientBackdrop(player: player, active: isActive && !commentsHideAmbient, dim: DYVideoAmbient.dim, fillWidth: fillWidth,
                                   videoFrame: showsVideoAboveComments ? nil : videoGlobalRect, link: ambientLink)
                     // 侧栏评论时也铺满上下安全区（左右由外层裁剪），底部不留白边 / 黑边
                     .ignoresSafeArea(edges: restrictsPlaybackToPane ? .vertical : .all)
+                    .opacity(ambientShown ? 1 : 0)
                     .allowsHitTesting(false)
                     .accessibilityIdentifier("douyin.video.ambient")
             }
@@ -741,7 +765,7 @@ struct PlayerPage: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { videoContainerGlobal = $0 }
             }
             // 画面挨着环境光那一边的边缘羽化（小红书式自然过渡）；捏合缩放、评论把画面上移时不画
-            if ambientLevel > 0, vlc == nil, player != nil, !showsVideoAboveComments, videoScale == 1 {
+            if ambientLevel > 0, vlc == nil, player != nil, !showsVideoAboveComments, ambientShown, videoScale == 1 {
                 DYAmbientFeather(link: ambientLink)
                     .ignoresSafeArea(edges: restrictsPlaybackToPane ? .vertical : .all)
                     .allowsHitTesting(false)
@@ -749,7 +773,8 @@ struct PlayerPage: View {
             }
             // 弹幕只跟随弹幕开关（danmaku 数组在开关关闭时本来就是空），不跟清屏 / 沉浸走：
             // 沉浸只藏菜单和按钮，弹幕照常显示；弹幕层不吃点击（allowsHitTesting(false)），放开不会挡手势和按钮。
-            if isActive && !touchpadEngaged && (!danmaku.isEmpty || dmStress) {
+            // 评论打开、画面缩到上方时不显示弹幕（小红书式：上面只有画面，自改）
+            if isActive && !touchpadEngaged && !showsVideoAboveComments && (!danmaku.isEmpty || dmStress) {
                 DYDanmakuLayer(items: danmaku, clock: dmClock, topInset: topInset)
                     // 弹幕只在画面左右范围内显示，不再滚进 Duo 侧栏 / 环境光那一条（自改）
                     .mask { DYVideoSpanMask(video: showsVideoAboveComments ? nil : videoGlobalRect) }
@@ -956,6 +981,7 @@ struct PlayerPage: View {
             DYPlaybackVisibility.shared.report(playbackID, active: active, userPaused: userPaused)
             syncScreenAwake()
         }
+        .onChange(of: commentsHideAmbient, initial: true) { _, hidden in syncAmbient(hidden: hidden) }
         .onChange(of: seeking) { _, _ in pushRailProgress() }
         .onChange(of: seekPreview) { _, _ in if seeking { pushRailProgress() } }
         .onChange(of: isActive) { _, active in if !active, rateBoost { handleLongPress(false) } }

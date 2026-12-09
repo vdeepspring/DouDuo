@@ -36,11 +36,25 @@ check('source = "column"' in duo and "raw = column * 0.62" in duo and "DYDuoMetr
 check('DYLiveModel.log("DDCAPSULE probe "' in duo, "记录状态栏位置与侧栏宽度，便于校准")
 check("CAFrameRateRange(minimum: 20, maximum: 30, preferred: 30)" in amb and "CAFrameRateRange(minimum: 10, maximum: 15, preferred: 15)" in amb,
       "两侧有镜像时取帧到 30（微热 15），只有色光时仍 6")
-check("for m in mirrors { m.show(image, animated: false) }" in amb and amb.count("self.showMirror(UIImage(cgImage: mirrorImage))") == 2,
+check("for m in mirrors { m.show(image, animated: false) }" in amb and amb.count("self.showMirror(UIImage(cgImage: mirrorImage)); self.noteLag(since: started)") == 2,
       "镜像换图不做淡入淡出（不再慢半拍）")
+check("output.itemTime(forHostTime: target)" in amb and "view?.tick(target: link.targetTimestamp)" in amb,
+      "按这一刷要上屏的时刻取帧（和播放层同一帧），不是按现在")
+check('qos: .userInteractive' in amb, "镜像处理不排在低优先级队列后面")
+check(".offset(x: hSize == .compact && DYDuoMetrics.isDuoHardware ? -9 + (actionColumnWidth - 54) / 2 : 0)" in feed,
+      "默认模式外屏：外列变宽后补偏移，胶囊中心仍对准系统时间胶囊（直板机不内收，原作者 2.2.0）")
+check("systemColumnInset / 2 - DYRailCapsule.columnWidth / 2" in feed, "经典模式按实际外列宽居中，不再写死 54")
 check("let doGlow = !mirrorMode || one || !shown || desk || !mirrorsVisible || tickCount % Self.glowEvery == 0" in amb, "大面积色光仍低频更新省电")
 check("struct DYAmbientFeather" in amb and "static let band: CGFloat = 28" in amb, "画面边缘有约 28pt 的羽化带")
-check("DYAmbientFeather(link: ambientLink)" in player and "!showsVideoAboveComments, videoScale == 1" in player, "羽化层盖在画面上，缩放 / 评论上移时不画")
+check("DYAmbientFeather(link: ambientLink)" in player and "!showsVideoAboveComments, ambientShown, videoScale == 1" in player, "羽化层盖在画面上，缩放 / 评论上移时不画")
 check("ambientLink?.place(windowRect: window == nil || edges.isEmpty ? nil : convert(v, to: nil), edges: edges)" in amb and "if shown { ambientLink?.show(image) }" in amb,
       "羽化层和镜像同一张图、同一个位置")
+check("private var commentsHideAmbient: Bool { showsVideoAboveComments || restrictsPlaybackToPane }" in player
+      and "active: isActive && !commentsHideAmbient" in player and ".opacity(ambientShown ? 1 : 0)" in player
+      and ".onChange(of: commentsHideAmbient, initial: true) { _, hidden in syncAmbient(hidden: hidden) }" in player
+      and "try? await Task.sleep(for: .milliseconds(450))" in player,
+      "评论区打开时环境光立刻藏起、停止取帧；关评论等画面落定再淡入，不销毁这层")
+stage = (R / "DYCommentStage.swift").read_text()
+check(".transition(layout.sideBySide ? .identity : .opacity)" in stage and ".move(edge: .trailing))" not in stage,
+      "侧栏评论直接出现/消失：不淡入（会透出底下视频），也不滑入（窗口级关闭按钮会留在屏幕外）")
 sys.exit(1 if fails else 0)

@@ -113,6 +113,10 @@ struct DYCommentStage<Feed: View, Author: View>: View {
                 }
                 .padding(.leading, layout.paneOrigin.x)
                 .padding(.top, layout.paneOrigin.y)
+                // 自改：侧栏评论直接出现 / 消失。原来是默认的淡入淡出，半透明的面板底下透出还没缩回去的视频，
+                // 真机录屏里像一块模糊画面压在评论栏上。⚠️ 不能用 .move 滑入：横向关闭按钮（DYHorizontalCommentCloseButton）
+                // 挂在窗口上、只在布局时按当时位置摆一次，面板从屏幕外滑进来时按钮会留在屏幕外，点不到也看不见
+                .transition(layout.sideBySide ? .identity : .opacity)
             }
         }
         .frame(width: w, height: h, alignment: .topLeading)

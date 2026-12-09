@@ -280,9 +280,12 @@ class LivePlaybackGateTests(unittest.TestCase):
         # Classic native sharing keeps playing; upstream native and web covers pause.
         native_share = messages.split("struct DYForwardPresentation:", 1)[1].split("struct DYForwardMenu:", 1)[0]
         self.assertNotIn("pauseAll", native_share)
-        self.assertIn("if !usesClassicLayout && !fromOfflineLibrary { DDPlayback.shared.pauseAll(reason: .cover) }", messages)
-        self.assertIn("if !usesClassicLayout && !fromOfflineLibrary { DDPlayback.shared.releaseCover() }", messages)
-        self.assertEqual(messages.count("pauseAll(reason: .cover)"), 2)
+        # 自改：分享面板不暂停视频（也就不 releaseCover）；只剩官方登录页那一处覆盖层暂停
+        forward = messages.split("struct DYForwardScreen", 1)[1].split("struct DYForwardOfficialScreen", 1)[0]
+        self.assertNotIn("pauseAll", forward)
+        self.assertNotIn("releaseCover", forward)
+        self.assertIn("completionCriteria: .logicallyComplete) { slidIn = true } completion: {", messages)
+        self.assertEqual(messages.count("pauseAll(reason: .cover)"), 1)
         self.assertNotIn("DDPlayback.shared.pauseAll()", messages)
         plist = (ROOT / "DouDuo/Info.plist").read_text()
         self.assertIn("UIBackgroundModes", plist)
@@ -294,7 +297,7 @@ class LivePlaybackGateTests(unittest.TestCase):
         self.assertIn("func pauseForInactivity()", player)
         self.assertIn("func releaseCover()", player)
         self.assertIn("coverHold", player)
-        self.assertEqual(messages.count("releaseCover()"), 2)
+        self.assertEqual(messages.count("releaseCover()"), 1)   # 和 pauseAll(reason: .cover) 一一对应（分享面板不再暂停）
         self.assertIn("<string>audio</string>", plist)
         project = (ROOT / "project.yml").read_text()
         self.assertIn("UIBackgroundModes:", project)

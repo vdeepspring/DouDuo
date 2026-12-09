@@ -99,6 +99,9 @@ final class DYChatPrewarm {
         }
         let cache = DYMessageCache.shared
         guard cache.hasSession, !cache.accountScope.isEmpty else { return }
+        // 自改：登录态在，就顺手把分享面板用的网页预热好（只建一次，见 DYForwardWebModel.prewarm）
+        let scope = cache.accountScope
+        await MainActor.run { DYForwardWebModel.cachedNative.prewarm(scope: scope) }
         guard now.timeIntervalSince(lastRead) >= (DYNativeChat.enabled ? 20 : interval) else { return }
         let out: DYConversationSync.Outcome
         let t0 = Date()

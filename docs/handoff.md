@@ -40,6 +40,25 @@ python3 scripts/package_unsigned.py build/dd/Build/Products/Release-iphoneos/Dou
 
 签名安装：用爱思助手或全能签签名。**用同一个证书、同一个签名工具覆盖安装，才能保住登录。**
 
+### 传到手机上的全能签（Wi-Fi，不用数据线）
+
+1. 手机和 Mac 连同一个 Wi-Fi（或 Mac 连手机热点）。
+2. 手机打开全能签 → 「无线传输」，打开开关，页面显示「服务运行中」和地址，例如 `http://192.168.1.173:8080/`（IP 每次可能不同，以手机上显示的为准）。
+3. Mac 上（项目目录里）运行，地址换成手机上显示的，IPA 换成刚打包出来的那个：
+
+   ```sh
+   python3 scripts/send_ipa_wifi.py http://192.168.1.173:8080 /Volumes/Xcode/IPA/DouDuo-2.2.0.1-build161-unsigned.ipa
+   ```
+
+   显示 `完成: {"path": "...ipa", "ok": true}` 就传好了。24MB 左右几秒到十几秒。
+4. 手机上全能签 → 「下载」里就有这个 IPA → 签名安装（同一个证书覆盖安装）。
+5. 传完把「无线传输」开关关掉：不关的话服务一直开着，同一 Wi-Fi 里谁都能访问。
+
+- 脚本走的是全能签网页版自己的上传接口（`/api/upload/init` → 2MB 分块 `/api/upload/chunk` → `/api/upload/complete`），
+  只用 Python 标准库。也可以直接在 Mac 浏览器打开那个地址，把 IPA 拖进网页上传，效果一样。
+- 连不上时先在 Mac 上 `curl http://<地址>/api/auth/status`：应返回 `"ok":true`。没反应就是不在同一网络，或全能签退到后台太久服务被停了。
+- 如果全能签设置了访问密码，返回里 `required` 是 true，脚本没处理登录，改用浏览器上传。
+
 ### 也可以用 Xcode 直接装到手机
 打开 `DouDuo.xcodeproj`，在 Signing 里选自己的 Apple ID，连上手机运行。
 免费 Apple ID 可能要求改应用 ID（`me.rrmm.douduo`）。改了之后系统会当成另一个 App，原来的登录和设置不会带过去。

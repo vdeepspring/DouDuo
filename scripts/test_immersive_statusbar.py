@@ -36,7 +36,8 @@ assert "!DYPlaybackVisibility.shared.paused" in re.search(r"private var statusBa
 assert "private var chromeHidden: Bool { immersed && !DYPlaybackVisibility.shared.paused }" in feed
 # 自改：沉浸改用 dyImmersiveVideo（弹幕照常、不锁声音），不再借用 duoCleanScreen；同样按 immersed，不按 chromeHidden
 assert ".environment(\\.dyImmersiveVideo, immersed)" in feed, "播放器沉浸画面仍按沉浸开关，暂停不重绑画中画音频"
-m = re.search(r"DYRailCapsule\(slots: railSlots\(fg\).*?\n(.*?)moreMenu\(fg\)", feed, re.S)
+# 自改：「更多」圆钮已并进胶囊（railSlots 带 forward），退出沉浸键接在胶囊后面
+m = re.search(r"DYRailCapsule\(slots: railSlots\(fg, forward: forward\).*?\n(.*?)\.themeShadow\(\.mediaLabel\)", feed, re.S)
 assert m and ".opacity(chromeHidden ? 0 : 1)" in m.group(1) and "if immersed {" in m.group(1) and "DYImmersiveExitButton" in m.group(1), \
     "侧栏按 chromeHidden 显示，「更多」位按 immersed 换成退出沉浸"
 assert "info(fg).opacity(chromeHidden ? 0 : 1)" in feed and "if !chromeHidden, !chromeMode.hidesInfo" in feed

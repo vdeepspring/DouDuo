@@ -3507,10 +3507,12 @@ struct DYForwardScreen: View {
         }
         result.append(.init(id: "copy", title: "复制链接", symbol: "link"))
         if DouyinBridge.primary != nil { result.append(.init(id: "shortlink", title: shortLinking ? "生成中…" : "复制短链", symbol: "link.badge.plus")) }
-        if usesClassicLayout { result.append(.init(id: "download", title: saving ? "保存中…" : "下载", symbol: "arrow.down.to.line")) }
+        // 自改（小红书式操作行）：所有界面都给「下载」，原来只有经典界面有
+        result.append(.init(id: "download", title: saving ? "保存中…" : "下载", symbol: "arrow.down.to.line"))
         result.append(.init(id: "other", title: "其他分享", symbol: "square.and.arrow.up"))
-        if model.loginRequired { result.append(.init(id: "login", title: "登录抖音", symbol: "person.crop.circle")) }
-        else if !model.loading && model.contacts.isEmpty { result.append(.init(id: "retry", title: "重新加载", symbol: "arrow.clockwise")) }
+        // 非经典界面：朋友那一行自己有「登录」按钮，操作行里不再重复一个（自改）
+        if model.loginRequired { if usesClassicLayout { result.append(.init(id: "login", title: "登录抖音", symbol: "person.crop.circle")) } }
+        else if accountPrepared && !model.loading && model.contacts.isEmpty { result.append(.init(id: "retry", title: "重新加载", symbol: "arrow.clockwise")) }
         return result
     }
     private var visibleContacts: [DYForwardContact] {
@@ -3530,20 +3532,31 @@ struct DYForwardScreen: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
     private var upstreamPanel: some View {
+        // 小红书式：面板横跨整屏（连系统侧栏那一列也盖住），不只占画面区
         GeometryReader { geo in
             ZStack {
-                theme.media.strongScrim.color(for: scheme).opacity(0.24).ignoresSafeArea()
-                    .onTapGesture { dismiss() }
+                // 自改：遮罩只淡入淡出，面板自己从底下滑上来（不再跟着系统全屏弹层整块滑，那样遮罩像一层黑卡片划过）
+                theme.media.strongScrim.color(for: scheme).opacity(slidIn ? 0.24 : 0).ignoresSafeArea()
+                    .onTapGesture { close() }
                 DYNativeForwardPanel(contacts: accountPrepared ? model.contacts : [], loading: !accountPrepared || model.loading || model.sending,
-                                     status: accountPrepared ? (model.sendIssue ?? (selected != nil && !model.sending ? "" : model.message)) : "正在恢复朋友缓存…", actions: accountPrepared ? actions : [],
+                                     status: accountPrepared ? (model.sendIssue ?? (selected != nil && !model.sending ? "" : saveMessage ?? model.message)) : "正在恢复朋友缓存…",
+                                     // 自改：操作行一打开就给全（复制 / 下载 / 其他分享都不依赖账号）。原来等账号准备好才塞进来，
+                                     // 面板滑到一半突然长高一截，看着像「卡一下才完整弹出来」
+                                     actions: actions,
                                      onContact: selectRecipient,
-                                     onAction: perform, onClose: { dismiss() },
+                                     onAction: perform, onClose: { close() },
                                      selectedID: nil, composer: nil, onMore: nil,
                                      contactOverride: webPicker ? pickerRow(avatar: 60) : nil)
-                    .frame(width: max(0, min(560, geo.size.width - 32)))
+                    // 自改（小红书式）：贴底的分享面板，左右只留一点边，不再是屏幕正中的卡片
+                    .frame(width: max(0, min(640, geo.size.width - 16)))
+                    .padding(.bottom, 8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .offset(y: slidIn ? 0 : geo.size.height)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        // 小红书式：从屏幕最底下出来（盖住进度条和底部安全区），只留 8pt 边
+        .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
     }
     var body: some View {
         Group {
@@ -3621,7 +3634,23 @@ struct DYForwardScreen: View {
         .sheet(isPresented: $showLogin, onDismiss: { Task { await restorePeople() } }) { DYForwardOfficialScreen(item: item) }
         .sheet(isPresented: $showOtherApps) { DYForwardSystemShare(url: item.webURL) }
         .task(id: onlineActionsAllowed) { if onlineActionsAllowed { await restorePeople() } }
+        .onChange(of: model.loginRequired) { _, need in if need { loginSeen = true } }
+        .onChange(of: model.pickerReady) { _, ready in
+            if ready { DYLiveModel.log("DDFWDTIME pickerReady=\(Int((CACurrentMediaTime() - openedAt) * 1000))ms") }
+        }
         .onAppear {
+            DYForwardTiming.mark("appear")
+            if usesClassicLayout {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { attachWeb() }
+            } else {
+                // 自改：分享面板不暂停视频（小红书式，视频在后面接着放；面板里的网页视频已强制静音不播）。
+                // 原来暂停要停用音频会话，真机卡主线程约 1 秒。建网页也会卡主线程，等面板真的落定再建
+                withAnimation(.spring(duration: 0.35, bounce: 0.08), completionCriteria: .logicallyComplete) { slidIn = true } completion: {
+                    guard panelVisible, slidIn else { return }   // 没落定就被关了：不再建网页
+                    DispatchQueue.main.async { attachWeb() }
+                }
+            }
+            openedAt = CACurrentMediaTime()
             panelVisible = true
             model.pickStatus = ""
             let work = item.webURL.lastPathComponent
@@ -3629,19 +3658,20 @@ struct DYForwardScreen: View {
                 guard let receipt = DYForwardReceipt(state: "sent", source: "callback", contact: contact,
                                                      workID: work, accountScope: model.accountScope) else { return }
                 shareCompleted?(receipt)
-                if panelVisible { dismiss() }
+                if panelVisible { close() }
             }
-            if !usesClassicLayout && !fromOfflineLibrary { DDPlayback.shared.pauseAll(reason: .cover) }
         }
         .onDisappear {
             panelVisible = false
             if onlineActionsAllowed { model.cancelPreparation() }
-            if !usesClassicLayout && !fromOfflineLibrary { DDPlayback.shared.releaseCover() }
         }
     }
     private var webPicker: Bool { onlineActionsAllowed && (!model.layoutFixture || DYForwardWebModel.pickerFixture) }
     private func pickerRow(avatar: CGFloat) -> AnyView {
-        let height = avatar + 8 + 42
+        // 没登录时朋友那一行没东西可放：收成一条提示 + 登录按钮，不再空出一大块（自改）
+        // 网页接上时会先把 loginRequired 清掉再重新判断，中间会闪一下「正在加载朋友」：本次打开见过没登录就一直按没登录显示
+        let needsLogin = model.loginRequired || loginSeen
+        let height = needsLogin && !model.pickerReady ? 64 : avatar + 8 + 42
         return AnyView(VStack(alignment: .leading, spacing: WuWeiDesign.Spacing.sm) {
             if model.pickerReady {
                 HStack(spacing: WuWeiDesign.Spacing.sm) {
@@ -3671,7 +3701,8 @@ struct DYForwardScreen: View {
                 }
             }
             ZStack(alignment: .topLeading) {
-                if accountPrepared {
+                // 自改：等面板弹出动画走完再建 / 接网页，建 WKWebView 会卡主线程，放在弹出时会让面板晚一两秒才出来
+                if accountPrepared && webAllowed {
                     DYForwardWebContainer(model: model, url: item.webURL)
                         .id(model.accountScope)
                         .frame(height: 640)
@@ -3687,10 +3718,34 @@ struct DYForwardScreen: View {
                         .frame(maxWidth: .infinity, minHeight: height)
                         .allowsHitTesting(false)
                 }
-                if !model.pickerReady {
+                if !model.pickerReady && needsLogin {
+                    HStack(spacing: WuWeiDesign.Spacing.md) {
+                        Text("登录抖音后可私信给朋友")
+                            .font(.subheadline)
+                            .foregroundStyle(.themeTextSecondary)
+                        Spacer(minLength: 0)
+                        Button("登录") { showLogin = true }
+                            .font(.subheadline.weight(.semibold))
+                            .buttonStyle(.borderedProminent)
+                            .buttonBorderShape(.capsule)
+                            .tint(theme.status.danger.color(for: scheme))
+                            .accessibilityIdentifier("douyin.forward.login")
+                    }
+                    .padding(.horizontal, WuWeiDesign.Spacing.lg)
+                    .frame(maxWidth: .infinity, minHeight: height)
+                } else if !model.pickerReady && !model.contacts.isEmpty {
+                    // 自改：官网朋友行要先打开这条作品的网页、等分享组件出来（真机 2～3 秒）。
+                    // 这段时间先用本地缓存的朋友头像顶上（同样的尺寸和间距），网页好了再换成可点发送的那一行，
+                    // 看起来是一打开就有头像。缓存头像还不能发送：点了只提示稍等，不假装发出去。
+                    DYForwardCachedRow(contacts: Array(model.contacts.prefix(12)), avatar: avatar) { _ in
+                        model.pickStatus = "正在连上抖音，马上就能发送…"
+                    }
+                    .frame(maxWidth: .infinity, minHeight: height, alignment: .topLeading)
+                    .transition(.opacity)
+                } else if !model.pickerReady {
                     HStack(spacing: WuWeiDesign.Spacing.sm) {
-                        if !model.loginRequired { ProgressView() }
-                        Text(model.loginRequired ? "登录抖音后显示可转发的朋友" : "正在加载朋友…")
+                        ProgressView()
+                        Text("正在加载朋友…")
                             .font(.subheadline)
                             .foregroundStyle(.themeTextSecondary)
                     }
@@ -3728,7 +3783,7 @@ struct DYForwardScreen: View {
                 if let receipt = await model.send(to: selected, itemURL: item.webURL, note: shareNote) {
                     shareCompleted?(receipt)
                     shareNote = ""
-                    if panelVisible { dismiss() }
+                    if panelVisible { close() }
                 }
             }
         })
@@ -3744,6 +3799,26 @@ struct DYForwardScreen: View {
         await DYMessageCache.shared.prepare()
         model.restorePeople(scope: DYMessageCache.shared.accountScope)
         accountPrepared = true
+        // 诊断（自改）：打开分享到账号就绪、到官网朋友行可点各用了多久，真机日志里看慢在哪一步
+        DYLiveModel.log("DDFWDTIME prepared=\(Int((CACurrentMediaTime() - openedAt) * 1000))ms cached=\(model.contacts.count) warm=\(model.retainedWeb != nil)")
+    }
+    @State private var openedAt = CACurrentMediaTime()
+    @State private var webAllowed = false
+    @State private var slidIn = false
+    @State private var loginSeen = false
+    private func attachWeb() {
+        guard panelVisible, !webAllowed else { return }
+        webAllowed = true
+        DispatchQueue.main.async { DYForwardTiming.mark("webAttached") }
+    }
+    /// 关面板（自改）：非经典界面先自己做退场（面板滑下、遮罩淡出），再无动画地撤掉全屏弹层
+    private func close() {
+        guard !usesClassicLayout else { dismiss(); return }
+        withAnimation(.easeIn(duration: 0.22)) { slidIn = false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) { dismiss() }
+        }
     }
     private func perform(_ action: String) {
         guard !onlineActionsAllowed || !model.sending else { return }
@@ -3781,6 +3856,46 @@ struct DYForwardScreen: View {
         case "retry": model.web?.reload()
         default: break
         }
+    }
+}
+
+/// 分享面板里官网朋友行没就绪前的占位：本地缓存的朋友头像，尺寸 / 间距和官网那一行（pickerStyle）一致，
+/// 就绪后原位换成官网那行，不跳。
+private struct DYForwardCachedRow: View {
+    let contacts: [DYForwardContact]
+    let avatar: CGFloat
+    let onTap: (DYForwardContact) -> Void
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(alignment: .top, spacing: 8) {
+                ForEach(contacts) { contact in
+                    Button { onTap(contact) } label: {
+                        VStack(spacing: 8) {
+                            CachedAsyncImage(url: contact.avatar.flatMap(URL.init(string:))) { $0.resizable().scaledToFill() }
+                                placeholder: {
+                                    Circle().fill(Color(uiColor: .tertiarySystemFill))
+                                        .overlay { Image(systemName: contact.kind == 2 ? "person.2.fill" : "person.fill").foregroundStyle(.themeTextSecondary) }
+                                }
+                                .frame(width: avatar, height: avatar)
+                                .clipShape(Circle())
+                            Text(contact.name)
+                                .font(.subheadline)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.center)
+                                .foregroundStyle(.themeTextPrimary)
+                                .frame(width: 84)
+                        }
+                        .frame(width: 84)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(contact.name)，正在连接，稍后可发送")
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+        .scrollDisabled(true)
+        .accessibilityIdentifier("douyin.forward.cachedRow")
     }
 }
 
@@ -3876,6 +3991,21 @@ struct DYForwardOfficialScreen: View {
             loading = false; message = "合成布局测试（不会发送消息）"
         }
         #endif
+    }
+
+    /// 预热（自改）：登录后空闲时先把分享用的网页建好、起好网页进程（只加载空白页，不打开抖音页面、不联网），
+    /// 第一次点分享时就不用在弹面板的时候现建 WKWebView。
+    func prewarm(scope: String) {
+        guard !scope.isEmpty, !layoutFixture, !sending, retainedWeb == nil else { return }
+        if accountScope != scope {
+            stop(); web?.navigationDelegate = nil; web = nil
+            navigationGeneration = UUID(); accountScope = scope
+            readyForSend = false; bridgeFailed = false; sending = false; lastRemoteRefresh = nil; expectedID = ""
+        }
+        let w = DYForwardWebContainer.makeWeb(for: self)
+        w.loadHTMLString("<html></html>", baseURL: nil)
+        retainedWeb = w
+        DYLiveModel.log("DDFWDTIME prewarmed")
     }
 
     func restorePeople(scope: String) {
@@ -4661,6 +4791,24 @@ private struct DYForwardWebContainer: UIViewRepresentable {
             }
             return existing
         }
+        let web = Self.makeWeb(for: model)
+        web.navigationDelegate = model; web.uiDelegate = model; model.web = web
+        model.expectedID = url.lastPathComponent
+        #if DEBUG && targetEnvironment(simulator)
+        if DYForwardWebModel.pickerFixture, let path = Bundle.main.path(forResource: "dd-picker-fixture", ofType: "html") ?? ProcessInfo.processInfo.environment["DOUDUO_PICKER_FIXTURE_FILE"],
+           let html = try? String(contentsOfFile: path, encoding: .utf8) {
+            web.loadHTMLString(html, baseURL: url)
+            model.retainedWeb = web
+            return web
+        }
+        #endif
+        web.load(URLRequest(url: url))
+        model.retainedWeb = web
+        return web
+    }
+
+    /// 建好配置齐全的官网分享网页（不接代理、不加载）。分享面板第一次打开时用，也给预热用（自改）
+    static func makeWeb(for model: DYForwardWebModel) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         config.allowsInlineMediaPlayback = true
@@ -4691,21 +4839,9 @@ private struct DYForwardWebContainer: UIViewRepresentable {
         web.scrollView.isScrollEnabled = false
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.customUserAgent = DouyinWeb.userAgent
-        web.navigationDelegate = model; web.uiDelegate = model; model.web = web
-        model.expectedID = url.lastPathComponent
         #if DEBUG
         web.isInspectable = true
         #endif
-        #if DEBUG && targetEnvironment(simulator)
-        if DYForwardWebModel.pickerFixture, let path = Bundle.main.path(forResource: "dd-picker-fixture", ofType: "html") ?? ProcessInfo.processInfo.environment["DOUDUO_PICKER_FIXTURE_FILE"],
-           let html = try? String(contentsOfFile: path, encoding: .utf8) {
-            web.loadHTMLString(html, baseURL: url)
-            model.retainedWeb = web
-            return web
-        }
-        #endif
-        web.load(URLRequest(url: url))
-        model.retainedWeb = web
         return web
     }
     func updateUIView(_ uiView: WKWebView, context: Context) {
@@ -4822,13 +4958,36 @@ struct DYForwardPresentation: ViewModifier {
     var fromOfflineLibrary = false
     var onVisibilityChanged: ((Bool) -> Void)? = nil
     @State private var showing = false
+    @AppStorage(DDChromeMode.key) private var mode = DDChromeMode.classic.rawValue
     func body(content: Content) -> some View {
-        content.environment(\.dyForwardAction, { showing = true })
+        content.environment(\.dyForwardAction, {
+            DYForwardTiming.mark("present")
+            // 自改：非经典界面不用系统全屏弹层的上滑动画（它会把半透明遮罩也整块推上来），进场动画由面板自己做
+            var t = Transaction(); t.disablesAnimations = mode != DDChromeMode.duoClassic.rawValue
+            withTransaction(t) { showing = true }
+        })
             .onChange(of: showing) { _, visible in onVisibilityChanged?(visible) }
             .fullScreenCover(isPresented: $showing) {
                 DYForwardScreen(item: item, fromOfflineLibrary: fromOfflineLibrary).presentationBackground(.clear)
             }
     }
+}
+
+/// 诊断（自改）：点分享到面板出现 / 各阶段耗时（DDFWDTIME）
+@MainActor enum DYForwardTiming {
+    static var tapAt: CFTimeInterval = 0
+    static func tapped() { tapAt = CACurrentMediaTime(); DYLiveModel.log("DDFWDTIME tap") }
+    static func mark(_ what: String) {
+        guard tapAt > 0 else { return }
+        DYLiveModel.log("DDFWDTIME \(what)=\(Int((CACurrentMediaTime() - tapAt) * 1000))ms")
+    }
+}
+
+/// 在 DYForwardPresentation 里面读出「打开转发」动作（自改：右侧胶囊的「分享」格要用）
+struct DYForwardActionReader<Content: View>: View {
+    @Environment(\.dyForwardAction) private var forward
+    @ViewBuilder let content: (_ forward: (() -> Void)?) -> Content
+    var body: some View { content(forward) }
 }
 
 struct DYForwardMenu: View {

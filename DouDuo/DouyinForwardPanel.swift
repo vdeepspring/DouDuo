@@ -274,27 +274,43 @@ struct DYUpstreamNativeForwardPanel: View {
                 Divider().padding(.vertical, 16)
                 composer.padding(.horizontal, inset)
             } else if !actions.isEmpty {
+                // 自改（小红书式）：朋友一行、操作一行，中间细分隔线
+                Divider().padding(.top, inset)
                 actionRow
-                    .padding(.top, inset * 2)
+                    .padding(.top, inset)
             }
         }
         .padding(.bottom, inset * 2)
         .foregroundStyle(.themeTextPrimary)
+        // 自改（小红书式）：面板贴着屏幕底边，底下两个角各自跟屏幕那个角同心（屏幕圆角 − 8pt 边距）。
+        // Duo 外屏四个角不一样：靠铰链的左边两个角只有 8pt，右边 59pt（模拟器设备描述 cornerRadiusLL/LR）。
+        // 所以左下几乎是直角（最少给 12pt），右下是大圆角；上面两个角离屏幕角远，固定 32
         .background(
             Color(uiColor: .secondarySystemBackground),
-            in: RoundedRectangle(cornerRadius: inset * 2, style: .continuous)
+            in: ConcentricRectangle(uniformTopCorners: .fixed(inset * 2),
+                                    bottomLeadingCorner: .concentric(minimum: .fixed(12)),
+                                    bottomTrailingCorner: .concentric(minimum: .fixed(12)))
         )
         .themeShadow(.floatingPanel)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("douyin.forward.panel")
     }
 
+    /// 自改（小红书式）：关闭在左、「分享至」居中
     private var header: some View {
-        HStack(spacing: WuWeiDesign.Spacing.md) {
-            Text("分享给")
+        ZStack {
+            Text("分享至")
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 0)
+                .frame(maxWidth: .infinity)
+            HStack { closeButton; Spacer(minLength: 0) }
+        }
+        .padding(.horizontal, WuWeiDesign.Spacing.sm)
+        .padding(.top, WuWeiDesign.Spacing.sm)
+        .padding(.bottom, inset)
+    }
+
+    private var closeButton: some View {
             Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(.body.weight(.semibold))
@@ -306,11 +322,6 @@ struct DYUpstreamNativeForwardPanel: View {
             .buttonStyle(.plain)
             .accessibilityLabel("关闭转发面板")
             .accessibilityIdentifier("douyin.forward.close")
-        }
-        .padding(.leading, inset)
-        .padding(.trailing, WuWeiDesign.Spacing.sm)
-        .padding(.top, WuWeiDesign.Spacing.sm)
-        .padding(.bottom, inset)
     }
 
     private var contactRow: some View {
@@ -408,33 +419,48 @@ struct DYUpstreamNativeForwardPanel: View {
         return loading ? "正在加载分享联系人…" : "暂无可分享的联系人"
     }
 
+    /// 自改（小红书式）：操作按钮小一号（52pt），不超过 5 个时整行均分、不用横滑也不会切掉最后一个
+    private let actionSize: CGFloat = 52
+
+    @ViewBuilder
     private var actionRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: WuWeiDesign.Spacing.sm) {
+        if actions.count <= 5 {
+            HStack(alignment: .top, spacing: 0) {
                 ForEach(actions) { action in
-                    Button { onAction(action.id) } label: {
-                        VStack(spacing: WuWeiDesign.Spacing.md) {
-                            Image(systemName: action.symbol)
-                                .font(.title2.weight(.semibold))
-                                .frame(width: avatarSize, height: avatarSize)
-                                .background(Color(uiColor: .systemBackground), in: Circle())
-                                .accessibilityHidden(true)
-                            Text(action.title)
-                                .font(.subheadline)
-                                .multilineTextAlignment(.center)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .frame(width: itemWidth)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(action.title)
-                    .accessibilityIdentifier("douyin.forward.action.\(action.id)")
+                    actionButton(action).frame(maxWidth: .infinity)
                 }
             }
-            .padding(.horizontal, inset)
+            .padding(.horizontal, WuWeiDesign.Spacing.sm)
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: WuWeiDesign.Spacing.sm) {
+                    ForEach(actions) { action in actionButton(action).frame(width: itemWidth) }
+                }
+                .padding(.horizontal, inset)
+            }
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func actionButton(_ action: DYForwardPanelAction) -> some View {
+        Button { onAction(action.id) } label: {
+            VStack(spacing: WuWeiDesign.Spacing.sm) {
+                Image(systemName: action.symbol)
+                    .font(.title3.weight(.regular))
+                    .frame(width: actionSize, height: actionSize)
+                    .background(Color(uiColor: .tertiarySystemFill), in: Circle())
+                    .accessibilityHidden(true)
+                Text(action.title)
+                    .font(.footnote)
+                    .foregroundStyle(.themeTextSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(action.title)
+        .accessibilityIdentifier("douyin.forward.action.\(action.id)")
     }
 }
 

@@ -193,7 +193,8 @@ struct DYSettingsScreen: View {
 
                 Section {
                     NavigationLink { FCFeedbackScreen() } label: {
-                        DDSettingRow(icon: "exclamationmark.bubble.fill", tint: .orange, title: "问题反馈", subtitle: "遇到 Bug 或有建议，告诉开发者") { EmptyView() }
+                        // 自改：说清楚这里是发给原作者的服务器（oneduo.app），自改版的问题用下面的「导出日志」
+                        DDSettingRow(icon: "exclamationmark.bubble.fill", tint: .orange, title: "问题反馈", subtitle: "发给原作者（oneduo.app），自改版的问题请用「导出日志」") { EmptyView() }
                     }
                     .accessibilityIdentifier("settings.feedback")
                     NavigationLink { FCMyFeedbackScreen() } label: {
@@ -208,6 +209,12 @@ struct DYSettingsScreen: View {
                         }
                     }
                     .accessibilityIdentifier("settings.myFeedback")
+                    // 自改：把操作日志（Documents/ddlog.txt）用系统分享导出，隔空投送到电脑上排查自改版的问题
+                    ShareLink(item: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("ddlog.txt")) {
+                        DDSettingRow(icon: "square.and.arrow.up.fill", tint: .gray, title: "导出日志",
+                                     subtitle: "隔空投送到电脑，给自改版排查问题用") { EmptyView() }
+                    }
+                    .accessibilityIdentifier("settings.exportLog")
                 } header: { Text("反馈") }
 
                 Section {

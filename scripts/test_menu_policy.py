@@ -109,27 +109,74 @@ class MenuPolicyTests(unittest.TestCase):
         self.assertIn("func dismissPreviewOverlays()", room)
 
     def test_top_bar_icons_and_hit_targets(self):
-        top = block(UPSTREAM_ROOT, "private func topBarRow")
-        self.assertIn("ForEach(DYTab.allCases", top)
-        tabs = block(FEED, "enum DYTab:")
-        for title in ("关注", "推荐", "直播"):
-            self.assertIn('"' + title + '"', tabs)
-        self.assertIn('Text("信息")', top)
-        self.assertIn("showMessages = true", top)
-        self.assertNotIn("myUser?.name", top)
-        self.assertNotIn("showName", top)
-        self.assertIn("noticeUnread > 0", top)
+        tabsRow = block(UPSTREAM_ROOT, "private func topBarRow")
+        self.assertIn("ForEach(DYTab.allCases", tabsRow)
+        # 自改：「信息」和头像从顶栏挪到右侧竖栏（DYRailAccountCapsule，点赞胶囊上面），顶栏只剩页签
+        self.assertNotIn('showMessages = true', tabsRow)
+        self.assertNotIn('showMine = true', tabsRow)
+        self.assertIn("max(topNudge, DYDuoMetrics.windowRightInset)", UPSTREAM_ROOT)
+        self.assertIn("openMessages: { showMessages = true }, openMine: { showMine = true }", UPSTREAM_ROOT)
+        self.assertIn("noticeUnread > 0", UPSTREAM_ROOT)
+        rail = (ROOT / "DouDuo/DYRailCapsule.swift").read_text()
+        top = rail[rail.index("struct DYRailAccountCapsule"):rail.index("struct DYRailCapsule: View")]
+        self.assertIn('"douyin.messages.rail"', top)
+        self.assertIn('"douyin.mine.rail"', top)
+        self.assertIn("account.unread", top)
+        self.assertIn("DYRailAccountCapsule(account: railAccount)", UPSTREAM_PAGE)
         self.assertIn("theme.status.danger", top)
-        self.assertEqual(top.count(".frame(minWidth: 44, minHeight: 44)"), 2)
+        # 头像在上、信息在下
+        self.assertLess(top.index('"douyin.mine.rail"'), top.index('"douyin.messages.rail"'))
+
+    def test_xhs_style_share_and_comments(self):
+        """自改（小红书式）：分享面板贴底、关闭在左「分享至」居中、所有界面有下载；评论区竖屏视频也缩到上方、实底、标题靠左。"""
+        panel = (ROOT / "DouDuo/DouyinForwardPanel.swift").read_text()
+        self.assertIn('Text("分享至")', panel)
+        self.assertIn("HStack { closeButton; Spacer(minLength: 0) }", panel)
+        msgs = (ROOT / "DouDuo/DouyinMessages.swift").read_text()
+        self.assertIn(".frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)", msgs)
+        self.assertIn('result.append(.init(id: "download", title: saving ? "保存中…" : "下载", symbol: "arrow.down.to.line"))\n', msgs)
+        duo = (ROOT / "DouDuo/DouyinDuoLayout.swift").read_text()
+        self.assertIn("aweme.videoAspect.isFinite && aweme.videoAspect > 0", duo)
+        self.assertIn("opaque: true, onClose: onClose", duo)
+        self.assertIn('"共 \\(DYFormat.count(total)) 条评论"', FEED)
+        self.assertIn('"留下你的想法吧"', FEED)
+        # 官网朋友行没就绪前，先用缓存头像顶上（不假装能发送）
+        self.assertIn("DYForwardCachedRow(contacts: Array(model.contacts.prefix(12)), avatar: avatar)", msgs)
+        self.assertIn('model.pickStatus = "正在连上抖音，马上就能发送…"', msgs)
+        self.assertIn("DDFWDTIME pickerReady=", msgs)
+        # 面板先弹出来再建网页；登录后空闲时预热分享网页
+        self.assertIn("if accountPrepared && webAllowed {", msgs)
+        self.assertIn("func prewarm(scope: String)", msgs)
+        # 进出场：不用系统全屏弹层的上滑（会把遮罩整块推上来），遮罩淡入淡出、面板自己滑
+        self.assertIn("withTransaction(t) { showing = true }", msgs)
+        self.assertIn(".opacity(slidIn ? 0.24 : 0)", msgs)
+        self.assertIn(".offset(y: slidIn ? 0 : geo.size.height)", msgs)
+        # 操作行一打开就给全，不等账号准备好（否则面板滑到一半长高，像卡一下）；建网页等动画落定
+        self.assertNotIn("accountPrepared ? actions : []", msgs)
+        self.assertIn("DispatchQueue.main.async { attachWeb() }", msgs)
+        self.assertIn("withTransaction(t) { dismiss() }", msgs)
+        sync = (ROOT / "DouDuo/DYConversationSync.swift").read_text()
+        self.assertIn("DYForwardWebModel.cachedNative.prewarm(scope: scope)", sync)
 
     def test_current_item_menu(self):
         menu = block(UPSTREAM_PAGE, "private func moreMenu")
         quick = block(menu, "ControlGroup")
-        self.assertIn("DYForwardMenu(item: item, bridge: bridge, foreground: fg)", quick)
+        # 自改：转发单独成胶囊里的「分享」格，「更多」也是胶囊里的一格；收藏、搜索收进「更多」
+        self.assertNotIn("DYForwardMenu", quick)
+        slots = block(UPSTREAM_PAGE, "private func railSlots")
+        self.assertIn('DYRailSlot(id: "douyin.share", icon: "arrowshape.turn.up.right"', slots)
+        self.assertIn('DYRailSlot.menu(id: "douyin.more", icon: "ellipsis"', slots)
+        self.assertNotIn('"douyin.collect"', slots)
+        self.assertNotIn("onSearch", slots)
+        self.assertIn("forward?()", slots)
+        self.assertIn("DYCopyVideoLink.copy(item)", slots)
+        self.assertNotIn("moreMenu(fg)", UPSTREAM_PAGE)
+        self.assertIn('"douyin.collect"', quick)
+        self.assertIn('"douyin.search"', quick)
         self.assertIn('"下载"', quick)
         self.assertNotIn("ShareLink", menu)
         self.assertNotIn("danmaku", quick.lower())
-        self.assertLess(quick.index("DYForwardMenu"), quick.index('"不感兴趣"'))
+        self.assertLess(quick.index('"douyin.collect"'), quick.index('"不感兴趣"'))
         self.assertLess(quick.index('"不感兴趣"'), quick.index('"下载"'))
         self.assertNotIn("role: .destructive", quick)
         self.assertEqual(menu.count('"不感兴趣"'), 1)

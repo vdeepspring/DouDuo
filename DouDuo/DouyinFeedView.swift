@@ -1929,6 +1929,10 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             layoutRoot
                 .ignoresSafeArea(edges: [.top, .horizontal])
                 .environment(\.dyRootRailTab, (railMode && tab != .live) ? tab : nil)
+                // 自改：默认模式的「信息」和头像放进视频页右侧竖栏（点赞胶囊上面）
+                .environment(\.dyRailAccount, railMode || tab == .live ? nil : DYRailAccount(
+                    avatar: myUser?.avatar.flatMap(URL.init(string:)), unread: noticeUnread > 0,
+                    openMessages: { showMessages = true }, openMine: { showMine = true }))
             if !railMode, !(tab == .live && (live.clean || live.entered)), !commentsOpen, !immersiveOn {
                 VStack(spacing: 6) {
                     topBar
@@ -2474,6 +2478,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     /// 顶部一排：左菜单，中间 关注/推荐/直播，右边 搜索 / 我的
     /// 顶栏：只留「关注 / 推荐 / 直播」三个纯文字页签，不用胶囊，与状态栏时间/信号同一行。
     /// 自适应仅收紧间距；消息与头像入口始终保留最小触摸区。
+    /// 自改：顶栏只剩关注 / 推荐 / 直播；「信息」和头像挪到右侧竖栏（DYRailAccountCapsule，在点赞那颗胶囊上面）
     private var topBar: some View {
         ViewThatFits(in: .horizontal) {
             topBarRow(spacing: topNudge > 0 ? 5 : 14, hPad: 16)
@@ -2485,8 +2490,9 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
         .frame(maxWidth: .infinity, alignment: .center)
         // 整行可点区域随内容高度撑开，避免点在文字上方的极窄条带时落空
         .frame(minHeight: 54)
-        // 合屏避让：用右侧内缩把居中点推左（small move），绝不把左边的「关注」推出屏幕
-        .padding(.trailing, topNudge)
+        // 合屏避让：用右侧内缩把居中点推左（small move），绝不把左边的「关注」推出屏幕。
+        // 自改：页签在画面区居中，不把系统侧栏（时间 / 前摄那一列）算进去；评论栏打开时顶栏只占视频那块，照旧
+        .padding(.trailing, topBarWidth == nil ? max(topNudge, DYDuoMetrics.windowRightInset) : topNudge)
         // 外屏（compact）状态区更深：外屏时间约 85pt，内屏（regular）约 39pt
         // 注意用 size class 判断，不能用容器宽度——评论栏打开时视频区会变窄。
         .padding(.top, hSize == .regular ? 23 : 76)
@@ -2516,58 +2522,10 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                 .accessibilityIdentifier("douyin.channel.\(t == .follow ? "follow" : t == .recommend ? "recommend" : "live")")
                 .accessibilityValue(t == .recommend && refreshing ? "正在刷新" : tab == t ? "已选择" : "")
             }
-            // 「信息」：带字的入口，跟 tab 同款字体；未读红点独立显示
-            Button { showMessages = true } label: {
-                // 跟左边页签同一结构（文字 + 3pt 下划线位，这里不显示）：页签文字被下划线顶高了 3pt，
-                // 「信息」只有文字就会比「直播」低一截
-                VStack(spacing: 3) {
-                    Text("信息")
-                        .font(.headline.weight(.medium))
-                        .foregroundStyle(theme.media.onMedia.color(for: scheme).opacity(0.62))
-                        .lineLimit(1).fixedSize()
-                    Capsule().frame(width: 16, height: 3).opacity(0)
-                }
-                .padding(.horizontal, hPad)
-                .padding(.vertical, 14)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-                .overlay(alignment: .topTrailing) {
-                    if noticeUnread > 0 {
-                        Circle().fill(theme.status.danger.color(for: scheme))
-                            .frame(width: 7, height: 7)
-                            .offset(x: -(hPad - 2), y: 10)
-                            .allowsHitTesting(false)
-                    }
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("信息")
-            .accessibilityIdentifier("douyin.messages.top")
-
-            // 「我的」：独立按钮（不属于 tab 切换）
-            Button { showMine = true } label: {
-                HStack(spacing: 5) {
-                    CachedAsyncImage(url: myUser?.avatar.flatMap(URL.init(string:))) { img in
-                        img.resizable().scaledToFill()
-                    } placeholder: {
-                        Image(systemName: "person.crop.circle")
-                            .font(.system(size: 19))
-                            .foregroundStyle(theme.media.onMedia.color(for: scheme).opacity(0.62))
-                    }
-                    .frame(width: 22, height: 22)
-                    .clipShape(Circle())
-                }
-                .padding(.horizontal, max(hPad - 2, 4))
-                .padding(.vertical, 12)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("我的")
-            .accessibilityIdentifier("douyin.mine.top")
         }
         .fixedSize()
     }
+
 
     /// The selector and current video actions share the same outer-column geometry.
     /// Empty and live pages reserve the same slots, so changing modules never moves the selector.
@@ -4145,6 +4103,7 @@ private extension Double {
 }
 
 struct DYUpstreamVideoPage: View {
+    @Environment(\.dyRailAccount) private var railAccount
     @Environment(\.dyStandaloneBackIdentifier) private var backIdentifier
     @Environment(\.dyOfflineVideoPlayback) private var offlinePlayback
     private var usesOfflineFile: Bool { offlinePlayback?.inLibrary == true }
@@ -4479,28 +4438,46 @@ struct DYUpstreamVideoPage: View {
                 .accessibilityLabel("返回上一层")
                 .accessibilityIdentifier(backIdentifier)
             }
-            DYRailCapsule(slots: railSlots(fg), blocksTap: { boost.blocksTap }, boost: boost)
-                .opacity(immersed ? 0 : 1)
-                .allowsHitTesting(!immersed)
-                .accessibilityHidden(immersed)
+            if let railAccount, onBack == nil {
+                DYRailAccountCapsule(account: railAccount)
+                    .opacity(immersed ? 0 : 1)
+                    .allowsHitTesting(!immersed)
+                    .accessibilityHidden(immersed)
+            }
+            // 自改：原来胶囊下面单独的「更多」圆钮收进胶囊（替换搜索那一格），整列因此下移一个圆钮的高度
+            DYForwardActionReader { forward in
+                DYRailCapsule(slots: railSlots(fg, forward: forward), blocksTap: { boost.blocksTap }, boost: boost)
+            }
+            .opacity(immersed ? 0 : 1)
+            .allowsHitTesting(!immersed)
+            .accessibilityHidden(immersed)
             if immersed {
                 DYImmersiveExitButton(tint: fg) { withAnimation(.easeOut(duration: 0.2)) { immersive.on = false } }
-            } else {
-                moreMenu(fg)
             }
         }
         .themeShadow(.mediaLabel)
+        .modifier(DYForwardPresentation(item: item, fromOfflineLibrary: usesOfflineFile,
+                                        onVisibilityChanged: { shareCoversOfflineVideo = usesOfflineFile && $0 }))
     }
 
-    private func railSlots(_ fg: Color) -> [DYRailSlot] {
+    /// 自改：赞 / 评论 / 分享 / 更多 / 铺满。收藏和搜索收进「更多」；「更多」不再是胶囊下面单独的圆钮。
+    private func railSlots(_ fg: Color, forward: (() -> Void)?) -> [DYRailSlot] {
         var out = [
             DYRailSlot(id: "douyin.like", icon: liked ? "heart.fill" : "heart", text: DYFormat.count(item.stats.digg + (liked ? 1 : 0)),
                        tint: liked ? theme.status.danger.color(for: scheme) : fg, action: onLike),
             DYRailSlot(id: "douyin.comments", icon: "ellipsis.bubble", text: DYFormat.count(item.stats.comment), tint: fg, action: onComments),
-            DYRailSlot(id: "douyin.collect", icon: collected ? "star.fill" : "star", text: DYFormat.count(item.stats.collect + (collected ? 1 : 0)),
-                       tint: collected ? theme.status.warning.color(for: scheme) : fg, action: onCollect),
+            DYRailSlot(id: "douyin.share", icon: "arrowshape.turn.up.right", text: DYFormat.count(item.stats.share), tint: fg, label: "分享") {
+                // 离线库里的视频不能走在线转发，跟原来「更多」里一样退成复制链接
+                DYForwardTiming.tapped()
+                if offlinePlayback?.onlineActionsAllowed == false || forward == nil {
+                    DYCopyVideoLink.copy(item)
+                    onToast?("链接已复制")
+                } else {
+                    forward?()
+                }
+            },
+            DYRailSlot.menu(id: "douyin.more", icon: "ellipsis", tint: fg, label: "更多") { moreMenuItems(fg) },
         ]
-        if !chromeMode.usesRail { out.append(DYRailSlot(id: "douyin.search", icon: "magnifyingglass", tint: fg, action: onSearch)) }
         if item.images.isEmpty {
             out.append(DYRailSlot.fit(fill: autoFit, tint: fg) { autoFit.toggle(); onToast?(autoFit ? "铺满：开" : "完整画面") })
         }
@@ -4509,19 +4486,17 @@ struct DYUpstreamVideoPage: View {
 
     private func rateTitle(_ r: Double) -> String { r == 1 ? "正常速度" : String(format: "%g 倍速", r) }
 
-    /// 「更多」：转发 / 不感兴趣 / 下载 → 铺满宽度 / 倍速 / 静音 / 听书 / 自动连播 → 发弹幕 → 设置。
+    /// 「更多」（胶囊里的一格）：收藏 / 下载 / 搜索 / 不感兴趣 → 铺满宽度 / 倍速 / 静音 / 听书 / 自动连播 → 发弹幕 → 设置。
+    /// 转发不在这里，单独是胶囊里的「分享」。
     @ViewBuilder
-    private func moreMenu(_ fg: Color) -> some View {
-        Menu {
+    private func moreMenuItems(_ fg: Color) -> some View {
             ControlGroup {
-                if offlinePlayback?.onlineActionsAllowed == false {
-                    Button("复制链接", systemImage: "link") {
-                        DYCopyVideoLink.copy(item)
-                        onToast?("链接已复制")
-                    }
-                } else {
-                    DYForwardMenu(item: item, bridge: bridge, foreground: fg)
+                Button {
+                    onCollect()
+                } label: {
+                    Label(collected ? "已收藏" : "收藏", systemImage: collected ? "star.fill" : "star")
                 }
+                .accessibilityIdentifier("douyin.collect")
                 if let onDislike {
                     Button("不感兴趣", systemImage: "hand.thumbsdown") { onDislike() }
                         .accessibilityIdentifier("douyin.dislike")
@@ -4533,6 +4508,10 @@ struct DYUpstreamVideoPage: View {
                 }
                 .disabled(saving)
                 .accessibilityIdentifier("douyin.save")
+                if !chromeMode.usesRail {
+                    Button("搜索", systemImage: "magnifyingglass") { onSearch() }
+                        .accessibilityIdentifier("douyin.search")
+                }
             }
             // 表层：铺满宽度 / 倍速 / 静音 / 听书 / 自动连播。其余全局偏好都在设置页，不重复。
             Section {
@@ -4578,14 +4557,6 @@ struct DYUpstreamVideoPage: View {
                 .accessibilityIdentifier("douyin.danmaku.open")
             }
             moreExtras
-        } label: {
-            DYRailMoreLabel(tint: fg)
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("douyin.more")
-        .modifier(DYForwardPresentation(item: item, fromOfflineLibrary: usesOfflineFile,
-                                        onVisibilityChanged: { shareCoversOfflineVideo = usesOfflineFile && $0 }))
     }
 
 }
@@ -5212,7 +5183,8 @@ struct DYCommentPanel: View {
     }
 
     private var commentTitle: some View {
-        Text(total > 0 ? "\(DYFormat.count(total)) 条评论" : "评论")
+        // 自改（小红书式）：「共 N 条评论」靠左，关闭在右
+        Text(total > 0 ? "共 \(DYFormat.count(total)) 条评论" : "评论")
             .font(.subheadline.weight(.semibold))
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
@@ -5272,8 +5244,9 @@ struct DYCommentPanel: View {
                     }
                     .frame(minHeight: max(44, DYDuoMetrics.windowSafeTop))
                 } else {
-                    ZStack(alignment: .trailing) {
-                        commentTitle.frame(maxWidth: .infinity)
+                    HStack(spacing: 0) {
+                        commentTitle
+                        Spacer(minLength: 0)
                         closeButton
                     }
                     .frame(minHeight: showsCaption ? 30 : 44)
@@ -5628,7 +5601,7 @@ struct DYCommentPanel: View {
                     guard let item else { return }
                     Task { await loadCommentImage(item) }
                 }
-                TextField(replyTo == nil ? "说点什么…" : "回复 \(replyTo!.name)", text: $draft, axis: .vertical)
+                TextField(replyTo == nil ? "留下你的想法吧" : "回复 \(replyTo!.name)", text: $draft, axis: .vertical)
                     .lineLimit(1...4)
                     .focused($inputFocused)
                     .padding(.horizontal, 12).padding(.vertical, 8)

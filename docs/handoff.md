@@ -8,7 +8,7 @@
 |---|---|
 | 仓库 | `vdeepspring/DouDuo`（从原作者 `81199000/DouDuo` fork） |
 | 开发分支 | `claude/peaceful-cray-5qfyr5` |
-| 当前版本 | **2.0.6.1（build 148）**，基于原作者 **2.0.6（139）** |
+| 当前版本 | **2.0.6.13（build 160）**，基于原作者 **2.0.6（139）** |
 | Mac 上的代码 | T7 移动硬盘「Xcode」卷：`/Volumes/Xcode/DouDuo` |
 
 版本号约定：在原作者版本号后面加第 4 位，例如 2.0.5 → 2.0.5.1、2.0.5.2…；build 号每次加 1，不要比上一次装的小。
@@ -34,10 +34,8 @@ xcodebuild -project DouDuo.xcodeproj -scheme DouDuo -configuration Release -sdk 
   -destination 'generic/platform=iOS' -derivedDataPath build/dd build \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO > build/xcodebuild.log 2>&1
 grep -E "error:|\*\* BUILD" build/xcodebuild.log | sort -u     # 看结果
-# 打包到桌面（文件名里的版本号按实际改）
-rm -rf build/ipa && mkdir -p build/ipa/Payload
-cp -R build/dd/Build/Products/Release-iphoneos/DouDuo.app build/ipa/Payload/
-(cd build/ipa && zip -qry ~/Desktop/DouDuo-版本-build-unsigned.ipa Payload)
+# 打包到 T7 的 /Volumes/Xcode/IPA（不放桌面）：文件名自动带版本号，同名不覆盖，另附 .sha256
+python3 scripts/package_unsigned.py build/dd/Build/Products/Release-iphoneos/DouDuo.app /Volumes/Xcode/IPA
 ```
 
 签名安装：用爱思助手或全能签签名。**用同一个证书、同一个签名工具覆盖安装，才能保住登录。**

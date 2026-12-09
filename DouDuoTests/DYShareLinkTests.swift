@@ -33,4 +33,16 @@ final class DYShareLinkTests: XCTestCase {
         let text = "今天的风景 # 旅行 https://www.douyin.com/video/7705001843541851839 复制此链接，打开抖音搜索，直接观看视频！"
         XCTAssertEqual(DYShareLink.target(in: text), .video("7705001843541851839"))
     }
+
+    func testUserLinks() {
+        let sec = "MS4wLjABAAAAngpQC5c8sepqe-05JX9zV8agpTy34e9rOeLOLUGIWZQ"
+        XCTAssertEqual(DYShareLink.target(in: "https://www.douyin.com/user/\(sec)"), .user(sec))
+        XCTAssertEqual(DYShareLink.target(in: "https://www.iesdouyin.com/share/user/\(sec)?iid=1&sec_uid=\(sec)&app=aweme"), .user(sec))
+        XCTAssertEqual(DYShareLink.landing(URL(string: "https://www.iesdouyin.com/share/user/\(sec)?from_ssr=1")!), .user(sec))
+    }
+
+    func testUserShareTextIsShortLink() {
+        let text = "1- 长按复制此条消息，打开抖音搜索，查看TA的更多作品。 https://v.douyin.com/m2Yb2f8fpAU/ 8@4.com :4pm"
+        XCTAssertEqual(DYShareLink.target(in: text), .short(URL(string: "https://v.douyin.com/m2Yb2f8fpAU/")!))
+    }
 }

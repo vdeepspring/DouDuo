@@ -10,6 +10,7 @@
 
 ## 同系列项目
 
+- **[音多 YinDuo](https://github.com/81199000/YinDuo)**：音乐本无门户：多平台音乐聚合播放器，Metal 鱼池和歌词落水，iPhone 专用，适配折叠屏。
 - **[DouDuo](https://github.com/81199000/DouDuo)**（本项目）：第三方抖音客户端，原生 SwiftUI，适配折叠屏内屏 / iPad，推荐、评论、私信、直播都能用。
 - **[GuoDuo](https://github.com/81199000/GuoDuo)**：红果短剧第三方客户端，原生播放，适配折叠屏 / iPad，和 GuoDuo TV 联动。
 - **[GuoDuo TV](https://github.com/81199000/GuoDuo-TV)**：GuoDuo 的安卓电视 / 投影仪版：遥控器刷剧，手机扫码当遥控器，和手机版互相接着看。
@@ -69,7 +70,7 @@
 
 > 更新也在一键签里完成：有新版会自动装上，登录状态和观看记录会保留。
 
-### 方式二：全能签 + 抖多软件源（手机上安装和更新）
+### 方式二：全能签 + 官方软件源（手机上安装和更新）
 
 [全能签](https://sign.drnrt8.cn/sign/)是手机上的签名工具：导入证书后，在 App 里就能下载、签名、安装，**不用电脑**。
 
@@ -106,8 +107,7 @@
 
 | 软件源 | 地址 |
 | --- | --- |
-| 官方源（推荐） | `https://dl.oneduo.app/douduo/douduo.json` |
-| 备用（Gitee） | `https://gitee.com/remon8/douduo/raw/main/docs/source/douduo.json` |
+| OneDuo 官方源（抖多 / 果多 / 音多，一个源全有） | `https://dl.oneduo.app/source.json` |
 
 > 以前加过 Gitee 源的不用改，两个源内容一样；新加的请用官方源。
 

@@ -73,8 +73,18 @@ final class DYSessionWatch: NSObject, WKHTTPCookieStoreObserver {
         defer { last = .some(now) }
         guard case .some(let before) = last else { return }
         if Self.isLoss(before: before, now: now, suppressed: suppressed > 0 || loginScreenOpen) {
-            DYLiveModel.log("DDSESSION lost sessionid (not by app) → prompt relogin")
-            NotificationCenter.default.post(name: .dySessionLost, object: nil)
+            DYLiveModel.log("DDSESSION lost sessionid (not by app) → try keychain restore")
+            // 本机还存着这个账号的登录快照时先用它自愈一次；抖音自己把凭据作废了就恢复不了，
+            // 只有这种情况才弹「重新登录」。冷却在 DYAccountStore 里，不会反复拉扯。
+            Task { @MainActor in
+                let restored = await DYAccountStore.shared.restoreCurrentIfPossible()
+                if restored {
+                    DYLiveModel.log("DDSESSION restored from keychain, no prompt")
+                    self.last = .some(await DYLoginState.sessionValue())
+                } else {
+                    NotificationCenter.default.post(name: .dySessionLost, object: nil)
+                }
+            }
         } else if (before == nil) != (now == nil) {
             DYLiveModel.log("DDSESSION sessionid \(now == nil ? "gone" : "present") suppressed=\(suppressed > 0 || loginScreenOpen)")
         }

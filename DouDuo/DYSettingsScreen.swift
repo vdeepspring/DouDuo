@@ -25,6 +25,7 @@ struct DYSettingsScreen: View {
     /// 预缓存 1 / 5 / 10 / 50 条：提前开好的播放器最多 10 个；选 50 条时 Wi-Fi 下把后面 50 条整条下好（总量超 2GB 自动清理）
     private static let cacheChoices: [(Int, String)] = [(1, "1 条"), (5, "5 条"), (10, "10 条"), (50, "50 条")]
     @AppStorage("douyin_danmaku_v1") private var danmakuEnabled = true
+    @AppStorage(DYVideoAmbient.styleKey) private var ambientStyle = DYVideoAmbient.defaultStyle
     @AppStorage(DYDanmakuPolicy.densityKey) private var density = DYDanmakuPolicy.Density.standard.rawValue
     @AppStorage(DYDanmakuStyle.fontSizeKey) private var danmakuFontSize = DYDanmakuStyle.defaultFontSize
     @AppStorage(DYDanmakuStyle.opacityKey) private var danmakuOpacity = DYDanmakuStyle.defaultOpacity
@@ -35,6 +36,9 @@ struct DYSettingsScreen: View {
     @AppStorage(DYVideoQuality.cellularKey) private var cellularQuality = DYVideoQuality.auto.rawValue
     @State private var cacheBytes: Int64?
     @State private var feedback = FCFeedbackStore.shared
+    /// 诊断日志：生成后就地变成分享入口，不用再找文件。
+    @State private var diagnosticsURL: URL?
+    @State private var diagnosticsBusy = false
 
     private var accent: Color { theme.accent.color(for: scheme) }
     private var ambientOn: Binding<Bool> {
@@ -89,6 +93,17 @@ struct DYSettingsScreen: View {
                     DDSettingRow(icon: "sun.max.fill", tint: DDSettingTint.orange, title: "环境光", subtitle: "视频没铺满时，两侧用画面镜像 + 模糊填满") {
                         Toggle("环境光", isOn: ambientOn).labelsHidden().tint(Color(uiColor: .systemGreen))
                             .accessibilityIdentifier("settings.ambient")
+                    }
+                    DDSettingRow(icon: "square.on.square.dashed", tint: DDSettingTint.orange, title: "黑边样式", subtitle: "镜像最清楚（小红书式）；倒影更暗淡，也更省电") {
+                        Picker("黑边样式", selection: $ambientStyle) {
+                            Text("镜像").tag(DYVideoAmbient.mirrorStyle)
+                            Text("延展").tag(DYVideoAmbient.extendStyle)
+                            Text("倒影").tag(DYVideoAmbient.reflectStyle)
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(width: 180)
+                        .disabled(ambientLevel == 0)
+                        .accessibilityIdentifier("settings.ambient.style")
                     }
                     DDSettingRow(icon: "speaker.slash.fill", tint: DDSettingTint.orange, title: "打开时默认静音", subtitle: "不打断正在放的音乐") {
                         Toggle("打开时默认静音", isOn: $launchMuted).labelsHidden().tint(Color(uiColor: .systemGreen))
@@ -171,6 +186,15 @@ struct DYSettingsScreen: View {
                         Toggle("应用内私信通知", isOn: $dmNotifications).labelsHidden().tint(Color(uiColor: .systemGreen))
                             .accessibilityIdentifier("settings.dm.notify")
                     }
+                    NavigationLink {
+                        DYStreakSettingsScreen()
+                    } label: {
+                        DDSettingRow(icon: "flame.fill", tint: DDSettingTint.orange, title: "自动续火花",
+                                     subtitle: "每天检查一次，今天还没聊过的会话才发") {
+                            EmptyView()
+                        }
+                    }
+                    .accessibilityIdentifier("settings.streak")
                 } header: { Text("私信") }
 
                 Section {
@@ -204,6 +228,37 @@ struct DYSettingsScreen: View {
                     }
                     .accessibilityIdentifier("settings.storage")
                 } header: { Text("存储") }
+
+                Section {
+                    if let diagnosticsURL {
+                        ShareLink(item: diagnosticsURL,
+                                  preview: SharePreview("DouDuo 诊断日志", image: Image(systemName: "doc.text.magnifyingglass"))) {
+                            DDSettingRow(icon: "doc.text.magnifyingglass", tint: DDSettingTint.blue,
+                                         title: "发送诊断日志", subtitle: "已生成，点这里发给开发者") { EmptyView() }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("settings.diagnostics.share")
+                    } else {
+                        Button {
+                            guard !diagnosticsBusy else { return }
+                            diagnosticsBusy = true
+                            Task {
+                                diagnosticsURL = await DYDiagnosticsExport.makeFile()
+                                diagnosticsBusy = false
+                            }
+                        } label: {
+                            DDSettingRow(icon: "doc.text.magnifyingglass", tint: DDSettingTint.blue,
+                                         title: "导出诊断日志",
+                                         subtitle: diagnosticsBusy ? "正在生成…" : "生成日志文件，可直接发微信 / 邮件") {
+                                if diagnosticsBusy { ProgressView().controlSize(.small) } else { EmptyView() }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("settings.diagnostics.export")
+                    }
+                } header: { Text("诊断") } footer: {
+                    Text("只包含运行记录、机型与系统版本，不含登录凭据；最多最近 \(DYDiagnosticsExport.maxLines) 行。遇到卡顿/加载失败时，复现一次再导出最有帮助。")
+                }
 
                 Section {
                     NavigationLink { FCFeedbackScreen() } label: {
@@ -305,10 +360,9 @@ struct DDAboutScreen: View {
         List {
             Section {
                 VStack(spacing: 8) {
-                    Image(systemName: "play.rectangle.on.rectangle.fill")
-                        .font(.system(size: 34, weight: .semibold)).foregroundStyle(.white)
+                    Image("FamilyDouDuo").resizable().scaledToFill()
                         .frame(width: 72, height: 72)
-                        .background(theme.accent.color(for: scheme).gradient, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     Text("抖多").font(.title2.weight(.bold))
                     Text("版本 \(DDAppVersion.display)")
                         .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
@@ -317,6 +371,12 @@ struct DDAboutScreen: View {
                 .frame(maxWidth: .infinity).padding(.vertical, 8)
                 .listRowBackground(Color.clear)
             }
+            Section {
+                ODDouyinAccountRow()
+            } header: { Text("关注我们") } footer: { Text("使用教程、新功能都先在抖音发，长按可复制抖音号") }
+            Section {
+                ODFamilyAppsRows(exclude: .douduo)
+            } header: { Text("我们的其他 App") }
             Section {
                 Button { showNotes = true } label: {
                     DDSettingRow(icon: "sparkles", tint: DDSettingTint.blue, title: "本版更新内容") { link }

@@ -198,8 +198,11 @@ extension DouyinBridge {
 
     func followFeed(cursor: String) async throws -> (items: [DYAweme], cursor: String, hasMore: Bool) {
         // 未登录时抖音的关注流接口不报错，会塞推荐内容（游客兜底）。
-        // 必须先确认登录态，否则「关注」页会显示一堆不是关注的人。
-        if cursor == "0" { _ = try await selfProfile() }
+        // 只查本地 cookie 的 sessionid：以前先打一次 selfProfile，关注页首屏白等 0.3~1 秒。
+        if cursor == "0" {
+            let logged = await DYLoginState.hasSession()
+            if !logged { throw DYError.bad("抖音未登录：请在「我的」中登录后重试") }
+        }
         let r = try await list(Self.followJS, ["cursor": cursor])
         #if DEBUG
         if cursor == "0" {
@@ -1076,7 +1079,10 @@ struct DYDanmakuLayer: View {
     var body: some View {
         GeometryReader { g in
             let density = DYDanmakuPolicy.Density(rawValue: densityRaw) ?? .standard
-            let region = DYDanmakuPolicy.region(height: g.size.height, topInset: topInset, density: density)
+            // 全出血容器可能报 0 安全区，弹幕会从标题栏里开始；取窗口安全区兜底，避开灵动岛和标题栏
+            let region = DYDanmakuPolicy.region(height: g.size.height,
+                                                topInset: max(topInset, DYDuoMetrics.windowSafeTop),
+                                                density: density)
             // 字号变大后轨道变高：按新行高重算这块区域能放几条轨道
             let lanes = min(density.maxLanes, Int(max(0, (region.bottom - region.top) / DYDanmakuStyle.laneHeight)))
             DYDanmakuLiveSurface(items: renderItems, clock: clock, regionTop: region.top,
@@ -3344,10 +3350,17 @@ private struct DYAuthorPlay: Identifiable {
 
 // MARK: - 关注流
 
+extension Notification.Name {
+    /// 已在关注页时再次点顶部「关注」：不新增刷新按钮，直接重拉第一页。
+    static let dyRefreshFollowFeed = Notification.Name("dyRefreshFollowFeed")
+}
+
 struct DYFollowFeed: View {
     @ObservedObject var bridge: DouyinBridge
     let insets: EdgeInsets
     let active: Bool
+    /// 跟推荐流共用预热池：从推荐切到关注时，后面 5 条已经建好，不用重新预热。
+    var sharedPreloader: DYPreloader? = nil
     let onAuthor: (DYAweme) -> Void
     /// 视频上左滑进作者主页（全屏）；没给就跟点头像一样
     var onAuthorFull: ((DYAweme) -> Void)? = nil
@@ -3369,7 +3382,8 @@ struct DYFollowFeed: View {
     private var currentID: Binding<String?> { preservedSelection ?? $ownedID }
     /// 同上：滚动位置与「当前条」分开，停住才切当前条
     @State private var scrollPos: String?
-    @State private var preloader = DYPreloader()
+    @State private var ownedPreloader = DYPreloader()
+    private var preloader: DYPreloader { sharedPreloader ?? ownedPreloader }
     @State private var resume: [String: Double] = [:]
     @State private var likedState: [String: Bool] = [:]
     @State private var collected: Set<String> = []
@@ -3427,6 +3441,13 @@ struct DYFollowFeed: View {
                 .scrollPosition(id: $scrollPos, anchor: .center)
                 .onAppear { scrollPos = currentID.wrappedValue }
                 .onChange(of: currentID.wrappedValue) { _, new in if scrollPos != new { scrollPos = new } }
+                // 兜底：分页代理偶尔没回调 didSettle，滚动已经停在新一页但 currentID 还是旧的，
+                // 那一页就永远 active=false（黑屏、拖进度条不播）。以 scrollPos 为准补一次。
+                .onChange(of: scrollPos) { _, new in
+                    guard let new, m.items.contains(where: { $0.id == new }),
+                          currentID.wrappedValue != new else { return }
+                    currentID.wrappedValue = new
+                }
                 .scrollIndicators(.hidden)
                 .ignoresSafeArea()
             }
@@ -3453,6 +3474,8 @@ struct DYFollowFeed: View {
             onShowRecommendations?()
         })
         .task {
+            // 进关注页先收掉可能残留的沉浸/清屏状态，保证顶部页签和右侧按钮都在。
+            DYImmersiveState.shared.on = false
             #if DEBUG
             // Exercise the real following player without requiring an account.
             if ProcessInfo.processInfo.environment["DOUDUO_COMMENT_ENTRY"] == "follow",
@@ -3463,6 +3486,8 @@ struct DYFollowFeed: View {
             }
             #endif
             if m.items.isEmpty { await m.loadMore() }
+            // 进关注就把第二页也拉回来：原来要划到第 5 条才补，前几条滑动时常常还没下一条可播。
+            if m.hasMore { Task { await m.loadMore() } }
             let restored = DYFollowFeedSelection.restored(preserved: currentID.wrappedValue, ids: m.items.map(\.id))
             if currentID.wrappedValue != restored { currentID.wrappedValue = restored }
         }
@@ -3470,10 +3495,37 @@ struct DYFollowFeed: View {
             if new == nil, let old, m.items.contains(where: { $0.id == old }) { currentID.wrappedValue = old; return }
             guard let i = m.items.firstIndex(where: { $0.id == new }) else { return }
             preloader.update(m.items, current: i)
-            if i >= m.items.count - 4 { Task { await m.loadMore() } }
+            // 跟推荐流一样更新本地缓存的聚焦：后面几条按设置整条/开头预下，
+            // 关注流以前漏了这一步，划到下一条只能现下，所以比推荐流卡。
+            let current = m.items[i]
+            let ahead = Array(m.items.dropFirst(i + 1))
+            Task {
+                await DYVideoCache.shared.markWatched(current.id)
+                await DYVideoCache.shared.focus(current: current, ahead: ahead)
+            }
+            // 当前条没有可播地址（接口偶尔只给封面）：补拉详情换上新地址，否则这条永远转圈。
+            if current.play == nil, current.images.isEmpty {
+                Task {
+                    guard let fresh = try? await bridge.awemeDetail(current.id), fresh.play != nil,
+                          let j = m.items.firstIndex(where: { $0.id == current.id }) else { return }
+                    m.items[j] = fresh
+                }
+            }
+            // 跟推荐流同一阈值：后面不足 6 条就补，快划时不会等到只剩 4 条才拉。
+            if i >= m.items.count - 6 { Task { await m.loadMore() } }
+        }
+        // 再次点顶部「关注」= 手动刷新；不需要额外按钮。
+        .onReceive(NotificationCenter.default.publisher(for: .dyRefreshFollowFeed)) { _ in
+            Task { await refreshFollow() }
+        }
+        // 用户在看得见但不是当前条的页面上拖了进度条：把它切成当前条，松手才会真的播。
+        .onReceive(NotificationCenter.default.publisher(for: .dyRequestActivateVideo)) { note in
+            guard let id = note.object as? String, m.items.contains(where: { $0.id == id }),
+                  currentID.wrappedValue != id else { return }
+            currentID.wrappedValue = id
         }
         // 关注页只放关注作品。关注主播开播统一走直播页的「我的关注」。
-        .onChange(of: active) { _, a in if !a { preloader.clear() } }
+        .onChange(of: active) { _, a in if !a, sharedPreloader == nil { ownedPreloader.clear() } }
         .onReceive(DYLikeSyncCenter.shared.$lastChange) { change in
             if let change {
                 likedState[change.id] = change.liked
@@ -3484,7 +3536,22 @@ struct DYFollowFeed: View {
                 likedState.removeAll()
             }
         }
-        .onDisappear { preloader.clear() }
+        .onDisappear { if sharedPreloader == nil { ownedPreloader.clear() } }
+    }
+
+    /// 重拉关注第一页：旧列表先留着，拉到了再替换；失败的提示由模型自己留存。
+    private func refreshFollow() async {
+        let m = list.model(bridge)
+        guard !m.loading else { return }
+        onToast("正在刷新关注…")
+        await m.refresh(explicit: true)
+        guard !Task.isCancelled, !m.items.isEmpty else { return }
+        if let id = currentID.wrappedValue, m.items.contains(where: { $0.id == id }) {
+            // 还在列表里就停在原视频，不打断播放
+        } else {
+            currentID.wrappedValue = m.items.first?.id
+        }
+        onToast("关注已刷新")
     }
 
     private func like(_ id: String, force: Bool?) {

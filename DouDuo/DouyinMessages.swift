@@ -94,6 +94,24 @@ final class DYMessageCache: ObservableObject {
         save()
     }
 
+    /// 本机已读标记：进过的会话在同一条最新消息下不再显示未读，不等服务端回写、也不被在途的旧同步覆盖
+    private var readMarks = DYConversationReadMarks()
+    func isReadLocally(_ rowID: String, lastMessageID: String?) -> Bool {
+        readMarks.covers(rowID, lastMessageID: lastMessageID)
+    }
+    /// 标记会话已读：立即清掉列表角标（缓存与落盘一起），返回清完角标的会话列表
+    @discardableResult
+    func markConversationReadLocally(_ rowID: String, lastMessageID: String?) -> [DYConversationRow] {
+        readMarks.mark(rowID, lastMessageID: lastMessageID)
+        var changed = false
+        for i in snapshot.conversations.indices where snapshot.conversations[i].id == rowID && !snapshot.conversations[i].badge.isEmpty {
+            snapshot.conversations[i].badge = ""
+            changed = true
+        }
+        if changed { save() }
+        return snapshot.conversations
+    }
+
     func isUnfollowed(_ row: DYConversationRow) -> Bool {
         guard !row.stranger, row.kind == 1, let sec = row.sec, !sec.isEmpty else { return false }
         return follow[sec] == 0
@@ -177,6 +195,11 @@ final class DYMessageCache: ObservableObject {
     private var refreshing = Set<String>()
     private var friendsRefreshing = Set<String>()
     private var lastSavedData: Data?
+    /// 缓存落盘：JSON 编码 + 原子写全部放并发队列，主线程不再被几百 KB 的编码/写盘卡住。
+    /// 同一时刻只跑一次，期间新的 save() 只更新「待写快照」，结束时写最新那份。
+    private let saveQueue = DispatchQueue(label: "ddmsgcache.save", qos: .utility)
+    private var savePending: Snapshot?
+    private var saveRunning = false
     private var file: URL? {
         #if DEBUG
         if DYMessageFixture.enabled { return nil }
@@ -247,7 +270,21 @@ final class DYMessageCache: ObservableObject {
         scopeGeneration &+= 1
         var fresh = Snapshot(); fresh.v = Snapshot.currentV
         snapshot = fresh; lastSavedData = nil
-        if let file, let data = try? Data(contentsOf: file), var cached = try? JSONDecoder().decode(Snapshot.self, from: data) {
+        // 读盘 + JSON 解码放后台：快照含会话、好友与各分组通知，几百 KB～几 MB，
+        // 原来在主线程同步读，是「点信息页先卡一下」的另一半来源。
+        var loaded: (snapshot: Snapshot, data: Data)?
+        if let file {
+            loaded = await Task.detached(priority: .userInitiated) { () -> (Snapshot, Data)? in
+                guard let data = try? Data(contentsOf: file),
+                      let snap = try? JSONDecoder().decode(Snapshot.self, from: data) else { return nil }
+                return (snap, data)
+            }.value
+        }
+        // 解码期间又切了账号（退出/换号）：这次读到的快照属于上一个账号，整份作废
+        guard scope == next else { scopeCheckedAt = .distantPast; return }
+        if let loaded {
+            var cached = loaded.snapshot
+            let data = loaded.data
             if cached.v < Snapshot.currentV {
                 // 旧缓存的评论通知没有 images 字段且 refresh 不会重取老通知：作废消息页重拉（朋友/会话历史保留）
                 cached.pages = [:]
@@ -267,6 +304,7 @@ final class DYMessageCache: ObservableObject {
         follow = snapshot.follow ?? [:]; follower = snapshot.follower ?? [:]; followChecked = []
         hiddenConversations = snapshot.hiddenConversations ?? [:]
         deletedConversations = snapshot.deletedConversations ?? [:]
+        readMarks = DYConversationReadMarks()
         DYPeopleCache.shared.activate(scope: scope)
         if !DYPeopleCache.shared.hasFriendsSnapshot && !snapshot.friends.isEmpty {
             DYPeopleCache.shared.mergeFriends(snapshot.friends, scope: scope)
@@ -284,13 +322,36 @@ final class DYMessageCache: ObservableObject {
     }
     func retainChat() { retainedChatWeb = chatModel.web }
     func save() {
-        let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
-        guard let file, let data = try? encoder.encode(snapshot), data != lastSavedData else { return }
-        do {
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            lastSavedData = data
-        } catch { DYLiveModel.log("DDMSGCACHE save failed") }
+        guard file != nil else { return }
+        savePending = snapshot
+        startSaveIfNeeded()
+    }
+
+    /// 只在主线程调用（DYMessageCache 是 @MainActor）
+    private func startSaveIfNeeded() {
+        guard !saveRunning, let snap = savePending, let url = file else { return }
+        saveRunning = true
+        savePending = nil
+        let previous = lastSavedData
+        saveQueue.async { [weak self] in
+            let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
+            let data = try? encoder.encode(snap)
+            if let data, data != previous {
+                do {
+                    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                } catch { DYLiveModel.log("DDMSGCACHE save failed") }
+            }
+            DispatchQueue.main.async {
+                // 回到主线程才能碰 @MainActor 状态（assumeIsolated 是本工程在 GCD 回调里统一的写法）
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if let data, data != previous { self.lastSavedData = data }
+                    self.saveRunning = false
+                    if self.savePending != nil { self.startSaveIfNeeded() }
+                }
+            }
+        }
     }
     func page(_ group: Int) -> DYCachedNoticePage? { snapshot.pages[String(group)] }
     func refresh(_ group: Int, bridge: DouyinBridge) async throws -> DYCachedNoticePage {
@@ -378,6 +439,24 @@ final class DYMessageCache: ObservableObject {
     }
 }
 
+/// 本机已读标记：会话 id → 已读到的最新消息 id。最新消息没有超过标记时，列表不显示未读。
+struct DYConversationReadMarks {
+    private var marks: [String: String] = [:]
+    mutating func mark(_ id: String, lastMessageID: String?) {
+        let new = lastMessageID ?? ""
+        if let old = marks[id], !Self.isNewer(new, than: old) { return }
+        marks[id] = new
+    }
+    func covers(_ id: String, lastMessageID: String?) -> Bool {
+        guard let seen = marks[id] else { return false }
+        return !Self.isNewer(lastMessageID ?? "", than: seen)
+    }
+    private static func isNewer(_ a: String, than b: String) -> Bool {
+        if let x = UInt64(a), let y = UInt64(b) { return x > y }
+        return a != b
+    }
+}
+
 struct DYConversationRow: Identifiable, Codable, Equatable {
     let id: String
     let name: String
@@ -385,7 +464,7 @@ struct DYConversationRow: Identifiable, Codable, Equatable {
     var avatar: String?
     let preview: String
     let time: String
-    let badge: String
+    var badge: String
     let index: String
     /// true = 行在网页「陌生人面板」里（打开时要先展开面板）
     let stranger: Bool
@@ -834,7 +913,10 @@ struct DYMessagesScreen: View {
             }
         }
         .onChange(of: navigation.chatID) { _, id in
-            if id == nil { composer.disconnect(); nativeChat.close(); composerAttach?.cancel(); composerAttach = nil; composerAttachFailed = nil }
+            if id == nil {
+                if !nativeChat.conversationID.isEmpty { markChatRead("conversation:" + nativeChat.conversationID, fallbackLast: nil) }
+                composer.disconnect(); nativeChat.close(); composerAttach?.cancel(); composerAttach = nil; composerAttachFailed = nil
+            }
         }
         .onAppear {
             composer.onSent = { [weak nativeChat] text in
@@ -1529,6 +1611,19 @@ struct DYMessagesScreen: View {
         composerAttachFailed = nil
         composerAttach = Task { await attachComposer(row) }
         await nativeChat.open(row.id)
+        markChatRead(row.id, fallbackLast: row.lastMessageID)
+    }
+
+    /// 看过的会话：先在本机清掉未读，再请官方私信模块上报已读（失败也不影响本机显示）
+    private func markChatRead(_ rowID: String, fallbackLast: String?) {
+        guard DYNativeChat.enabled, rowID.hasPrefix("conversation:") else { return }
+        let seen = nativeChat.conversationID == String(rowID.dropFirst("conversation:".count))
+            ? nativeChat.messages.last(where: { $0.serverID > 0 })?.id : nil
+        let last = [seen, fallbackLast].compactMap { $0 }.max { (UInt64($0) ?? 0) < (UInt64($1) ?? 0) }
+        let rows = cache.markConversationReadLocally(rowID, lastMessageID: last)
+        if conversations != rows { conversations = rows }
+        guard let web = chatModel.web else { return }
+        Task { await DYChatOpener.reportRead(rowID, web: web) }
     }
 
     /// 后台把私信网页切到这条会话并接上原生输入框；页面没准备好就重载一次私信页再试
@@ -1681,6 +1776,13 @@ struct DYMessagesScreen: View {
                     updateConversation(row)
                     openedFromShare = true
                     navigation.openChat(row.id, from: nil)
+                    // 原生聊天要主动加载消息，否则分享后进来是上一次的旧内容或空白，退出重进才有
+                    if DYNativeChat.enabled, row.id.hasPrefix("conversation:") {
+                        Task {
+                            await nativeChat.open(row.id)
+                            if navigation.chatID != row.id { nativeChat.close() }
+                        }
+                    }
                     return
                 }
                 break
@@ -3173,6 +3275,24 @@ enum DYChatOpener {
             }
             return row
         }
+    }
+
+    /// 经官方私信模块上报会话已读（找不到模块或会话就算了，本机已读标记照常生效）
+    static func reportRead(_ rowID: String, web: WKWebView) async {
+        guard rowID.hasPrefix("conversation:") else { return }
+        let js = DYForwardWebModel.officialRuntimeJS + #"""
+        const o = window.__ddOfficialIM?.();
+        let sdk = null;
+        try { sdk = o?.adapter?.newImContext?.imSdkService?.imSdkManager?.getImSdkInstance(); } catch (_) {}
+        if (!sdk) return 'no-sdk';
+        const c = (sdk.getConversationList({}) || []).find(x => String(x.id) === id);
+        if (!c) return 'no-conversation';
+        try { await sdk.markConversationRead({conversation: c, force: true}); return 'ok'; }
+        catch (e) { return 'fail'; }
+        """#
+        let id = String(rowID.dropFirst("conversation:".count))
+        let r = (try? await web.callAsyncJavaScript(js, arguments: ["id": id], contentWorld: .page)) as? String ?? "error"
+        DYLiveModel.log("DDNATIVECHAT mark-read \(r)")
     }
 
     static var lastSteps = ""

@@ -34,7 +34,7 @@ check("link.player?.seekChanged(" in pad and "link.player?.boost(true)" in pad a
 check("func pageBy(_ step: Int)" in host and "guard tab == .recommend" in host, "翻页只在推荐页")
 check(feed.count("onPage: tab == .recommend ? { pageBy($0) } : nil") == 2, "两个推荐界面都接上翻页")
 # 弹幕搬家
-check("!cleanScreen && isActive && !touchpadEngaged && (!danmaku.isEmpty" in player, "触控板显示时画面上不画弹幕")
+check("if isActive && !touchpadEngaged && (!danmaku.isEmpty" in player, "触控板显示时画面上不画弹幕（沉浸 / 清屏时照常画，见 test_danmaku_in_immersive.py）")
 check("DYTouchpadDanmaku.shared.publish(owner: playbackID" in player and "DYTouchpadDanmaku.shared.clear(playbackID)" in player, "弹幕推给触控板 / 回去时撤")
 check("releaseTouchpad()" in player[player.index(".onDisappear {"):player.index(".onDisappear {")+80], "播放器消失时摘掉触控板引用")
 check(".environment(\\.dyTouchpadEngaged, padActive)" in stage, "只给视频区下发触控板状态")

@@ -159,6 +159,68 @@ final class DYLiveChat: NSObject, ObservableObject, WKNavigationDelegate, WKScri
         }
     }
 
+    /// 直播间点赞（双击屏幕）。官网同款：连点不限次数，点一下记一个、短暂攒一下合并成 count 一起发（官网 count 就是这么来的）。
+    /// 每次双击都立刻返回，不等网络；点赞本身没有文字内容，发失败也只是少几个赞，所以：
+    /// 失败一律静默（房间号还没取到、平台说手速太快、结果不明都不弹、不重发），只有明确没登录才提示一次。
+    private var pendingLikes = 0
+    private var likeFlushTask: Task<Void, Never>?
+    private var likeBusy = false
+    private var loginHintShownFor: String?
+    /// 返回需要给用户看的提示（目前只有未登录）；其余情况返回 nil。
+    func like() async -> String? {
+        guard let targetRoom = room else { return nil }
+        pendingLikes += 1
+        scheduleLikeFlush(for: targetRoom)
+        if (await DYNativeCookies.load()).map["sessionid"].map({ $0.isEmpty }) ?? true {
+            guard loginHintShownFor != targetRoom else { return nil }
+            loginHintShownFor = targetRoom
+            return "点赞需要先登录"
+        }
+        return nil
+    }
+
+    /// 攒 0.35 秒内的点击合成一次请求；正在发的话，新的点击留到上一次结束后再发，不并发、不丢。
+    private func scheduleLikeFlush(for targetRoom: String) {
+        guard likeFlushTask == nil, !likeBusy else { return }
+        likeFlushTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            await self?.flushLikes(for: targetRoom)
+        }
+    }
+
+    private func flushLikes(for targetRoom: String) async {
+        likeFlushTask = nil
+        guard room == targetRoom else { pendingLikes = 0; return }
+        let count = min(pendingLikes, 15)   // 官网单次也有上限；超出的丢弃，不攒成大包触发风控
+        pendingLikes = 0
+        guard count > 0 else { return }
+        likeBusy = true
+        defer {
+            likeBusy = false
+            if pendingLikes > 0, room == targetRoom { scheduleLikeFlush(for: targetRoom) }
+        }
+        let token = generation
+        guard DYNative.enabled else { DYLiveModel.log("DDLIKE live state=unavailable why=native-off"); return }
+        // 房间号取不到就多等几轮（页面刚重载 / 刚进房时 SSR 还没写好），仍取不到就静默放弃，不弹窗
+        var rid: String?
+        for _ in 0..<6 {
+            rid = await resolveNativeRoomID()
+            if rid != nil || room != targetRoom { break }
+            try? await Task.sleep(nanoseconds: 400_000_000)
+        }
+        guard let rid, room == targetRoom, generation == token else {
+            DYLiveModel.log("DDLIKE live state=skipped why=no-room-id count=\(count)")
+            return
+        }
+        let outcome = await DYNative.sendLiveLike(roomID: rid, webRID: targetRoom, count: count)
+        switch outcome {
+        case .liked: DYLiveModel.log("DDLIKE live state=liked count=\(count)")
+        case .rejected(let code, let msg): DYLiveModel.log("DDLIKE live state=rejected code=\(code) count=\(count) message=\(msg ?? "-")")
+        case .unknown(let why): DYLiveModel.log("DDLIKE live state=unknown count=\(count) why=\(why)")
+        case .unavailable(let why): DYLiveModel.log("DDLIKE live state=unavailable count=\(count) why=\(why)")
+        }
+    }
+
     /// 输入框状态：可用 / 还在加载 / 需要登录 / 被限制。
     /// 未登录时官网不渲染输入框，只在聊天区显示「需先登录，才能开始聊天」，光看有没有输入框会误判成「连接中」。
     static let composerStateJS = #"""

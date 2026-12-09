@@ -10,7 +10,8 @@ enum DYPagerWindow {
     /// 提前挂载几条 = 预缓存条数（上限 10），跟暖机数一致。
     static var ahead: Int { min(max(DYVideoCache.limit, 1), 10) }
     /// 占位里显示封面的范围（快速连滑越过挂载窗口时也不是纯黑）
-    static let coverRange = 4
+    /// 占位封面的覆盖范围跟着预热窗口走（现在提前备 5 条），快速连滑时也不会突然黑屏。
+    static let coverRange = 5
 
     static func mounts(_ index: Int, current: Int) -> Bool {
         index >= current - behind && index <= current + ahead

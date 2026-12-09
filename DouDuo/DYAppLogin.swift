@@ -559,6 +559,15 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
                 DYCookieJar.dropNativeSession(reason: "web-login")
             }
             DYAccountStore.sessionDidChange()
+            // 以前只有进「我的」页拉到资料才会 remember，登录页直接关掉/换账号时本机没有快照，
+            // 之后 cookie 一被清就无从恢复。这里登录成功当场存一份。
+            Task { @MainActor in
+                if let me = try? await DouyinBridge.primary?.selfProfile() {
+                    await DYAccountStore.shared.remember(me)
+                } else {
+                    DYLiveModel.log("DDAPPLOGIN remember skipped: profile unavailable")
+                }
+            }
         }
         else if web.url?.path.hasPrefix("/login_page") != true {
             // 跳走了但没登录上：回登录页，告诉用户再试

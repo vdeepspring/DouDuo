@@ -1,6 +1,7 @@
 import Foundation
 import Security
 import SwiftUI
+import UIKit
 import WebKit
 
 /// 多账号：每个账号存一份抖音网页的登录 cookie，切换 = 换 cookie + 重载签名页。
@@ -25,6 +26,10 @@ final class DYAccountStore: ObservableObject {
     private static let listKey = "douduo_accounts_v1"
     private static let currentKey = "douduo_account_current_v1"
     private static let service = "me.rrmm.douduo.accounts"
+    /// 自动恢复的冷却时间。抖音真的把凭据作废时别反复灌旧 cookie，越试越像机器人。
+    private static let autoRestoreCooldown: TimeInterval = 60 * 60
+    private static var lastAutoRestore = Date.distantPast
+    private var autoSaveStarted = false
 
     init() {
         if let d = UserDefaults.standard.data(forKey: Self.listKey),
@@ -148,6 +153,45 @@ final class DYAccountStore: ObservableObject {
         guard cookies.contains(where: { $0.name == "sessionid" && !$0.value.isEmpty }), let blob = Self.encode(cookies) else { return }
         Self.keychainSet(blob, account: id)
         await Self.saveExtras(uid: id, cookies: cookies)
+    }
+
+    /// 保活快照：抖音会续期 cookie，快照只在登录/切换时存一次的话很快就是旧的，
+    /// 真掉登录时拿旧凭据去恢复只会失败。前台每 5 分钟刷新一份，后台不做事。
+    func startAutoSaveIfNeeded() {
+        guard !autoSaveStarted else { return }
+        autoSaveStarted = true
+        Task { @MainActor [weak self] in
+            while let self {
+                if UIApplication.shared.applicationState == .active { await self.refreshCurrentSnapshot() }
+                try? await Task.sleep(for: .seconds(5 * 60))
+            }
+        }
+    }
+
+    /// 登录被清掉时的一次自愈：用本机存的那份快照把 cookie / 安全 SDK 密钥 / 原生票据写回去。
+    /// 只在账号仍在列表里、快照里有 sessionid、且冷却时间已过时做；失败就交给上层弹重新登录。
+    func restoreCurrentIfPossible() async -> Bool {
+        guard let id = currentID, accounts.contains(where: { $0.id == id }),
+              let blob = Self.keychainGet(account: id), let cookies = Self.decode(blob),
+              cookies.contains(where: { $0.name == "sessionid" && !$0.value.isEmpty }) else {
+            DYLiveModel.log("DDACCOUNT auto-restore skip: no saved snapshot")
+            return false
+        }
+        let now = Date()
+        guard now.timeIntervalSince(Self.lastAutoRestore) >= Self.autoRestoreCooldown else {
+            DYLiveModel.log("DDACCOUNT auto-restore skip: cooldown")
+            return false
+        }
+        Self.lastAutoRestore = now
+        let store = WKWebsiteDataStore.default().httpCookieStore
+        for c in cookies { await store.setCookie(c) }
+        let extras = Self.loadExtras(id)
+        if extras.hasNativeLogin { Self.importNativeLogin(extras) }
+        _ = await Self.restoreWebStorage(extras.webStorage)
+        let value = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
+            .first { $0.name == "sessionid" && $0.domain.hasSuffix("douyin.com") && !$0.value.isEmpty }?.value
+        DYLiveModel.log("DDACCOUNT auto-restore uid=…\(id.suffix(4)) \(extras.logSummary) session=\(value == nil ? "fail" : "ok")")
+        return value != nil
     }
 
     // MARK: 设备密钥快照（见 DYAccountLoginExtras）

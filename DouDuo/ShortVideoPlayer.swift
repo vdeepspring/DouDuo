@@ -697,7 +697,8 @@ struct PlayerPage: View {
                             }
                             .scaleEffect(showsVideoAboveComments ? 1 : videoScale)
                             .modifier(DYClosedPortraitAlignment(viewport: geometry.size,
-                                                               videoAspect: videoAspect, fills: fillsVideoPlane))
+                                                               videoAspect: videoAspect, fills: fillsVideoPlane,
+                                                               raisesFit: !showsVideoAboveComments))
                         if !immersiveVideo && !cleanScreen && isActive && !isPlaying && (player != nil || vlc != nil) && !seeking {
                             Image(systemName: "play.fill").font(.system(size: 52 * ui)).foregroundStyle(.white.opacity(0.75))
                         }
@@ -731,7 +732,8 @@ struct PlayerPage: View {
                     .allowsHitTesting(false)
                         // 仅系统铰链 closed 时左贴边；展开、半折、分屏均保持原来的居中。
                         .modifier(DYClosedPortraitAlignment(viewport: outer.size,
-                                                           videoAspect: videoAspect, fills: fillsVideoPlane))
+                                                           videoAspect: videoAspect, fills: fillsVideoPlane,
+                                                           raisesFit: !showsVideoAboveComments))
                     .scaleEffect(lift.scale)
                     .offset(x: lift.offset.width, y: lift.offset.height)
                     .animation(commentReduceMotion ? nil : .snappy, value: showsVideoAboveComments)
@@ -745,7 +747,9 @@ struct PlayerPage: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-            if !cleanScreen && isActive && !touchpadEngaged && (!danmaku.isEmpty || dmStress) {
+            // 弹幕只跟随弹幕开关（danmaku 数组在开关关闭时本来就是空），不跟清屏 / 沉浸走：
+            // 沉浸只藏菜单和按钮，弹幕照常显示；弹幕层不吃点击（allowsHitTesting(false)），放开不会挡手势和按钮。
+            if isActive && !touchpadEngaged && (!danmaku.isEmpty || dmStress) {
                 DYDanmakuLayer(items: danmaku, clock: dmClock, topInset: topInset)
                     // 弹幕只在画面左右范围内显示，不再滚进 Duo 侧栏 / 环境光那一条（自改）
                     .mask { DYVideoSpanMask(video: showsVideoAboveComments ? nil : videoGlobalRect) }
@@ -1153,6 +1157,11 @@ struct PlayerPage: View {
 
     private func beginSeekGesture() {
         guard duration > 0 else { return }
+        // 能看见、能拖，就把这一条切成当前条；否则 seek 被 canControlPlayback 拦掉，
+        // 只剩预览小图在动，松手后画面不动（真机日志：DDSEEKNET ... 未起播 tcs=0）。
+        if !canControlPlayback {
+            NotificationCenter.default.post(name: .dyRequestActivateVideo, object: id)
+        }
         if let v = vlc { current = v.current }
         else if let aSec = seamAudio.currentMediaTime { current = aSec }
         else if let p = player { current = p.currentTime().seconds } else { return }
@@ -1350,6 +1359,12 @@ struct PlayerPage: View {
         let item = AVPlayerItem(asset: asset)
         if let h = headEndSeconds, h > 0 {
             item.forwardPlaybackEndTime = CMTime(seconds: h, preferredTimescale: 600)
+        }
+        // 默认 0 = 让系统尽量往后缓存：播放器会一路要到几十秒之后，被 ddstream 的前瞻
+        // 拦下、park 2 秒再开跳读窗口，表现就是播着播着卡两秒（日志 DDSTREAMPARK）。
+        // 明确给一个小于前瞻的缓冲目标，请求就不会跑到允许范围之外。
+        if DYStream.enabled {
+            item.preferredForwardBufferDuration = DYNetPath.shared.cellular ? 15 : 25
         }
         return item
     }
@@ -2477,8 +2492,9 @@ struct PlayerPage: View {
     }
 
     private func seekTo(_ pos: Double) {
-        guard canControlPlayback else { return }
-        DYLiveModel.log("DDSEEK id=\(id.suffix(4)) to=\(String(format: "%.1f", pos))/\(String(format: "%.1f", duration)) playing=\(isPlaying) seam=\(seamAudio.isEngaged) autoNext=\(onEnded != nil)")
+        // 不再用 canControlPlayback 拦：用户已经拖了进度条，至少要把画面跳到落点。
+        // 出声/播放仍由 isPlaying + 音频地板决定，不会让非当前页偷偷响。
+        DYLiveModel.log("DDSEEK id=\(id.suffix(4)) to=\(String(format: "%.1f", pos))/\(String(format: "%.1f", duration)) playing=\(isPlaying) ctl=\(canControlPlayback) seam=\(seamAudio.isEngaged) autoNext=\(onEnded != nil)")
         dmClock.seek(pos, playing: isPlaying, rate: Double(playRate))
         if let v = vlc {
             v.seekTo(pos); current = pos

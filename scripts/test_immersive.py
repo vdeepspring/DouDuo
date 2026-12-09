@@ -14,7 +14,8 @@ page = feed[feed.index("struct DYUpstreamVideoPage: View"):feed.index("struct DY
 classic = feed[feed.index("struct DYClassicVideoPage: View"):feed.index("enum DYFormat")]
 check(".environment(\\.dyImmersiveVideo, immersed)" in page and ".environment(\\.duoCleanScreen, immersed)" not in page,
       "沉浸用自己的 dyImmersiveVideo，不借经典清屏（不锁声音、不进画中画）")
-check("!cleanScreen && isActive && !touchpadEngaged && (!danmaku.isEmpty" in player
+# 2.2.0 起原作者清屏时也显示弹幕（条件里去掉了 !cleanScreen）；自改只要求沉浸不藏弹幕
+check("isActive && !touchpadEngaged && (!danmaku.isEmpty" in player
       and "!immersiveVideo && !cleanScreen && isActive && !touchpadEngaged" not in player, "沉浸时弹幕照常显示")
 check("if isActive && !cleanScreen && !immersiveVideo && !progressOnRail" in player, "沉浸时收起进度条")
 check("if immersiveVideo { withAnimation(.easeOut(duration: 0.2)) { DYImmersiveState.shared.on = false } } else { togglePlay() }" in player,

@@ -279,7 +279,7 @@ final class VLCPlayerController: NSObject, VLCMediaPlayerDelegate, ObservableObj
             "--avcodec-hw=videotoolbox",       // 强制 avcodec 走硬件加速
             "--network-caching=1500",          // 网络流缓存 1.5s，抗抖动
             "--file-caching=1500",
-            "--clock-jitter=0",                // 关时钟抖动补偿
+            "--clock-jitter=500",             // 保留 0.5s 抖动容忍：弱网下时间戳一抖就欠流，全关反而更容易卡
             "--clock-synchro=0"
             // ⚠️ 不要加 --no-drop-late-frames / --no-skip-frames：解码一跟不上就死等 → 进度卡住不走。
             // 默认丢帧才能保持进度持续推进。

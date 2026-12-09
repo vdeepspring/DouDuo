@@ -17,6 +17,8 @@ import UIKit
 /// - 划走就停，没看的部分一个字节都不下；看完的自然拼成完整文件，下次离线也能播。
 enum DYVideoQuality: String, CaseIterable, Identifiable {
     case auto
+    case p2160 = "2160"
+    case p1440 = "1440"
     case p1080 = "1080"
     case p720 = "720"
     case p540 = "540"
@@ -28,6 +30,8 @@ enum DYVideoQuality: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .auto: "自动"
+        case .p2160: "4K"
+        case .p1440: "2K"
         case .p1080: "1080p"
         case .p720: "720p"
         case .p540: "540p"
@@ -537,8 +541,10 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
 
     private static func makeSession() -> URLSession {
         let c = URLSessionConfiguration.default
-        c.httpMaximumConnectionsPerHost = 6
-        c.timeoutIntervalForRequest = 20
+        // 6 正好等于「当前条 + 5 条预热」的连接数，再多一个请求就只能排队，
+        // 日志里 12:07 那批 -1200/-1001 超时就是排到 20 秒被掐掉。放到 8 留出余量。
+        c.httpMaximumConnectionsPerHost = 8
+        c.timeoutIntervalForRequest = 25
         c.urlCache = nil
         c.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: c)
@@ -779,6 +785,8 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
             var revives = 0
             var waitInflightSince: Date?
             var parks = 0
+            // 在拿 e.lock 之前问一次：isCurrent 自己也带锁，锁里再调有反向等待的风险。
+            let servingCurrent = DYStreamStore.shared.isCurrent(e.id)
             #if DEBUG
             let reqT0 = Date(), reqStart = cursor
             if DYStreamStore.shared.isCurrent(e.id) {
@@ -855,6 +863,16 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
                     allowed = max(allowed, min(total, cursor + DYStreamPlan.minFetchBytes))
                 }
                 var fetch = DYStreamPlan.nextFetch(need: cursor, ranges: e.ranges, total: total, allowed: allowed)
+                // 当前条按需放开一小段：播放器的前向缓冲不受我们控制（自定义 loader 下
+                // preferredForwardBufferDuration 经常被忽略），它会一路往后要。以前这种请求
+                // 被前瞻拦下、park 2 秒再开跳读窗口，日志里就是反复 DDSTREAMPARK。
+                // 播放器真在等这段数据时，先给 1MB（蜂窝 256KB），下一段等播放位置推进再给。
+                if fetch == nil, cursor < total, !e.ranges.contains(where: { $0.contains(cursor) }),
+                   servingCurrent {
+                    let step: Int64 = DYNetPath.shared.cellular ? 256 * 1024 : 1024 * 1024
+                    allowed = max(allowed, min(total, cursor + step))
+                    fetch = DYStreamPlan.nextFetch(need: cursor, ranges: e.ranges, total: total, allowed: allowed)
+                }
                 if let f = fetch, let busy = e.inflight.map(\.lowerBound).filter({ $0 > f.lowerBound && $0 < f.upperBound }).min() {
                     fetch = f.lowerBound..<busy
                 }
@@ -867,7 +885,10 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
                     let shapeNow = e.shape, inWindow = e.windows.contains(where: { $0.contains(cursor) })
                     e.lock.unlock()
                     // 只在「播放器停着等数据」（starving：位置 1.5 秒没动）时开，正常播放时照样按前瞻限速，不白下流量
-                    if parks >= 2, starving, cursor > horizon + DYStreamPlan.jumpSlack,
+                    // 当前条已经停住等数据时不再干等 2 秒：直接开跳读窗口把这一下接上。
+                    // 非当前条（预热）才等两次，避免白白多下 8 秒。
+                    if (parks >= 1 || DYStreamStore.shared.isCurrent(e.id)), starving,
+                       cursor > horizon + DYStreamPlan.jumpSlack,
                        let shape = shapeNow, !inWindow {
                         e.lock.lock(); e.windows = Array((e.windows + [DYStreamPlan.jumpWindow(from: cursor, shape: shape)]).suffix(4)); e.lock.unlock()
                         DYLiveModel.log("DDSTREAMJUMP \(e.id.suffix(6)) 挂起太久开跳读窗口 at=\(cursor / 1024)KB horizon=\(horizon / 1024)KB pos=\(String(format: "%.1f", DYStreamStore.shared.position(e.id) ?? -1))")

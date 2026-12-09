@@ -16,6 +16,16 @@ check("onSwipeRight:" not in page, "右滑不做事")
 check("onSwipeLeft: onNavigateLeft)" in feed, "DYVideoPage 把左滑回调传给默认界面")
 check("onNavigateLeft: { authorFullTarget = item.author })" in host, "首页推荐左滑全屏打开作者主页")
 check("onAuthorFull: { a in authorFullTarget = a.author }," in host and "onAuthorFull.map { full in { full(item) } }" in extras, "关注左滑同样全屏")
-check(".fullScreenCover(item: $authorFullTarget" in host and "authorFullTarget != nil }" in host, "全屏呈现，打开时视频停")
+check(".fullScreenCover(item: $authorFullTarget" not in host
+      and "if !authorInPane, let a = authorFullTarget {" in host and ".transition(.move(edge: .trailing))" in host,
+      "窄屏整页从右侧推入（不再用 fullScreenCover 从底部弹）")
+check("private var authorCovers: Bool { authorFullTarget != nil && !authorInPane }" in host
+      and "|| authorCovers || authorWorkOpen }" in host, "整页盖住时视频停；宽屏侧栏时视频照播")
+check("authorPane: (id: authorInPane ? authorFullTarget?.id : nil," in host
+      and "authorPaneSlides: true," in host and "inlineChrome: true," in host,
+      "宽屏（Duo 内屏）右侧作者栏，从右滑入，关注 / ✕ 在栏顶")
+check("onExpand: { authorExpanded = true })" in host and "authorExpanded = false }" in host,
+      "侧栏「进入主页」切成整页，关掉时复位")
+check("minColumns: inlineChrome ? 3 : 2)" in extras, "侧栏作品至少 3 列")
 check(".sheet(item: $authorTarget)" in host and ".presentationDetents([.medium, .large])" in host, "点头像仍是半屏弹出")
 sys.exit(1 if fails else 0)

@@ -27,6 +27,10 @@ struct DYCommentStage<Feed: View, Author: View>: View {
     var showsCaption = false
     /// 右侧作者页（经典内屏）；其它界面传 nil
     var authorPane: (id: String?, workOpen: Bool, supportsSidePanel: Bool)? = nil
+    /// 右侧作者页占整屏宽的比例（经典 0.5；默认模式内屏 1/3）
+    var authorPaneFraction: CGFloat = 0.5
+    /// 右侧作者页从右侧滑入 / 滑出（默认模式左滑进作者页用；经典照旧直接出现）
+    var authorPaneSlides = false
     /// 半折叠触控板上下滑翻页（+1 下一条 / -1 上一条）；nil = 不支持
     var onPage: ((Int) -> Void)? = nil
     /// 当前条是推荐流里的直播间：没有评论可显示，下半屏直接是触控板，单击 = 进直播间
@@ -55,7 +59,7 @@ struct DYCommentStage<Feed: View, Author: View>: View {
             : nil
         let layout = DYCommentPaneMetrics(geo, isPresented: !showSearch && (showsAuthorPane || (showComments && placement == nil)),
                                           allowsResident: !showSearch && !isLive,
-                                          paneFraction: showsAuthorPane ? 0.5 : nil,
+                                          paneFraction: showsAuthorPane ? authorPaneFraction : nil,
                                           keepsSideBySide: showsAuthorPane && (authorPane?.workOpen ?? false))
         let w = geo.size.width, h = geo.size.height
         // 只在竖屏半折叠（上视频下评论）且下半屏是评论时；书本式左右分、作者页、直播都不变
@@ -116,7 +120,8 @@ struct DYCommentStage<Feed: View, Author: View>: View {
                 // 自改：侧栏评论直接出现 / 消失。原来是默认的淡入淡出，半透明的面板底下透出还没缩回去的视频，
                 // 真机录屏里像一块模糊画面压在评论栏上。⚠️ 不能用 .move 滑入：横向关闭按钮（DYHorizontalCommentCloseButton）
                 // 挂在窗口上、只在布局时按当时位置摆一次，面板从屏幕外滑进来时按钮会留在屏幕外，点不到也看不见
-                .transition(layout.sideBySide ? .identity : .opacity)
+                .transition(showsAuthorPane && authorPaneSlides ? .move(edge: .trailing)
+                            : layout.sideBySide ? .identity : .opacity)
             }
         }
         .frame(width: w, height: h, alignment: .topLeading)

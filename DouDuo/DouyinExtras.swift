@@ -1177,7 +1177,13 @@ struct DYGrid: View {
     var selection: Binding<Set<String>>? = nil
     /// 搜索用：只有用户手指拖动过、且底部进入可视区才翻页（不在列表刚出来时自动拉下一页）
     var loadOnlyOnUserScroll = false
-    private let cols = [GridItem(.adaptive(minimum: 140), spacing: 2)]
+    /// 最少列数（内屏右侧作者栏要 3 列）
+    var minColumns = 2
+    /// 列数：同 adaptive(minimum: 140)，但至少两列（内屏右侧 1/3 作者栏只有 200 多 pt，不兜底就成一列）
+    private func cols(_ width: CGFloat) -> [GridItem] {
+        let n = max(minColumns, Int((width + 2) / 142))
+        return Array(repeating: GridItem(.flexible(), spacing: 2), count: n)
+    }
     @State private var focusVisible = false
     @State private var userScrolled = false
 
@@ -1220,7 +1226,7 @@ struct DYGrid: View {
         GeometryReader { outer in
           ScrollViewReader { proxy in
             ScrollView {
-                LazyVGrid(columns: cols, spacing: 2) {
+                LazyVGrid(columns: cols(outer.size.width), spacing: 2) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { i, a in
                         gridButton(i, a)
                     }
@@ -3029,6 +3035,8 @@ struct DYUserHeader: View {
     /// 「关注 / 粉丝」数字可点（传了回调才显示为按钮）；不传保持纯展示，作者页不受影响
     var onFollowing: (() -> Void)? = nil
     var onFollowers: (() -> Void)? = nil
+    /// 头像 / 名字这一行右侧让出的宽度（内屏作者栏铺进状态栏列时，躲开右上角的时间 / 信号）
+    var topRowTrailingInset: CGFloat = 0
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 14) {
@@ -3042,11 +3050,15 @@ struct DYUserHeader: View {
                     }
                 }
             }
-            HStack(spacing: 20) {
-                stat(user.likes, "获赞")
-                statTap(user.following, "关注", onFollowing, "douyin.header.following")
-                statTap(user.followers, "粉丝", onFollowers, "douyin.header.followers")
-                stat(user.works, "作品")
+            .padding(.trailing, topRowTrailingInset)
+            // 窄栏（内屏右侧 1/3 作者栏）放不下一行时先收间距，再拆两行；数字和字不许断行
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 20) { likesFollowing; followersWorks }
+                HStack(spacing: 12) { likesFollowing; followersWorks }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 12) { likesFollowing }
+                    HStack(spacing: 12) { followersWorks }
+                }
             }
             if !user.signature.isEmpty {
                 Text(user.signature).font(.footnote).foregroundStyle(Color.primary.opacity(0.75)).lineLimit(3)
@@ -3054,11 +3066,20 @@ struct DYUserHeader: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+    @ViewBuilder private var likesFollowing: some View {
+        stat(user.likes, "获赞")
+        statTap(user.following, "关注", onFollowing, "douyin.header.following")
+    }
+    @ViewBuilder private var followersWorks: some View {
+        statTap(user.followers, "粉丝", onFollowers, "douyin.header.followers")
+        stat(user.works, "作品")
+    }
     private func stat(_ n: Int, _ t: String) -> some View {
         HStack(spacing: 4) {
             Text(DYFormat.count(n)).font(.subheadline.weight(.bold)).foregroundStyle(Color.primary)
             Text(t).font(.caption).foregroundStyle(Color.primary.opacity(0.6))
         }
+        .fixedSize()
     }
     @ViewBuilder
     private func statTap(_ n: Int, _ t: String, _ act: (() -> Void)?, _ id: String) -> some View {
@@ -3084,6 +3105,10 @@ struct DYAuthorScreen: View {
     let onWeb: (URL) -> Void
     var onClose: (() -> Void)? = nil
     var onWorkPresentationChange: ((Bool) -> Void)? = nil
+    /// 内屏右侧作者栏：不用系统导航栏（Duo 上它被摆进状态栏那一列，跟栏脱节），关注 / ✕ 放进栏顶一行
+    var inlineChrome = false
+    /// 侧栏顶部「进入主页」：全屏打开这个作者页（nil = 不显示）
+    var onExpand: (() -> Void)? = nil
     /// 刚刚看过的作品 ID；不传就取打开主页那一刻正在播的视频（只有它确实是这个作者的作品才会标出来）
     var focusAwemeID: String? = nil
     @Environment(\.dismiss) private var dismiss
@@ -3108,8 +3133,41 @@ struct DYAuthorScreen: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if inlineChrome {
+                HStack(spacing: 12) {
+                    if let onExpand {
+                        Button(action: onExpand) {
+                            Label("进入主页", systemImage: "arrow.up.left.and.arrow.down.right")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(Color.primary)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("douyin.author.expand")
+                    }
+                    Spacer(minLength: 0)
+                    followButton
+                        .labelStyle(.titleOnly)
+                        .buttonStyle(.borderedProminent)
+                        .tint(followed ? Color.primary.opacity(0.18) : Color.pink)
+                        .controlSize(.small)
+                    if canBlock { blockMenu }
+                    Button(action: close) {
+                        Image(systemName: "xmark")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                            .frame(width: 32, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("关闭")
+                    .accessibilityIdentifier("douyin.author.back")
+                }
+                // 内容铺进了右侧状态栏那一列（见下面 ignoresSafeArea），只有这一行要躲开右上角的时间 / 信号
+                .padding(.trailing, DYDuoMetrics.windowRightInset)
+            }
             if let u = user {
-                DYUserHeader(user: u)
+                DYUserHeader(user: u, topRowTrailingInset: inlineChrome ? DYDuoMetrics.windowRightInset : 0)
             } else if let err {
                 Text(err).foregroundStyle(Color.primary.opacity(0.7)).font(.footnote)
             } else {
@@ -3133,19 +3191,22 @@ struct DYAuthorScreen: View {
             DYGrid(items: posts, hasMore: hasMore, loading: loading, error: postErr, onLoadMore: { requestMore() }, onOpen: { i in
                 onWorkPresentationChange?(true)
                 player = DYAuthorPlay(playback: DYListPlayback(items: posts, start: i))
-            }, focusID: recentID)
+            }, focusID: recentID, minColumns: inlineChrome ? 3 : 2)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityIdentifier("douyin.author.works")
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
+        // 内屏右侧作者栏：Duo 右侧状态栏那一列是窗口安全区，NavigationStack 会整列让出来，留下一条空竖带。
+        // 时间 / 信号只占顶上一小块，内容（资料、作品网格）直接铺到屏幕右边
+        .ignoresSafeArea(.container, edges: inlineChrome ? .trailing : [])
         .background(Color.ddBackground)
         .dyEdgeBack(enabled: edgeBackEnabled) { close() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("douyin.author.panel")
         .navigationBarBackButtonHidden()
         .toolbar(.hidden, for: .tabBar)
-        .toolbar(.visible, for: .navigationBar)
+        .toolbar(inlineChrome ? .hidden : .visible, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .navigation) {

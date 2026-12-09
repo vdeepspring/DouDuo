@@ -2101,8 +2101,21 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     /// 顶栏「我的」按钮用的账号头像
     @State private var myUser: DYUser?
     @State private var authorTarget: DYAweme.Author?
-    /// 视频上左滑打开的作者主页：全屏（点头像打开的 authorTarget 仍是半屏弹出）
+    /// 视频上左滑打开的作者主页（点头像打开的 authorTarget 仍是半屏弹出）：
+    /// 内屏等宽屏 = 右侧 1/3 栏，视频照播；外屏等窄屏 = 从右侧推入的整页
     @State private var authorFullTarget: DYAweme.Author?
+    /// 当前宽度放得下右侧作者栏（量法同经典 measuredSidePanel）
+    @State private var authorMeasuredSide = false
+    /// 实际用的：作者栏里开着作品播放器时冻结，折叠 / 展开不把播放器的宿主换掉
+    @State private var authorSidePanel = false
+    /// 作者栏里点开了作品（全屏播放器盖着）
+    @State private var authorWorkOpen = false
+    /// 侧栏里点了「进入主页」：同一个作者改成整页
+    @State private var authorExpanded = false
+    /// 左滑作者页此刻摆在右侧栏里（宽屏且没点「进入主页」）
+    private var authorInPane: Bool { authorSidePanel && !authorExpanded }
+    /// 左滑作者页正以整页（而不是侧栏）盖着
+    private var authorCovers: Bool { authorFullTarget != nil && !authorInPane }
     @Environment(\.horizontalSizeClass) private var hSize
     @Environment(\.verticalSizeClass) private var vSize
     @State private var showMessages = false
@@ -2113,7 +2126,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     /// 先弹页面、动画走完再让视频页退场；弹出时外层视频已经由 pauseAll(.cover) 暂停，不会漏声。
     @State private var messagesCovering = false
     /// 盖在视频上的页面（我的/信息/搜索/作者）打开时，所有视频和直播都停
-    private var overlayOpen: Bool { hashtagFilterPresented || (showSearch && (!searchIsSplit || searchSession?.presentsVideo == true)) || showMine || messagesCovering || authorTarget != nil || authorFullTarget != nil }
+    private var overlayOpen: Bool { hashtagFilterPresented || (showSearch && (!searchIsSplit || searchSession?.presentsVideo == true)) || showMine || messagesCovering || authorTarget != nil || authorCovers || authorWorkOpen }
     @AppStorage(DDChromeMode.key) private var chromeModeRaw = DDChromeMode.classic.rawValue
     private var chromeMode: DDChromeMode { DDChromeMode(rawValue: chromeModeRaw) ?? .classic }
     /// 关注流列表与当前条留在屏幕上：切回关注页直接复用，不再每次重建、重新拉第一页。
@@ -2164,7 +2177,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                 .environment(\.dyRailAccount, railMode || tab == .live ? nil : DYRailAccount(
                     avatar: myUser?.avatar.flatMap(URL.init(string:)), unread: noticeUnread > 0,
                     openMessages: { showMessages = true }, openMine: { showMine = true }))
-            if !railMode, !(tab == .live && (live.clean || live.entered)), !commentsOpen, !immersiveOn {
+            if !railMode, !(tab == .live && (live.clean || live.entered)), !commentsOpen, !immersiveOn, !authorCovers {
                 VStack(spacing: 6) {
                     topBar
                 }
@@ -2556,6 +2569,15 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             let nudge = panelW > 0 ? 0 : DYDuoMetrics.topBarLeftShift(geo)
             let barW: CGFloat? = panelW > 0 ? geo.size.width - panelW : nil
             flatArrangement(geo)
+                .onGeometryChange(for: Bool.self) { proxy in
+                    proxy.size.width >= DYDuoMetrics.legacyWideMin || (DYDuoMetrics.foldIsActive(proxy) && proxy.size.width > proxy.size.height)
+                } action: { authorMeasuredSide = $0 }
+                .onChange(of: authorMeasuredSide, initial: true) { _, side in
+                    if !authorWorkOpen { authorSidePanel = side }
+                }
+                .onChange(of: authorWorkOpen) { _, open in
+                    if !open { authorSidePanel = authorMeasuredSide }
+                }
                 .onAppear { topNudge = nudge; topBarWidth = barW }
                 .onChange(of: nudge) { _, n in topNudge = n }
                 .onChange(of: barW) { _, v in withAnimation(.snappy) { topBarWidth = v } }
@@ -2599,6 +2621,11 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     }
 
     private func sidePanelWidth(_ geo: GeometryProxy) -> CGFloat {
+        if authorFullTarget != nil, authorInPane {
+            let m = DYCommentPaneMetrics(geo, isPresented: true, allowsResident: false,
+                                         paneFraction: Self.authorPaneFraction(geo), keepsSideBySide: true)
+            return geo.size.width - m.videoSize.width
+        }
         let resident = DYCommentPaneMetrics(geo, isPresented: false, allowsResident: !showSearch && tab != .live)
         return resident.showsPane && resident.sideBySide ? geo.size.width - resident.videoSize.width : 0
     }
@@ -2609,9 +2636,27 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                        showSearch: showSearch, isLive: tab == .live,
                        stacksLandscapeComments: stacksLandscapeComments,
                        hidesCommentStatus: hidesCommentStatus, horizontalCommentStatus: horizontalCommentStatus,
+                       authorPane: (id: authorInPane ? authorFullTarget?.id : nil,
+                                    workOpen: authorWorkOpen, supportsSidePanel: authorSidePanel),
+                       authorPaneFraction: Self.authorPaneFraction(geo),
+                       authorPaneSlides: true,
                        onPage: tab == .recommend ? { pageBy($0) } : nil,
                        onLiveTap: tab == .recommend ? current?.live.map { l in { enterFeedLive(l.room) } } : nil,
                        feed: { feedArea },
+                       author: {
+                           if authorInPane, let a = authorFullTarget {
+                               NavigationStack {
+                                   DYAuthorScreen(bridge: bridge, author: a,
+                                                  onWeb: { u in closeAuthorFull(); web = DYWebTarget(url: u) },
+                                                  onClose: { closeAuthorFull() },
+                                                  onWorkPresentationChange: { authorWorkOpen = $0 },
+                                                  inlineChrome: true,
+                                                  onExpand: { authorExpanded = true })
+                               }
+                               .background(Color.ddBackground)
+                               .id(a.id)
+                           }
+                       },
                        onLayout: { resident, bookFold in
                            residentComments = resident
                            bookFoldComments = bookFold
@@ -2750,15 +2795,40 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                 .presentationDetents([.medium, .large])
                 .presentationBackground(Color.ddBackground)
         }
-        // 左滑进作者主页：全屏，左上返回键 / 左缘右滑返回
-        .fullScreenCover(item: $authorFullTarget, onDismiss: { DDPlayback.shared.releaseCover() }) { a in
-            NavigationStack {
-                DYAuthorScreen(bridge: bridge, author: a, onWeb: { u in authorFullTarget = nil; web = DYWebTarget(url: u) })
+        // 左滑进作者主页：全屏，从右侧推入（跟手势方向一致；fullScreenCover 只能从底部弹，所以改用覆盖层）。
+        // 左上返回键 / 左缘右滑返回，都从右侧退出。
+        .overlay {
+            if !authorInPane, let a = authorFullTarget {
+                NavigationStack {
+                    DYAuthorScreen(bridge: bridge, author: a,
+                                   onWeb: { u in closeAuthorFull(); web = DYWebTarget(url: u) },
+                                   onClose: { closeAuthorFull() })
+                }
+                .background(Color.ddBackground.ignoresSafeArea())
+                .dyEdgeBack { closeAuthorFull() }
+                .accessibilityAddTraits(.isModal)
+                .id(a.id)
+                .transition(.move(edge: .trailing))
+                .zIndex(1)
+                .onAppear { DDPlayback.shared.pauseAll(reason: .cover) }
+                .onDisappear { DDPlayback.shared.releaseCover() }
             }
-            .background(Color.ddBackground)
-            .onAppear { DDPlayback.shared.pauseAll(reason: .cover) }
         }
+        .animation(.snappy(duration: 0.3), value: authorFullTarget?.id)
+        .animation(.snappy(duration: 0.3), value: authorExpanded)
 
+    }
+
+    /// 关左滑打开的作者页：动画交给上面的 .animation(value:)，向右退出
+    private func closeAuthorFull() { authorFullTarget = nil; authorExpanded = false }
+    /// 内屏右侧作者栏：内容占「扣掉右侧状态栏后」宽度的 1/3（状态栏那一列另算，挂在栏的右边）。
+    /// DYCommentPaneMetrics 的比例是按「含 trailing 安全区的整宽」算的；Duo 内屏右侧状态栏不在 SwiftUI 安全区里
+    /// （safeAreaInsets.trailing = 0），要用窗口量到的 windowRightInset 扣。
+    static func authorPaneFraction(_ geo: GeometryProxy) -> CGFloat {
+        let t = geo.safeAreaInsets.trailing
+        let full = geo.size.width + t
+        let status = max(t, DYDuoMetrics.windowRightInset)
+        return ((full - status) / 3 + status) / max(full, 1)
     }
 
     /// 顶部一排：左菜单，中间 关注/推荐/直播，右边 搜索 / 我的

@@ -55,6 +55,8 @@ check("private var commentsHideAmbient: Bool { showsVideoAboveComments || restri
       and "try? await Task.sleep(for: .milliseconds(450))" in player,
       "评论区打开时环境光立刻藏起、停止取帧；关评论等画面落定再淡入，不销毁这层")
 stage = (R / "DYCommentStage.swift").read_text()
-check(".transition(layout.sideBySide ? .identity : .opacity)" in stage and ".move(edge: .trailing))" not in stage,
+# 只有右侧作者栏（默认模式左滑，authorPaneSlides）从右滑入；评论这一支仍是 identity / opacity
+check(".transition(showsAuthorPane && authorPaneSlides ? .move(edge: .trailing)\n                            : layout.sideBySide ? .identity : .opacity)" in stage
+      and stage.count(".move(edge: .trailing)") == 1,
       "侧栏评论直接出现/消失：不淡入（会透出底下视频），也不滑入（窗口级关闭按钮会留在屏幕外）")
 sys.exit(1 if fails else 0)

@@ -20,7 +20,12 @@ check(".fullScreenCover(item: $authorFullTarget" not in host
       and "if !authorInPane, let a = authorFullTarget {" in host and ".transition(.move(edge: .trailing))" in host,
       "窄屏整页从右侧推入（不再用 fullScreenCover 从底部弹）")
 check("private var authorCovers: Bool { authorFullTarget != nil && !authorInPane }" in host
-      and "|| authorCovers || authorWorkOpen }" in host, "整页盖住时视频停；宽屏侧栏时视频照播")
+      and "|| authorCovers || (authorWorkOpen && authorFullTarget != nil) }" in host, "整页盖住时视频停；宽屏侧栏时视频照播")
+check(".onChange(of: authorFullTarget == nil) { _, gone in" in host and "if gone { authorWorkOpen = false }" in host,
+      "右滑关栏时格子误认点击：作者页没了就把 authorWorkOpen 归零，首页不会永远不激活")
+gesture = (R / "PlayerGestureView.swift").read_text()
+check("abs(dx) >= 32 || (abs(dx) > 12 && abs(velocity) > 400)" in gesture and "DDSWIPEH dx=" in gesture,
+      "横滑导航门槛 32pt / 12pt+400pt/s，松手写 DDSWIPEH 日志")
 check("authorPane: (id: authorInPane ? authorFullTarget?.id : nil," in host
       and "authorPaneSlides: true," in host and "inlineChrome: true," in host,
       "宽屏（Duo 内屏）右侧作者栏，从右滑入，关注 / ✕ 在栏顶")

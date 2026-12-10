@@ -100,6 +100,9 @@ struct PlayerGestureView: UIViewRepresentable {
         weak var long: UILongPressGestureRecognizer?
         weak var pinch: UIPinchGestureRecognizer?
         private var pressStartY: CGFloat = 0
+        /// 手指按下时的 x：pan 的 translation 从「识别成立」才开始算，起步那 10～20pt 被吃掉，
+        /// 横滑导航按手指真实走过的距离判
+        private var touchDownX: CGFloat?
         private var pressLocked = false
         private var pressOpensMenu = false
         private var lastLongEnd = Date.distantPast
@@ -210,6 +213,14 @@ struct PlayerGestureView: UIViewRepresentable {
             }
         }
 
+        /// 视频上横滑松手：算不算一次导航（左滑进作者页 / 经典右滑进关注）。
+        /// dx = 横向位移（左负右正），velocity = 松手横向速度 pt/s，width = 视频区宽度。
+        /// 以前：距离 ≥ min(max(40, 宽×12%), 56)，或 距离 > 20 且速度 > 650 —— 真机反馈要滑很远才出来。
+        /// 现在：内外屏同一个绝对值——滑够 32pt，或 12pt 以上快甩（> 400pt/s）。起手方向已在 shouldBegin 里按横向主导过滤。
+        static func navigates(dx: CGFloat, velocity: CGFloat, width: CGFloat) -> Bool {
+            abs(dx) >= 32 || (abs(dx) > 12 && abs(velocity) > 400)
+        }
+
         @objc func handlePan(_ g: UIPanGestureRecognizer) {
             guard let v = view else { return }
             if parent.onHorizontalDrag != nil || parent.onHorizontalDragEnd != nil {
@@ -229,11 +240,12 @@ struct PlayerGestureView: UIViewRepresentable {
             }
             if let navigate = parent.onHorizontalSwipe {
                 guard g.state == .ended else { return }
-                let dx = g.translation(in: v).x
+                let dx = touchDownX.map { g.location(in: v).x - $0 } ?? g.translation(in: v).x
                 let velocity = g.velocity(in: v).x
-                // 距离门槛按屏宽 12%，但最多 56pt（≈ 合屏外屏的 12%）：展开内屏宽一倍，手指不该多滑一倍
-                guard abs(dx) >= min(max(40, v.bounds.width * 0.12), 56)
-                    || (abs(dx) > 20 && abs(velocity) > 650) else { return }
+                let go = Self.navigates(dx: dx, velocity: velocity, width: v.bounds.width)
+                // 正式包也写：真机调门槛靠它（横滑没触发时看差在距离还是速度）
+                DYLiveModel.log("DDSWIPEH dx=\(Int(dx)) vx=\(Int(velocity)) w=\(Int(v.bounds.width)) go=\(go)")
+                guard go else { return }
                 navigate(dx < 0)
                 return
             }
@@ -247,6 +259,11 @@ struct PlayerGestureView: UIViewRepresentable {
 
         // 方向仲裁：Pan 起手定轴。横向偏置——除非竖向明显主导才让给 ScrollView 切视频，
         // 否则都判为快进，避免快进时带点下滑分量被误识别成切视频。
+
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            if g === pan, let v = view { touchDownX = touch.location(in: v).x }
+            return true
+        }
 
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
             if g is UIPinchGestureRecognizer { return true }

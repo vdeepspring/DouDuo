@@ -2126,7 +2126,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     /// 先弹页面、动画走完再让视频页退场；弹出时外层视频已经由 pauseAll(.cover) 暂停，不会漏声。
     @State private var messagesCovering = false
     /// 盖在视频上的页面（我的/信息/搜索/作者）打开时，所有视频和直播都停
-    private var overlayOpen: Bool { hashtagFilterPresented || (showSearch && (!searchIsSplit || searchSession?.presentsVideo == true)) || showMine || messagesCovering || authorTarget != nil || authorCovers || authorWorkOpen }
+    private var overlayOpen: Bool { hashtagFilterPresented || (showSearch && (!searchIsSplit || searchSession?.presentsVideo == true)) || showMine || messagesCovering || authorTarget != nil || authorCovers || (authorWorkOpen && authorFullTarget != nil) }
     @AppStorage(DDChromeMode.key) private var chromeModeRaw = DDChromeMode.classic.rawValue
     private var chromeMode: DDChromeMode { DDChromeMode(rawValue: chromeModeRaw) ?? .classic }
     /// 关注流列表与当前条留在屏幕上：切回关注页直接复用，不再每次重建、重新拉第一页。
@@ -2818,6 +2818,13 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
         }
         .animation(.snappy(duration: 0.3), value: authorFullTarget?.id)
         .animation(.snappy(duration: 0.3), value: authorExpanded)
+        // 作者页没了，它名下的作品播放器（fullScreenCover）也不可能再弹出 / 收起：
+        // 右滑关栏时手指底下的作品格子会同时认成一次点击（onWorkPresentationChange(true)），
+        // 栏随即被拆，onDismiss 永远不来，authorWorkOpen 卡在 true → overlayOpen 永久为真，首页每条都不激活
+        // （真机：上滑后只有 DDPRESTART 那 0.6 秒静音预起播，随即 undo）。这里统一归零。
+        .onChange(of: authorFullTarget == nil) { _, gone in
+            if gone { authorWorkOpen = false }
+        }
         // 侧栏开着时上滑 / 下滑换了视频：作者栏跟着换成新视频的作者
         .onReceive(NotificationCenter.default.publisher(for: DYTwoFingerCurrentVideo.changed)) { _ in
             followCurrentVideoAuthor()
@@ -4070,6 +4077,10 @@ struct DYClassicFeedScreen: DYRecommendFeedHost {
                 }
                 .onChange(of: authorWorkOpen) { _, open in
                     if !open { supportsSidePanel = measuredSidePanel }
+                }
+                // 作者页已关：作品播放器不可能还开着（同默认模式，防 authorWorkOpen 卡 true 让首页永不激活）
+                .onChange(of: authorTarget == nil) { _, gone in
+                    if gone { authorWorkOpen = false }
                 }
                 .onGeometryChange(for: Bool.self) { proxy in
                     DYDuoMetrics.isDuoHardware && !DYDuoMetrics.foldIsActive(proxy) && proxy.size.width > proxy.size.height

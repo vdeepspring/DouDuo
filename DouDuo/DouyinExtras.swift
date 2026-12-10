@@ -3035,6 +3035,8 @@ struct DYUserHeader: View {
     /// 「关注 / 粉丝」数字可点（传了回调才显示为按钮）；不传保持纯展示，作者页不受影响
     var onFollowing: (() -> Void)? = nil
     var onFollowers: (() -> Void)? = nil
+    /// 资料还没拉回来：头像、名字用手上已有的，统计和简介画成骨架（占位尺寸同真实资料，回来时不跳）
+    var pending = false
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 14) {
@@ -3057,11 +3059,20 @@ struct DYUserHeader: View {
                     HStack(spacing: 12) { followersWorks }
                 }
             }
+            .redacted(reason: pending ? .placeholder : [])
             if !user.signature.isEmpty {
                 Text(user.signature).font(.footnote).foregroundStyle(Color.primary.opacity(0.75)).lineLimit(3)
+                    .redacted(reason: pending ? .placeholder : [])
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// 资料没回来前的占位：名字 / 头像是真的，数字和一行简介只用来撑出骨架尺寸
+    static func placeholder(for author: DYAweme.Author) -> DYUser {
+        DYUser(name: author.name, avatar: author.avatar, signature: "简介加载中，占一行的位置",
+               secUid: author.secUid ?? "", uid: author.uid ?? "",
+               followers: 8888, following: 88, likes: 8888, works: 88, ip: nil, cover: nil)
     }
     @ViewBuilder private var likesFollowing: some View {
         stat(user.likes, "获赞")
@@ -3116,6 +3127,9 @@ struct DYAuthorScreen: View {
     @State private var cursor = "0"
     @State private var hasMore = true
     @State private var loading = false
+    /// 第一页作品已经有结果（成功或失败）。作品要等资料拉完才开始拉，这之前 posts 空、loading 也是 false，
+    /// 网格会把它当成「没有作品」先闪一下「这里还没有内容」
+    @State private var postsSettled = false
     @State private var postErr: String?
     @State private var followed = false
     @State private var followUID: String?
@@ -3163,15 +3177,14 @@ struct DYAuthorScreen: View {
                 // 内容铺进了右侧状态栏那一列（见下面 ignoresSafeArea），只有这一行要躲开右上角的时间 / 信号
                 .padding(.trailing, DYDuoMetrics.windowRightInset)
             }
-            if let u = user {
-                // 资料头部整块让开右侧状态栏列（真机那一列有头像胶囊 + 时间 + 信号，一直到统计行的高度）；
-                // 只有下面的作品网格铺进去
-                DYUserHeader(user: u)
-                    .padding(.trailing, inlineChrome ? DYDuoMetrics.windowRightInset : 0)
-            } else if let err {
+            if user == nil, let err {
                 Text(err).foregroundStyle(Color.primary.opacity(0.7)).font(.footnote)
             } else {
-                ProgressView().tint(.primary).frame(maxWidth: .infinity, minHeight: 72)
+                // 资料头部整块让开右侧状态栏列（真机那一列有头像胶囊 + 时间 + 信号，一直到统计行的高度）；
+                // 只有下面的作品网格铺进去。
+                // 资料没回来前不放转圈：转圈只有 72pt 高，资料回来整块插进来把下面顶下去，打开时看着闪一下
+                DYUserHeader(user: user ?? DYUserHeader.placeholder(for: author), pending: user == nil)
+                    .padding(.trailing, inlineChrome ? DYDuoMetrics.windowRightInset : 0)
             }
             if let s = author.secUid, let u = URL(string: "https://www.douyin.com/user/\(s)") {
                 Button {
@@ -3188,7 +3201,7 @@ struct DYAuthorScreen: View {
             if let followMsg {
                 Text(followMsg).font(.caption2).foregroundStyle(.orange)
             }
-            DYGrid(items: posts, hasMore: hasMore, loading: loading, error: postErr, onLoadMore: { requestMore() }, onOpen: { i in
+            DYGrid(items: posts, hasMore: hasMore, loading: loading || !postsSettled, error: postErr, onLoadMore: { requestMore() }, onOpen: { i in
                 onWorkPresentationChange?(true)
                 player = DYAuthorPlay(playback: DYListPlayback(items: posts, start: i))
             }, focusID: recentID, minColumns: inlineChrome ? 3 : 2)
@@ -3237,7 +3250,7 @@ struct DYAuthorScreen: View {
                          loadMore: { await loadPosts() }, onAuthor: { _ in })
         }
         .task {
-            guard let s = author.secUid else { err = "没有作者信息"; hasMore = false; return }
+            guard let s = author.secUid else { err = "没有作者信息"; hasMore = false; postsSettled = true; return }
             async let profile: Void = loadProfile(s)
             async let state: Void = loadFollow(s)
             _ = await (profile, state)
@@ -3250,6 +3263,7 @@ struct DYAuthorScreen: View {
                let item = try? await bridge.awemeDetail(id), item.author.secUid == s {
                 posts = [item]
                 hasMore = false
+                postsSettled = true
                 return
             }
             #endif
@@ -3362,7 +3376,7 @@ struct DYAuthorScreen: View {
             guard !loading else { return [] }
             loading = true
         }
-        defer { loading = false }
+        defer { loading = false; postsSettled = true }
         do {
             let r = try await bridge.userPosts(sec, cursor: cursor)
             let seen = Set(posts.map(\.id))

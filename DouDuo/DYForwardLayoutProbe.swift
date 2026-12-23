@@ -21,11 +21,10 @@ struct DYForwardLayoutProbe: View {
                 Button("分享") { showing = true }.accessibilityIdentifier("douyin.share")
             }
         }
-        .fullScreenCover(isPresented: $showing) {
-            DYForwardScreen(item: item).presentationBackground(.clear)
-        }
+        .modifier(DYShareCardPresentation(isPresented: $showing) {
+            DYForwardScreen(item: item, onWatchLater: {}, onDislike: {})
+        })
         .modifier(DYForwardFeedbackPresentation(bottomInset: 16))
-        .preferredColorScheme(.dark)
     }
 }
 #endif

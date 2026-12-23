@@ -26,6 +26,5 @@ for(const text of ['选择朋友 最近联系 发送','搜索朋友 分享给朋
 }
 assert(source.includes('config.websiteDataStore = .default()'));
 assert(source.includes('config.mediaTypesRequiringUserActionForPlayback = .all'));
-assert(source.includes('fullScreenCover(isPresented: $showing)'));
 assert(!js.includes('.click('));
 console.log('PASS actual opener: verified official selectors, domain guard, hover-only, login/ready, idempotent mobile focus; no recipients clicked and no send requests');

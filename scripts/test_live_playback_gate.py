@@ -277,12 +277,12 @@ class LivePlaybackGateTests(unittest.TestCase):
         self.assertIn(".pause()", background_pause)
         self.assertNotIn("setActive(false", background_pause)
         messages = (ROOT / "DouDuo/DouyinMessages.swift").read_text()
-        # The share bubble keeps playing; full covers pause.
-        native_share = messages.split("struct DYForwardPresentation:", 1)[1].split("struct DYForwardMenu:", 1)[0]
-        self.assertNotIn("pauseAll", native_share)
-        self.assertIn("if bubbleAnchor == nil && !fromOfflineLibrary { DDPlayback.shared.pauseAll(reason: .cover) }", messages)
-        self.assertIn("if bubbleAnchor == nil && !fromOfflineLibrary { DDPlayback.shared.releaseCover() }", messages)
-        self.assertEqual(messages.count("pauseAll(reason: .cover)"), 2)
+        # The share card keeps playing.
+        share = messages.split("struct DYForwardScreen:", 1)[1].split("struct DYForwardSystemShare:", 1)[0]
+        self.assertNotIn("pauseAll", share)
+        self.assertNotIn("releaseCover", share)
+        self.assertNotIn("DDPlayback", (ROOT / "DouDuo/DouyinForwardPanel.swift").read_text())
+        self.assertEqual(messages.count("pauseAll(reason: .cover)"), 1)
         self.assertNotIn("DDPlayback.shared.pauseAll()", messages)
         plist = (ROOT / "DouDuo/Info.plist").read_text()
         self.assertIn("UIBackgroundModes", plist)
@@ -294,7 +294,7 @@ class LivePlaybackGateTests(unittest.TestCase):
         self.assertIn("func pauseForInactivity()", player)
         self.assertIn("func releaseCover()", player)
         self.assertIn("coverHold", player)
-        self.assertEqual(messages.count("releaseCover()"), 2)
+        self.assertEqual(messages.count("releaseCover()"), 1)
         self.assertIn("<string>audio</string>", plist)
         project = (ROOT / "project.yml").read_text()
         self.assertIn("UIBackgroundModes:", project)

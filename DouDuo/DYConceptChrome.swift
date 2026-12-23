@@ -5,8 +5,6 @@ import SwiftUI
 /// 下面是导航胶囊（浅黑玻璃：信息 / 我的 / 更多）。概念简洁的导航胶囊仍是 推荐 / 直播 / 信息 / 我的 / 更多。
 /// 手指按住导航胶囊：胶囊放大，指下那一格弹出放大镜 + 文字，滑动跟手，松手落在哪格就去哪格。
 enum DYConceptMetrics {
-    /// 概念简洁转发对话框的显示比例：原尺寸的 0.9
-    static let forwardBubbleScale: CGFloat = 0.9
     /// 两根胶囊同宽，与简洁模式的按钮胶囊一致
     static let width: CGFloat = 48
     /// 离屏幕右缘、底缘：底边要高过屏幕右下角圆弧，否则胶囊下端被圆角切掉
@@ -20,9 +18,6 @@ enum DYConceptMetrics {
     static let navPadding: CGFloat = 4
     static let railSpacing: CGFloat = 2
     /// 「更多」面板每格宽度
-    /// 对话框尖角伸出的长度，以及尖角中心离面板底边的距离
-    static let bubbleTail: CGFloat = 12
-    static let bubbleTailBottom: CGFloat = 34
     /// 按钮图标默认为简洁模式的 80%（实际尺寸见 DYConceptRailLayout，按屏幕高度在 95%～60% 之间取）
     static let railGlyphScale: CGFloat = 0.8
     /// 两根胶囊之间的缝
@@ -42,46 +37,6 @@ enum DYConceptMetrics {
 extension EnvironmentValues {
     /// 概念简洁：按钮列的尺寸（外壳按屏幕高度算好传给视频页里画按钮的地方）
     @Entry var dyConceptRailLayout = DYConceptRailLayout.at(0, avatar: false)
-}
-
-/// 漫画对话框：圆角矩形 + 一缘一个弯弯的尖角（尖角指向「更多」那一格）
-struct DYSpeechBubble: Shape {
-    var radius: CGFloat
-    var tail: CGFloat
-    /// 尖角中心离底边的距离
-    var tailBottom: CGFloat
-    /// 尖角在左边（胶囊靠左时面板长在胶囊右侧，尖角朝左指向胶囊）
-    var tailOnLeading = false
-
-    func path(in rect: CGRect) -> Path {
-        let body = CGRect(x: rect.minX, y: rect.minY, width: rect.width - tail, height: rect.height)
-        let r = min(radius, body.height / 2, body.width / 2)
-        let cy = min(max(rect.maxY - tailBottom, body.minY + r + 10), body.maxY - r - 10)
-        let half: CGFloat = 10
-        var p = Path()
-        p.move(to: CGPoint(x: body.minX + r, y: body.minY))
-        p.addLine(to: CGPoint(x: body.maxX - r, y: body.minY))
-        p.addArc(center: CGPoint(x: body.maxX - r, y: body.minY + r), radius: r,
-                 startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false)
-        p.addLine(to: CGPoint(x: body.maxX, y: cy - half))
-        // 尖角：上沿微凹、下沿微凸，像手画的对话框
-        p.addQuadCurve(to: CGPoint(x: rect.maxX, y: cy + 3), control: CGPoint(x: body.maxX + tail * 0.45, y: cy - 2))
-        p.addQuadCurve(to: CGPoint(x: body.maxX, y: cy + half), control: CGPoint(x: body.maxX + tail * 0.35, y: cy + half - 1))
-        p.addLine(to: CGPoint(x: body.maxX, y: body.maxY - r))
-        p.addArc(center: CGPoint(x: body.maxX - r, y: body.maxY - r), radius: r,
-                 startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false)
-        p.addLine(to: CGPoint(x: body.minX + r, y: body.maxY))
-        p.addArc(center: CGPoint(x: body.minX + r, y: body.maxY - r), radius: r,
-                 startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
-        p.addLine(to: CGPoint(x: body.minX, y: body.minY + r))
-        p.addArc(center: CGPoint(x: body.minX + r, y: body.minY + r), radius: r,
-                 startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
-        p.closeSubpath()
-        guard tailOnLeading else { return p }
-        // 左右镜像：尖角换到左缘，圆角矩形位置不变
-        return p.applying(CGAffineTransform(scaleX: -1, y: 1)
-            .concatenating(CGAffineTransform(translationX: rect.width, y: 0)))
-    }
 }
 
 /// 概念按钮胶囊里的一格：实心图标（简洁模式的 80%）+ 下面的数字
@@ -346,73 +301,6 @@ struct DYConceptRailLayout: Equatable {
     static func forScreen(height h: CGFloat, avatar shows: Bool = true, items: Int = 5) -> DYConceptRailLayout {
         guard h > 0 else { return at(0, avatar: shows) }
         return fitting(h - DYConceptMetrics.railBottom(items: items) - 12, avatar: shows)
-    }
-}
-
-
-/// 概念简洁：从转发键弹出的漫画对话框（直播间用）。样式、比例和视频的转发对话框一致：尖角指着转发键，点外面或再点转发键收回
-struct DYConceptShareBubble: View {
-    let anchor: CGRect
-    let title: String
-    let url: URL
-    let text: String
-    let onClose: () -> Void
-    @Environment(\.appTheme) private var theme
-    @Environment(\.colorScheme) private var scheme
-    var body: some View {
-        GeometryReader { geo in
-            let g = geo.frame(in: .global)
-            let a = anchor.offsetBy(dx: -g.minX, dy: -g.minY)
-            let tail = DYConceptMetrics.bubbleTail
-            let tailBottom = DYConceptMetrics.bubbleTailBottom
-            let onLeft = a.midX < geo.size.width / 2
-            ZStack(alignment: onLeft ? .bottomLeading : .bottomTrailing) {
-                Color.black.opacity(0.18)
-                    .contentShape(Rectangle())
-                    .onTapGesture { DYLiveModel.log("DDFORWARD live bubble close src=outside"); onClose() }
-                    .accessibilityHidden(true)
-                panel
-                    .padding(onLeft ? .leading : .trailing, tail)
-                    .glassEffect(.regular.tint(Color.black.opacity(0.6)),
-                                 in: DYSpeechBubble(radius: 26, tail: tail, tailBottom: tailBottom, tailOnLeading: onLeft))
-                    .environment(\.colorScheme, .dark)
-                    .scaleEffect(DYConceptMetrics.forwardBubbleScale, anchor: UnitPoint(x: onLeft ? 0 : 1, y: 1))
-                    .padding(onLeft ? .leading : .trailing, max(0, (onLeft ? a.maxX : geo.size.width - a.minX) + 2))
-                    .padding(.bottom, max(8, geo.size.height - (a.midY + tailBottom)))
-            }
-            .frame(width: geo.size.width, height: geo.size.height)
-        }
-        .ignoresSafeArea()
-        .accessibilityIdentifier("douyin.feed.live.shareBubble")
-    }
-
-    private var panel: some View {
-        let fg = theme.media.onMedia.color(for: scheme)
-        return VStack(alignment: .leading, spacing: 14) {
-            Text(title).font(.headline).foregroundStyle(fg)
-            HStack(spacing: 18) {
-                Button {
-                    UIPasteboard.general.string = text + " " + url.absoluteString
-                    DYActionHUD.show("已复制直播间链接", icon: "link")
-                    onClose()
-                } label: { tile("link", "复制链接", fg) }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("douyin.feed.live.share.copy")
-                ShareLink(item: url, subject: Text(title), message: Text(text)) { tile("square.and.arrow.up", "其他分享", fg) }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("douyin.feed.live.share.other")
-            }
-        }
-        .padding(20)
-        .fixedSize()
-    }
-
-    private func tile(_ icon: String, _ label: String, _ fg: Color) -> some View {
-        VStack(spacing: 8) {
-            Image(systemName: icon).font(.system(size: 20, weight: .semibold)).foregroundStyle(fg)
-                .frame(width: 52, height: 52).glassEffect(.clear, in: .circle)
-            Text(label).font(.caption).foregroundStyle(fg.opacity(0.9))
-        }
     }
 }
 

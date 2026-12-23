@@ -62,7 +62,6 @@ struct DYFeedLivePage: View {
     /// 胶囊靠左：直播间的信息块给左边的胶囊让位
     private var conceptCapsuleLeft: Bool { DYSideColumn.followsLeft }
     /// 概念简洁：转发键位置（全局坐标）和对话框开关
-    @State private var shareAnchor: CGRect = .zero
     @State private var shareOpen = false
     @Environment(\.horizontalSizeClass) private var hSize
     @Environment(\.verticalSizeClass) private var vSize
@@ -225,8 +224,8 @@ struct DYFeedLivePage: View {
             if let c = await DYLiveEnterClient.stats(webRid: live.webRid) { liveLikes = c.like; liveViewers = c.viewers; liveTotal = c.total }
             else if isCurrent, DYLiveEnterClient.isEnded(webRid: live.webRid) { markEnded() }
         }
-        .modifier(DYConceptLiveShareOverlay(open: $shareOpen, isCurrent: isCurrent, anchor: shareAnchor,
-                                            url: room.webURL, text: shareText))
+        .modifier(DYShareCardPresentation(isPresented: $shareOpen) { DYLiveShareCard(url: room.webURL, text: shareText) })
+        .onChange(of: isCurrent) { _, c in if !c { shareOpen = false } }
         .accessibilityIdentifier("douyin.feed.live")
     }
 
@@ -247,9 +246,9 @@ struct DYFeedLivePage: View {
     private var conceptActions: some View {
         DYConceptLiveColumn(likes: liveLikes.map(DYFormat.count) ?? "", viewers: liveViewers ?? live.viewers,
                             total: liveTotal ?? "", tint: fg, enter: enter, share: {
-            DYLiveModel.log("DDFORWARD live share tap open=\(shareOpen)")
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { shareOpen.toggle() }
-        }, anchor: { shareAnchor = $0 })
+            DYLiveModel.log("DDFORWARD live share tap")
+            shareOpen = true
+        })
     }
 
     private var shareText: String {
@@ -559,7 +558,6 @@ struct DYConceptLiveColumn: View {
     let tint: Color
     let enter: () -> Void
     let share: () -> Void
-    let anchor: (CGRect) -> Void
     @Environment(\.dyConceptRailLayout) private var l
     var body: some View {
         VStack(spacing: l.spacing) {
@@ -571,7 +569,6 @@ struct DYConceptLiveColumn: View {
                                 scale: l.glyph, number: l.number, iconScale: 122.0 / 153.0, action: enter)
             DYConceptRailButton(icon: DYSideColumn.icon("arrowshape.turn.up.right", "share"), text: "", tint: tint, id: "douyin.feed.live.share",
                                 name: "转发直播间", scale: l.glyph, number: l.number, action: share)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { anchor($0) }
         }
         .padding(.vertical, DYConceptRailLayout.verticalPadding)
         .frame(width: DYConceptMetrics.width)
@@ -582,22 +579,21 @@ struct DYConceptLiveColumn: View {
 }
 
 /// 概念简洁直播的转发对话框叠层（拆出来：body 太长时编译器推不动类型）
-private struct DYConceptLiveShareOverlay: ViewModifier {
-    @Binding var open: Bool
-    let isCurrent: Bool
-    let anchor: CGRect
+private struct DYLiveShareCard: View {
     let url: URL
     let text: String
-    func body(content: Content) -> some View {
-        content
-            .overlay {
-                if open, isCurrent {
-                    DYConceptShareBubble(anchor: anchor, title: "分享直播间", url: url, text: text) {
-                        withAnimation(.easeOut(duration: 0.2)) { open = false }
-                    }
-                    .transition(.scale(scale: 0.1, anchor: .trailing).combined(with: .opacity))
-                }
-            }
-            .onChange(of: isCurrent) { _, c in if !c { open = false } }
+    @Environment(\.dismiss) private var dismiss
+    @State private var showOtherApps = false
+    var body: some View {
+        DYNativeForwardPanel(title: "分享直播间",
+                             actions: [.init(id: "copy", title: "复制链接", symbol: "link"),
+                                       .init(id: "other", title: "更多分享", symbol: "square.and.arrow.up")],
+                             onAction: { id in
+                                 guard id == "copy" else { showOtherApps = true; return }
+                                 UIPasteboard.general.string = text + " " + url.absoluteString
+                                 DYActionHUD.show("已复制直播间链接", icon: "link")
+                                 dismiss()
+                             }, onClose: { dismiss() }, showsContacts: false)
+            .sheet(isPresented: $showOtherApps) { DYForwardSystemShare(url: url) }
     }
 }

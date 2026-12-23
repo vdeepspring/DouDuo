@@ -2632,7 +2632,10 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                 Text(t).font(.footnote.weight(.medium)).foregroundStyle(.white)
                     .padding(.horizontal, 14).padding(.vertical, 8)
                     .background(Capsule().fill(.black.opacity(0.62)))
-                    .frame(maxHeight: .infinity, alignment: .center)
+                    // 跟 DYActionHUD 同一位置
+                    .padding(.bottom, DYSideColumn.noticeBottom)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .ignoresSafeArea(.container)
                     .transition(.opacity)
                     .allowsHitTesting(false)
                     .accessibilityIdentifier("douyin.toast")
@@ -3159,8 +3162,7 @@ struct DYUpstreamVideoPage: View {
     @State private var heart = false
     @State private var shareCoversOfflineVideo = false
     /// 概念简洁：转发对话框开着没有、分享键在屏幕上的位置（对话框的尖角指着它）
-    @State private var showForwardBubble = false
-    @State private var shareAnchor: CGRect = .zero
+    @State private var showForward = false
     @State private var saving = false
     @FocusState private var danmakuFocused: Bool
     @StateObject private var dm = DYDanmakuModel()
@@ -3322,13 +3324,15 @@ struct DYUpstreamVideoPage: View {
         .preference(key: DYFeedInputActivePreference.self, value: isCurrent && dm.showInput)
         .preference(key: DYFeedComposerPreference.self, value: composerEntry)
         .preference(key: DYFeedRailPreference.self, value: railEntry(fg))
-        .modifier(DYForwardBubblePresentation(item: item, isPresented: $showForwardBubble, anchor: shareAnchor,
-                                              fromOfflineLibrary: usesOfflineFile,
-                                              onlineActionsAllowed: offlinePlayback?.onlineActionsAllowed != false))
+        .modifier(DYShareCardPresentation(isPresented: $showForward) {
+            DYForwardScreen(item: item, fromOfflineLibrary: usesOfflineFile,
+                            onlineActionsAllowed: offlinePlayback?.onlineActionsAllowed != false,
+                            onWatchLater: bridge == nil ? nil : { addWatchLater() }, onDislike: onDislike)
+        })
         .preference(key: DYTouchpadActionsKey.self, value: isCurrent && onBack == nil ? DYTouchpadActions(id: item.id, view: AnyView(actions(fg))) : nil)
         .animation(.snappy, value: heart)
         .onChange(of: isCurrent) { _, c in
-            if !c { dm.showInput = false; showForwardBubble = false }
+            if !c { dm.showInput = false; showForward = false }
             if c, onBack == nil { DYBoostRouter.shared.adopt(boost) }
         }
         .onAppear { if isCurrent, onBack == nil { DYBoostRouter.shared.adopt(boost) } }
@@ -3561,14 +3565,13 @@ struct DYUpstreamVideoPage: View {
             DYConceptRailButton(icon: DYSideColumn.icon("star", "star", on: collected), text: DYFormat.count(item.stats.collect + (collected ? 1 : 0)),
                                 tint: collected ? theme.status.warning.color(for: scheme) : fg, id: "douyin.collect", name: "收藏",
                                 scale: l.glyph, number: l.number, blocksTap: { boost.blocksTap }, action: collectWithHUD)
-            // 分享键就是转发：从这里弹出漫画对话框（朋友 / 复制链接 / 下载 / 其他分享）
-            DYConceptRailButton(icon: DYSideColumn.icon("arrowshape.turn.up.right", "share", on: showForwardBubble), text: DYFormat.count(item.stats.share), tint: fg,
+            // 分享键就是转发：弹系统卡片（好友 / 复制链接 / 下载 / 更多分享）
+            DYConceptRailButton(icon: DYSideColumn.icon("arrowshape.turn.up.right", "share", on: showForward), text: DYFormat.count(item.stats.share), tint: fg,
                                 id: "douyin.share", name: "转发", scale: l.glyph, number: l.number,
                                 blocksTap: { boost.blocksTap }) {
-                DYLiveModel.log("DDFORWARD share tap open=\(showForwardBubble)")
-                DYForwardBubblePresentation.set($showForwardBubble, !showForwardBubble)
+                DYLiveModel.log("DDFORWARD share tap ")
+                showForward = true
             }
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { shareAnchor = $0 }
         }
         .padding(.vertical, DYConceptRailLayout.verticalPadding)
         .frame(width: DYConceptMetrics.width)
@@ -3592,11 +3595,11 @@ struct DYUpstreamVideoPage: View {
             DYRailSlot(id: "douyin.collect", icon: collected ? "star.fill" : "star", text: DYFormat.count(item.stats.collect + (collected ? 1 : 0)),
                        tint: collected ? theme.status.warning.color(for: scheme) : fg, action: onCollect),
         ]
-        // 原来的全屏（铺满）键换成转发，铺满收进「更多」；转发弹概念同款对话框，尖角指着这颗
+        // 原来的全屏（铺满）键换成转发，铺满收进「更多」；转发弹分享卡片
         out.append(DYRailSlot(id: "douyin.share", icon: "arrowshape.turn.up.right", text: DYFormat.count(item.stats.share),
-                              tint: fg, label: "转发", onFrame: { shareAnchor = $0 }) {
-            DYLiveModel.log("DDFORWARD share tap open=\(showForwardBubble) bar=rail")
-            DYForwardBubblePresentation.set($showForwardBubble, !showForwardBubble)
+                              tint: fg, label: "转发") {
+            DYLiveModel.log("DDFORWARD share tap  bar=rail")
+            showForward = true
         })
         return out
     }

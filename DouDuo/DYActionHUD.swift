@@ -78,7 +78,8 @@ struct DYActionHUDView: View {
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
     var body: some View {
-        GeometryReader { geo in
+        ZStack(alignment: .bottom) {
+            Color.clear
             if model.visible {
                 HStack(spacing: 8) {
                     Image(systemName: model.icon).font(.system(size: 16, weight: .semibold))
@@ -89,12 +90,15 @@ struct DYActionHUDView: View {
                 .background(Capsule().fill(.black.opacity(0.72)))
                 .themeShadow(.mediaLabel)
                 .id(model.tick)
-                .transition(.scale(scale: 0.6).combined(with: .opacity))
-                .position(x: geo.size.width / 2, y: geo.size.height * 0.42)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .padding(.horizontal, 24)
+                // 靠下不挡画面，位置见 noticeBottom
+                .padding(.bottom, DYSideColumn.noticeBottom)
                 .accessibilityIdentifier("douyin.hud")
             }
         }
         .allowsHitTesting(false)
-        .ignoresSafeArea()
+        // 只忽略屏幕边缘；键盘弹着时要停在键盘上面
+        .ignoresSafeArea(.container)
     }
 }

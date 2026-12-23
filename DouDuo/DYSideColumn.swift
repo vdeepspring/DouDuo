@@ -22,6 +22,9 @@ final class DYSideColumn {
     static var fillsByDefault: Bool { shared.barAtBottom && !shared.closed && !shared.narrow }
     /// 标签栏在底部时，文案和进度条往上让这么多，不被栏压住
     nonisolated static var bottomLift: CGFloat { MainActor.assumeIsolated { shared.barAtBottom ? 32 : 0 } }
+    /// 操作结果提示（「链接已复制」等）离屏幕底多远：外屏窄，停在左下角作者和文案上面；
+    /// 内屏靠底，标签栏在底部时停在它上面
+    static var noticeBottom: CGFloat { shared.closed ? 144 : shared.barAtBottom ? 100 : 36 }
     /// 直播卡的文案在底部标签栏上面多抬一点
     nonisolated static var liveLift: CGFloat { bottomLift > 0 ? bottomLift + 40 : 0 }
     /// 标签栏在底部时，按钮列在标签栏上面，底边跟进度条的线齐平，和左边的作者、文案成一组。

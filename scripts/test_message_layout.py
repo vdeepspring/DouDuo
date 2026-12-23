@@ -20,6 +20,12 @@ check("DYChatWebSurface(" in bg, "发消息用的网页一直挂在分栏后面"
 check(".navigationBarBackButtonHidden(composer.working)" in screen, "图片发送中不能退出聊天")
 check(".toolbarVisibility(sizeClass == .compact && navigation.isChat ? .hidden : .automatic, for: .tabBar)" in screen, "外屏进聊天收起标签栏，内屏分栏时留着")
 check(".toolbarRole(.editor)\n        .navigationBarTitleDisplayMode(.inline)" in screen, "聊天标题靠左且滚动时不消失")
+chat, comp, head = ((R / f).read_text() for f in ("DYNativeChatView.swift", "DYChatComposer.swift", "DYChatHeader.swift"))
+check(".scrollEdgeEffectStyle(.soft, for: .vertical)" in chat, "消息滑到标题和输入框附近柔和渐隐")
+check("bubbleRow(m).padding(.leading, 20).padding(.trailing, 12)" in chat and "width: 36, height: 36" in chat and "width: 36, height: 36" in head, "标题头像和消息头像左边对齐、一样大")
+check("GlassEffectContainer(" in comp and comp.count(".glassEffect(.regular.interactive()") == 2, "输入框是系统玻璃，图片单独一颗，按下有反馈")
+bar = screen[screen.index("private var composerBar"):][:3200]
+check(".frame(height: 36)" in bar and ".ignoresSafeArea(edges: [.bottom, .horizontal])" in bar, "输入框下面只剩背景，不透出消息")
 streak = screen[screen.index("row.streak != snapshot.streak"):][:700]
 check("conversations.first(where: { $0.id == id })" in streak, "更新火花不把旧未读写回列表")
 check("DDAppearance.key" not in every and "douyin_appearance_v1" not in every, "没有单独的外观设置，跟随系统")

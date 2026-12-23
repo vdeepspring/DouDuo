@@ -1730,7 +1730,18 @@ struct DYMessagesScreen: View {
                     .accessibilityIdentifier("douyin.messages.composer.connecting")
             }
         }
-        .padding(.horizontal, 16).padding(.bottom, 8)
+        .padding(.leading, 20).padding(.trailing, 12).padding(.bottom, 8)   // 两边跟头像对齐
+        // 消息在输入框上沿淡出，到胶囊中段收完；再往下只剩背景，不透出内容
+        .background {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [Color.ddMessageChatBackground.opacity(0), .ddMessageChatBackground], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 36)
+                Color.ddMessageChatBackground
+            }
+            .padding(.top, -10)
+            .ignoresSafeArea(edges: [.bottom, .horizontal])
+            .allowsHitTesting(false)
+        }
     }
 
     /// 陌生人聚合项展开后，进第一屏里第一个真实会话（没有则停在陌生人列表，也能返回）

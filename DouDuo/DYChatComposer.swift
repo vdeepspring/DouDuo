@@ -28,7 +28,11 @@ struct DYChatComposer: View {
                 DYChatEmojiPanel(onInsert: model.insert, onDelete: model.deleteBackward)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            HStack(spacing: 0) {
+            // 图片单独一颗圆玻璃，文字、表情、发送在胶囊里；放同一个容器，靠近时玻璃才会融合
+            GlassEffectContainer(spacing: 8) { HStack(alignment: .bottom, spacing: 8) {
+            photoButton
+                .glassEffect(.regular.interactive(), in: .circle)
+            HStack(alignment: .bottom, spacing: 0) {
                 if focused {
                     // 系统键盘和多数第三方键盘没有「收起」键：输入时给一个写明「收起」的按钮
                     Button { focused = false } label: {
@@ -37,8 +41,7 @@ struct DYChatComposer: View {
                             Text("收起").font(.caption)
                         }
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 9).frame(height: 32)
-                        .background(Capsule().fill(Color.white.opacity(0.12)))
+                        .padding(.horizontal, 9).frame(height: 44)
                         .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
@@ -56,21 +59,24 @@ struct DYChatComposer: View {
                                 .accessibilityHidden(true)
                         }
                     }
-                    .padding(.leading, focused ? 2 : 20).padding(.trailing, 6)
-                photoButton
+                    .padding(.leading, focused ? 2 : 16).padding(.trailing, 6)
+                    .frame(minHeight: 44)   // 单行时跟图标同一条中线
                 emojiButton
-                action(.send, label: "发送", image: "MessageSend", size: 32)
-                    .opacity(model.canSend ? 1 : 0.35)
-                    .disabled(!model.canSend)
+                if model.canSend {
+                    action(.send, label: "发送", image: "MessageSend", size: 32)
+                        .transition(.scale.combined(with: .opacity))
+                }
             }
-            .padding(.trailing, 8)
+            .padding(.trailing, 4)
             .frame(minHeight: 44)
-            .glassEffect(.regular, in: .capsule)
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
+            } }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { model.height = $0 }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("douyin.messages.composer")
         }
         .animation(.easeOut(duration: 0.15), value: focused)
+        .animation(.easeOut(duration: 0.15), value: model.canSend)
         .animation(.easeOut(duration: 0.2), value: emojiOpen)
         .onChange(of: active) { _, active in if !active { focused = false; emojiOpen = false } }
         .onChange(of: focused) { _, focused in
@@ -108,9 +114,9 @@ struct DYChatComposer: View {
         PhotosPicker(selection: $pickedPhoto, matching: .images, photoLibrary: .shared()) {
             Group {
                 if photoLoading { ProgressView() }
-                else { Image("MessageAttachment").resizable().scaledToFit().frame(width: 28, height: 28) }
+                else { Image(systemName: "photo").font(.system(size: 19)).foregroundStyle(.primary) }
             }
-            .frame(width: 40, height: 44).contentShape(.rect)
+            .frame(width: 44, height: 44).contentShape(.circle)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("发送图片")
@@ -136,11 +142,8 @@ struct DYChatComposer: View {
             emojiOpen.toggle()
         } label: {
             Group {
-                if emojiOpen {
-                    Image(systemName: "keyboard").font(.system(size: 20, weight: .regular)).foregroundStyle(.primary)
-                } else {
-                    Image("MessageEmoji").resizable().scaledToFit().frame(width: 28, height: 28)
-                }
+                Image(systemName: emojiOpen ? "keyboard" : "face.smiling")
+                    .font(.system(size: 21)).foregroundStyle(.primary)
             }
             .frame(width: 40, height: 44).contentShape(.rect)
         }

@@ -244,11 +244,12 @@ struct DYNativeChatView: View {
                                 .font(.caption2).foregroundStyle(.secondary)
                                 .padding(.top, 6)
                         }
-                        bubbleRow(m).id(m.rowKey)
+                        // 左边 20 = 系统标题的左边距，消息头像跟标题头像对齐。
+                        // 边距加在行里：加在整个列表上左右不等，滚到底时会横着偏 4pt
+                        bubbleRow(m).padding(.leading, 20).padding(.trailing, 12).id(m.rowKey)
                     }
                     Color.clear.frame(height: 1).id("bottom")
                 }
-                .padding(.horizontal, 12)
                 .padding(.top, topInset)
             }
             // 底部留白用 contentMargins：贴底锚点按「可视区底 = 输入框上沿」算，最后一条不会钻到输入框下面
@@ -259,6 +260,8 @@ struct DYNativeChatView: View {
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .scrollDismissesKeyboard(.interactively)
+            // 消息滑到标题和输入框附近时逐渐变糊变淡，不要硬分隔线
+            .scrollEdgeEffectStyle(.soft, for: .vertical)
             .overlay {
                 if model.loading && model.messages.isEmpty {
                     ProgressView().tint(.primary)

@@ -1,5 +1,5 @@
 #if DEBUG
-import Foundation
+import UIKit
 
 /// A disconnected HTML document with no account cookies, network, or send handler.
 /// Only explicit UI-test launches use it; release builds contain no fixture.
@@ -45,9 +45,27 @@ enum DYMessageFixture {
             var m = DYIMMessage(serverID: UInt64(i), type: 7, sender: i % 2 == 0 ? 0 : 7, createdMS: UInt64(Date().timeIntervalSince1970 * 1000) - UInt64(17 - i) * 90_000,
                                 content: #"{"aweType":700,"text":"第 \#(i) 条：今天的风景很好，想与你分享。"}"#)
             m.index = UInt64(i)
+            // 彩色视频卡：看玻璃和边缘渐隐压在画面上的效果
+            if colorful, i % 3 == 0 || i > 14 {
+                m = DYIMMessage(serverID: m.serverID, type: 8, sender: m.sender, createdMS: m.createdMS,
+                                content: #"{"aweType":800,"itemId":"1","content_title":"彩色假视频，标题压在画面上","content_name":"假作者","cover_width":9,"cover_height":16,"cover_url":{"url_list":["\#(cover.absoluteString)"]}}"#)
+                m.index = UInt64(i)
+            }
             return m
         }
     }
+
+    private static var colorful: Bool { ProcessInfo.processInfo.environment["DOUDUO_MESSAGE_VIDEO"] == "1" }
+    private static let cover: URL = {
+        let size = CGSize(width: 270, height: 480), url = URL.temporaryDirectory.appending(path: "dd-fixture-cover.png")
+        let image = UIGraphicsImageRenderer(size: size).image { c in
+            for (i, color) in [UIColor.systemOrange, .systemTeal, .systemPink, .systemYellow, .systemIndigo, .systemGreen].enumerated() {
+                color.setFill(); c.fill(CGRect(x: 0, y: CGFloat(i) * 80, width: 270, height: 80))
+            }
+        }
+        try? image.pngData()?.write(to: url)
+        return url
+    }()
 
     static let html = #"""
     <!doctype html><html><head>

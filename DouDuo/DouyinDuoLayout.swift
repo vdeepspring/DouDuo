@@ -943,9 +943,11 @@ struct DYClosedPortraitAlignment: ViewModifier {
         // 单列侧栏：外屏竖拿时画面整块放在侧栏左边。评论把视频移走时由评论的位移接管
         let inColumn = hingeClosed && raisesFit && !fills
         let place = inColumn ? DYSideColumn.placement(viewport: viewport, videoAspect: videoAspect, column: DYSideColumn.width) : (scale: 1, x: 0)
+        // 内屏竖拿：画面让开右下角的按钮列
+        let shift = hingeClosed || !raisesFit ? .zero : DYSideColumn.openShift(viewport: viewport, videoAspect: videoAspect, fillWidth: fills)
         content.scaleEffect(place.scale).offset(x: inColumn ? place.x : DYDuoMetrics.closedPortraitVideoOffset(viewport: viewport, videoAspect: videoAspect,
-                                                                 fills: fills, isDuo: DYDuoMetrics.isDuoHardware, isClosed: hingeClosed),
-                       y: 0)
+                                                                 fills: fills, isDuo: DYDuoMetrics.isDuoHardware, isClosed: hingeClosed) + shift.width,
+                       y: shift.height)
     }
 }
 

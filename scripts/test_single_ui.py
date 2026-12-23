@@ -24,12 +24,14 @@ check("let actions: AnyView? = entry?.actions" in feed and "more: tab == .live ?
 check("|| commentRailSettle }" in feed, "评论打开时整列收起")
 
 check(".glassEffect(.clear.interactive(), in: .capsule)" in col and ".background(.black.opacity(0.35), in: .capsule)" in col and chrome.count("DYSideColumnGlass()") == 1, "按钮列是高透玻璃，下面垫淡黑保证看得清")
-check(feed.count("DYSideColumn.railBottom(") == 2 and "tabsBesideClock(width: feedHost.width) ? 24" in feed, "内屏竖拿：按钮列在右下角，频道跟时间同一行")
+check(feed.count("DYSideColumn.railBottom(") == 2 and feed.count("bottomInset: insets.bottom))\n") == 2 and "tabsBesideClock(width: feedHost.width) ? 24" in feed, "内屏竖拿：按钮列在标签栏上面，频道跟时间同一行")
 check('DYSideColumn.icon("heart", "heart", on: liked)' in feed and 'DYSideColumn.icon("star", "star", on: collected)' in feed, "图标描边，点过才实心")
 check("hingeClosed && feedHost.height > feedHost.width ? DYSideColumn.width : 0" in feed, "顶部频道按画面宽度居中")
 
 i = col.index("nonisolated static func placement")
 fn = col[i:col.index("\n    }\n", i) + 7].replace("nonisolated ", "")
+j = col.index("nonisolated static func clearing")
+fn += col[j:col.index("\n    }\n", j) + 7].replace("nonisolated ", "").replace(".zero", "CGSize(width: 0, height: 0)")
 src = "import Foundation\nenum G {\n" + fn + """}
 func ok(_ c: Bool, _ m: String) { print((c ? "PASS " : "FAIL ") + m); if !c { exit(1) } }
 let v = CGSize(width: 466, height: 678), c: CGFloat = 84
@@ -44,6 +46,14 @@ let nearW = 466 * near.scale
 ok(abs(nearW - 382) < 0.01 && abs((466 - nearW) / 2 + near.x) < 0.01, "3:4 竖视频缩到侧栏左边，不进侧栏")
 let open = G.placement(viewport: CGSize(width: 951, height: 669), videoAspect: 9.0 / 16, column: c)
 ok(open.scale == 1 && open.x == 0, "横着的屏不挪画面")
+let p = CGSize(width: 669, height: 951)
+func still(_ s: CGSize) -> Bool { s.width == 0 && s.height == 0 }
+func s(_ a: Double, _ v: CGSize) -> CGSize { G.clearing(viewport: v, videoAspect: a, railWidth: 80, railTop: 361, topLimit: 64) }
+let t = s(9.0 / 16, p), l = s(16.0 / 9, p)
+ok(t.height == 0 && abs((669 - 951 * 9.0 / 16) / 2 - t.width - 80) < 0.01, "内屏竖拿：竖视频左移刚好让开按钮列")
+ok(l.width == 0 && abs((951 - 669 * 9.0 / 16) / 2 - l.height - 361) < 0.01, "内屏竖拿：横视频上移到按钮列上方")
+ok(still(s(3.0 / 4, p)) && still(s(1, p)), "让不开的保持居中")
+ok(still(s(16.0 / 9, CGSize(width: 951, height: 669))), "内屏横拿不挪")
 """
 with tempfile.TemporaryDirectory() as d:
     f = pathlib.Path(d) / "main.swift"; f.write_text(src)

@@ -22,9 +22,18 @@ final class DYSideColumn {
     nonisolated static var bottomLift: CGFloat { MainActor.assumeIsolated { shared.barAtBottom ? 32 : 0 } }
     /// 直播卡的文案在底部标签栏上面多抬一点
     nonisolated static var liveLift: CGFloat { bottomLift > 0 ? bottomLift + 40 : 0 }
-    /// 标签栏在底部时，按钮列落到右下角：底边跟标签栏底边齐平（系统标签栏离屏幕底 20）；窄窗放到标签栏上面
-    nonisolated static func railBottom(_ normal: CGFloat) -> CGFloat {
-        MainActor.assumeIsolated { shared.barAtBottom ? min(normal, shared.narrow ? 90 : 20) : normal }
+    /// 标签栏在底部时，按钮列在标签栏上面，底边跟进度条的线齐平，和左边的作者、文案成一组。
+    /// 线离屏幕底 = 安全区 - 18 + bottomLift + 8（见 mediaBottomPadding）。窄窗固定放到标签栏上面
+    nonisolated static func railBottom(_ normal: CGFloat, bottomInset: CGFloat) -> CGFloat {
+        MainActor.assumeIsolated {
+            guard shared.barAtBottom else { return normal }
+            return min(normal, shared.narrow ? 90 : max(bottomInset, DYDuoMetrics.windowBottomInset) - 10 + bottomLift)
+        }
+    }
+    /// 内屏竖拿：按钮列从屏幕边往里挪，中心对准右上角的电量圈（圈中心离屏幕边 48）
+    static var statusRingShift: CGFloat {
+        guard shared.barAtBottom else { return 0 }
+        return shared.narrow ? 4 : 48 - DYConceptMetrics.edge - DYConceptMetrics.width / 2
     }
     /// 内屏竖着拿：频道跟右上角的时间同一行。分屏窄窗放不下，照旧排在时间下面
     static func tabsBesideClock(width: CGFloat) -> Bool { shared.barAtBottom && !shared.closed && width >= 560 }
@@ -33,7 +42,7 @@ final class DYSideColumn {
     nonisolated static var followsLeft: Bool { MainActor.assumeIsolated { shared.systemEdgeLeft } }
 
     /// 侧栏宽度：系统竖栏的宽度；量不到时按胶囊宽度留
-    static var width: CGFloat { max(DYDuoMetrics.windowRightInset, DYConceptMetrics.trailingReserve) }
+    static var width: CGFloat { max(DYDuoMetrics.windowRightInset, DYConceptMetrics.trailingReserve + statusRingShift) }
 
     /// 单列侧栏用自己画的一套图标（Assets/ColumnIcons，名字以 dy. 开头）：平时描边，选中实心。
     /// 其它模式照旧用系统图标，全实心
@@ -54,6 +63,30 @@ final class DYSideColumn {
         // 9:16 按满高算会比剩下的宽度多出一两个点，这点差距不缩，免得上下露缝
         let scale = fitted <= room + 6 ? 1 : room / fitted
         return (scale, (fitted * scale - viewport.width) / 2)
+    }
+
+    /// 内屏竖拿：画面让开右下角的按钮列。竖视频往左挪、横视频往上挪，刚好让开就停，大小不变。
+    /// 挪了也让不开的（3:4 这类几乎占满屏的）保持居中。railWidth / railTop：按钮列占到离右边、离底边多远
+    nonisolated static func clearing(viewport v: CGSize, videoAspect: Double, railWidth: CGFloat, railTop: CGFloat, topLimit: CGFloat) -> CGSize {
+        guard v.height > v.width, videoAspect > 0 else { return .zero }
+        let w = min(v.width, v.height * videoAspect), h = w / videoAspect
+        if videoAspect < 1 {
+            let side = (v.width - w) / 2, need = railWidth - side
+            return need > 0 && need <= side ? CGSize(width: -need, height: 0) : .zero
+        }
+        let margin = (v.height - h) / 2, need = railTop - margin
+        return need > 0 && need <= margin - topLimit ? CGSize(width: 0, height: -need) : .zero
+    }
+    /// 上面那个按现在的按钮列算好的位移；不是内屏竖拿整页时为 0。
+    /// 底边用固定值（标签栏安全区 83 时按钮列离底 105），不读实时安全区：键盘弹出时画面不会跟着跳
+    /// fillWidth 是「铺满」开关：只有画面真的铺满整页才不挪，横画面在竖屏上铺不满，照样挪
+    static func openShift(viewport: CGSize, videoAspect: Double, fillWidth: Bool) -> CGSize {
+        guard shared.barAtBottom, !shared.closed, !shared.narrow, viewport.width >= 560 else { return .zero }
+        guard !fillWidth || DYVideoFit.contentSize(container: viewport, videoAspect: videoAspect, fillWidth: true) != viewport else { return .zero }
+        let gap: CGFloat = 8
+        return clearing(viewport: viewport, videoAspect: videoAspect,
+                        railWidth: 48 + DYConceptMetrics.width / 2 + gap,
+                        railTop: 105 + DYConceptRailLayout.at(0, avatar: false).height + gap, topLimit: 64)
     }
 }
 
@@ -224,6 +257,7 @@ struct DYSideColumnBackdrop: View {
         let w = min(size.width, size.height * aspect), h = w / aspect
         let place = closed ? DYSideColumn.placement(viewport: size, videoAspect: aspect, column: DYSideColumn.width) : (scale: 1, x: 0)
         let s = CGSize(width: w * place.scale, height: h * place.scale)
-        return CGRect(x: size.width / 2 + place.x - s.width / 2, y: (size.height - s.height) / 2, width: s.width, height: s.height)
+        let shift = closed ? .zero : DYSideColumn.openShift(viewport: size, videoAspect: aspect, fillWidth: false)
+        return CGRect(x: size.width / 2 + place.x + shift.width - s.width / 2, y: (size.height - s.height) / 2 + shift.height, width: s.width, height: s.height)
     }
 }

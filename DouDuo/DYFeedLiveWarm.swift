@@ -308,6 +308,8 @@ struct DYFeedLiveVideo: View {
             let inColumn = hingeClosed && vs.width > 1 && vs.height > 1
             let place = inColumn ? DYSideColumn.placement(viewport: g.size, videoAspect: vs.width / vs.height, column: DYSideColumn.width)
                                  : (scale: 1, x: 0)
+            let shift = hingeClosed || vs.width <= 1 || vs.height <= 1 ? .zero
+                : DYSideColumn.openShift(viewport: g.size, videoAspect: vs.width / vs.height, fillWidth: fillWidth)
             let fitted = vs.width > 1 && vs.height > 1
                 ? DYVideoFit.contentSize(container: g.size, videoAspect: vs.width / vs.height, fillWidth: fillWidth)
                 : g.size
@@ -319,8 +321,8 @@ struct DYFeedLiveVideo: View {
             .scaleEffect(place.scale)
             .position(x: g.size.width / 2 + (inColumn ? place.x : DYDuoMetrics.closedPortraitVideoOffset(
                           viewport: g.size, videoAspect: vs.width > 1 && vs.height > 1 ? vs.width / vs.height : 0,
-                          fills: fillWidth, isDuo: DYDuoMetrics.isDuoHardware, isClosed: hingeClosed)),
-                      y: g.size.height / 2)
+                          fills: fillWidth, isDuo: DYDuoMetrics.isDuoHardware, isClosed: hingeClosed)) + shift.width,
+                      y: g.size.height / 2 + shift.height)
         }
         .opacity(controller.videoSize.width > 0 ? 1 : 0)
         .allowsHitTesting(false)

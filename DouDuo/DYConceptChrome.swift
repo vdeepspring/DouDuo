@@ -109,11 +109,14 @@ struct DYConceptRailLabel: View {
             }
                 .foregroundStyle(tint)
                 .frame(width: 34 * k, height: 34 * k)
-            Text(text).font(.system(size: number, weight: .medium)).monospacedDigit()
-                .foregroundStyle(theme.media.onMedia.color(for: scheme))
-                .lineLimit(1).minimumScaleFactor(0.7)
+            if !text.isEmpty {
+                Text(text).font(.system(size: number, weight: .medium)).monospacedDigit()
+                    .foregroundStyle(theme.media.onMedia.color(for: scheme))
+                    .lineLimit(1).minimumScaleFactor(0.7)
+            }
         }
-        .frame(width: DYConceptMetrics.width, height: 50 * k, alignment: .top)
+        // 没有文字的格子高度不变，图标居中，整列位置不受影响
+        .frame(width: DYConceptMetrics.width, height: 50 * k, alignment: text.isEmpty ? .center : .top)
         .contentShape(Rectangle())
     }
 }
@@ -134,7 +137,7 @@ struct DYConceptRailButton: View {
             DYConceptRailLabel(icon: icon, text: text, tint: tint, scale: scale, number: number, iconScale: iconScale)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(name + "，" + text)
+        .accessibilityLabel(text.isEmpty ? name : name + "，" + text)
         .accessibilityIdentifier(id)
     }
 }
@@ -432,8 +435,8 @@ struct DYStatusColumnAlign: ViewModifier {
 
     func body(content: Content) -> some View {
         let column = onLeft ? DYDuoMetrics.windowLeftInset : DYDuoMetrics.windowRightInset
-        // 内屏竖拿没有系统竖栏可对：按钮列在圆角屏的右下角，离边多让 4，不贴着弧
-        let corner: CGFloat = enabled && DYSideColumn.shared.barAtBottom ? 4 : 0
+        // 内屏竖拿没有系统竖栏可对：对准右上角的电量圈
+        let corner: CGFloat = enabled ? DYSideColumn.statusRingShift : 0
         let shift = max(corner, Self.shift(enabled: enabled, column: column, optical: theme.media.expandedRailOpticalInset))
         return content
             .padding(onLeft ? .leading : .trailing, shift)

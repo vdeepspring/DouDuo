@@ -133,7 +133,7 @@ struct DYFeedLivePage: View {
                 .accessibilityHidden(immersed)
             }
             .padding(.bottom, max(insets.bottom, 12) + 12)
-            .padding(.bottom, DYSideColumn.liveLift)
+            .padding(.bottom, DYSideColumn.bottomLift)
             // 侧栏模式由根视图的侧栏放退出键（railEntry），这里只管没有侧栏的界面：
             // 按视频页按钮列的同一套定位放，退出键落在视频页「更多」的位置
             if menuImmersive, rootRailTab == nil {
@@ -569,7 +569,7 @@ struct DYConceptLiveColumn: View {
                                 scale: l.glyph, number: l.number, iconScale: 122.0 / 159.0, action: enter)
             DYConceptRailButton(icon: DYSideColumn.icon("eye", "eye"), text: total, tint: tint, id: "douyin.collect", name: "本场看过",
                                 scale: l.glyph, number: l.number, iconScale: 122.0 / 153.0, action: enter)
-            DYConceptRailButton(icon: DYSideColumn.icon("arrowshape.turn.up.right", "share"), text: "转发", tint: tint, id: "douyin.feed.live.share",
+            DYConceptRailButton(icon: DYSideColumn.icon("arrowshape.turn.up.right", "share"), text: "", tint: tint, id: "douyin.feed.live.share",
                                 name: "转发直播间", scale: l.glyph, number: l.number, action: share)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { anchor($0) }
         }

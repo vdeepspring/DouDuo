@@ -1332,16 +1332,13 @@ struct DYGrid: View {
                 }
             }
             .overlay(alignment: .bottomLeading) {
-                VStack(alignment: .leading, spacing: 2) {
-                    if !a.desc.isEmpty {
-                        Text(a.desc).font(.caption).lineLimit(2)
-                    }
-                    Label(showsPlayCount ? a.stats.play.map(DYFormat.count) ?? "—" : DYFormat.count(a.stats.digg),
-                          systemImage: showsPlayCount ? "play" : "heart")
-                        .font(.caption2.weight(.semibold))
-                        .accessibilityLabel(showsPlayCount ? "播放量 \(a.stats.play.map(String.init) ?? "未提供")" : "点赞量 \(a.stats.digg)")
-                        .accessibilityIdentifier(showsPlayCount ? "douyin.grid.playCount" : "douyin.grid.likeCount")
-                }
+                // 封面上不显示文案，只在旁白里读，不然听不出是哪条作品
+                let count = showsPlayCount ? "播放量 \(a.stats.play.map(String.init) ?? "未提供")" : "点赞量 \(a.stats.digg)"
+                Label(showsPlayCount ? a.stats.play.map(DYFormat.count) ?? "—" : DYFormat.count(a.stats.digg),
+                      systemImage: showsPlayCount ? "play" : "heart")
+                .font(.caption2.weight(.semibold))
+                .accessibilityLabel(a.desc.isEmpty ? count : "\(a.desc)，\(count)")
+                .accessibilityIdentifier(showsPlayCount ? "douyin.grid.playCount" : "douyin.grid.likeCount")
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.8), radius: 2)
                 .padding(8)

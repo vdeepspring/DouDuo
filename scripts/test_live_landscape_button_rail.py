@@ -14,7 +14,7 @@ SOURCE = (ROOT / "DouDuo/DouyinLiveRoom.swift").read_text()
 
 class LandscapeButtonRailTests(unittest.TestCase):
     def test_feed_passes_rail_flag(self):
-        self.assertIn("avoidsRail: !classicPreviewChrome", SOURCE)
+        self.assertIn("avoidsRail: true", SOURCE)
 
     def test_inset_clears_rail_column(self):
         m = re.search(r"landscapeButtonInset\(_ geo: GeometryProxy, besideRail: Bool = false\).*?\n    \}", SOURCE, re.S)

@@ -128,9 +128,8 @@ const bp = b => new URLSearchParams(b);
   });
   await test('界面口径：「更多」里不放收藏类，短链在转发面板，收藏成功弹「加入收藏夹」', async () => {
     const feed = fs.readFileSync(path.join(__dirname, '../DouDuo/DouyinFeedView.swift'), 'utf8');
-    const panel = fs.readFileSync(path.join(__dirname, '../DouDuo/DYVideoOptionsPanel.swift'), 'utf8');
     const msgs = fs.readFileSync(path.join(__dirname, '../DouDuo/DouyinMessages.swift'), 'utf8');
-    for (const t of [feed, panel]) { assert(!/douyin\.more\.(folder|music|mix|shortlink)/.test(t), '更多菜单里不该有收藏类/短链'); }
+    for (const t of [feed]) { assert(!/douyin\.more\.(folder|music|mix|shortlink)/.test(t), '更多菜单里不该有收藏类/短链'); }
     assert(/id: "shortlink", title: shortLinking \? "生成中…" : "复制短链"/.test(msgs), '转发面板要有复制短链');
     assert(/DYCollectPrompt\.shared\.show\(id, owner: \.feed\)/.test(feed), '推荐页收藏成功要弹加入收藏夹');
   });

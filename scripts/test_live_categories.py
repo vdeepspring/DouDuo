@@ -36,7 +36,7 @@ print("Actual category registry passed")
     def test_removed_standalone_game_entry(self):
         self.assertNotIn('Label("游戏专区"', SOURCE)
         self.assertNotIn('.accessibilityIdentifier("live.categories")', SOURCE)
-        self.assertIn(".accessibilityIdentifier(\"live.discover\")", SOURCE)
+        self.assertIn(".accessibilityIdentifier(\"live.discover.close\")", SOURCE)
         self.assertNotIn(".init(id: \"followed\", name: \"关注\"", SOURCE)
         self.assertNotIn("case .followed:", SOURCE)
 

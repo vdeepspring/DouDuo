@@ -63,7 +63,7 @@ print("PASS old sessions preserve metadata and decode missing regions")
         host = (ROOT/'DouDuo/DYRecommendFeedHost.swift').read_text()
         self.assertIn('ahead.prefix(2)',host)
         self.assertIn('DYPublicationRegionClient.shared.prefetch(regionIDs)',host)
-        self.assertEqual(SOURCE.read_text().count('DYWorkMetadataText(item: item, active: isCurrent)'),2)
+        self.assertEqual(SOURCE.read_text().count('DYWorkMetadataText(item: item, active: isCurrent)'),1)
         self.assertIn('DYWorkMetadataText(item: aweme, active: true)',(ROOT/'DouDuo/DouyinExpandableTitle.swift').read_text())
         # 只确认版本号键存在且是 x.y 或 x.y.z（带不带引号都行），不写死某个版本，升版本时不用再改这条
         import re

@@ -13,17 +13,12 @@ enum DYLetterboxFill {
 
 /// 封面一次性处理出来的模糊小图
 final class DYCoverArt {
-    let blurred: CGImage
-    /// 单列侧栏用的亮版：玻璃胶囊压在它上面，太暗就没有东西可折射
+    /// 不压暗：玻璃按钮列压在它上面，太暗就没有东西可折射
     let bright: CGImage
-    init(blurred: CGImage, bright: CGImage) {
-        self.blurred = blurred; self.bright = bright
-    }
+    init(bright: CGImage) { self.bright = bright }
 
     private static let cache: NSCache<NSURL, DYCoverArt> = { let c = NSCache<NSURL, DYCoverArt>(); c.countLimit = 120; return c }()
     private static let ci = CIContext(options: [.cacheIntermediates: false])
-    /// 封面模糊铺底的亮度（宁暗勿亮）
-    static let blurBrightness: Double = 0.38
 
     static func cached(_ url: URL?) -> DYCoverArt? { url.flatMap { cache.object(forKey: $0 as NSURL) } }
 
@@ -37,20 +32,14 @@ final class DYCoverArt {
     }
 
     private static func make(_ cg: CGImage) -> DYCoverArt? {
-        // 模糊：48px 宽，σ6，压暗后出一张小图，放大铺满（本来就是糊的，放大看不出颗粒）
+        // 模糊：48px 宽，σ6，出一张小图，放大铺满（本来就是糊的，放大看不出颗粒）
         let src = CIImage(cgImage: cg)
         let k = 48 / max(src.extent.width, 1)
         let small = src.transformed(by: CGAffineTransform(scaleX: k, y: k))
         let ext = small.extent
-        let b = blurBrightness
         let soft = small.clampedToExtent().applyingGaussianBlur(sigma: 6).cropped(to: ext)
-        let out = soft.applyingFilter("CIColorMatrix", parameters: [
-                "inputRVector": CIVector(x: b, y: 0, z: 0, w: 0),
-                "inputGVector": CIVector(x: 0, y: b, z: 0, w: 0),
-                "inputBVector": CIVector(x: 0, y: 0, z: b, w: 0)])
-        let blurred = ci.createCGImage(out, from: ext)
-        guard let blurred, let bright = ci.createCGImage(soft, from: ext) else { return nil }
-        return DYCoverArt(blurred: blurred, bright: bright)
+        guard let bright = ci.createCGImage(soft, from: ext) else { return nil }
+        return DYCoverArt(bright: bright)
     }
 }
 
@@ -68,7 +57,7 @@ struct DYCoverBackdrop: View {
         GeometryReader { g in
             ZStack {
                 Color.black
-                if let cg = DYSideColumn.isOn ? art?.bright : art?.blurred {
+                if let cg = art?.bright {
                     Image(decorative: cg, scale: 1).resizable().interpolation(.medium).scaledToFill()
                         .frame(width: g.size.width, height: g.size.height).clipped()
                 }

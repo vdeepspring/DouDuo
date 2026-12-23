@@ -22,12 +22,10 @@ enum DYCameraCutout {
     /// 挖孔在 g 自己坐标系里的位置；没有就 nil
     @MainActor static func find(in g: GeometryProxy) -> CGRect? {
         let bounds = CGRect(origin: .zero, size: g.size)
-        if #available(iOS 27.1, *) {
-            // Duo 外屏：系统给出前摄挖孔（小圆，约 37pt）；同时给的整条状态栏竖带太大，跳过
-            for r in g.reservedRegions(kind: .occlusion) where r.isActive {
-                let f = r.frame
-                if f.width > 8, f.height > 8, f.width < 70, f.height < 70, f.intersects(bounds) { return f }
-            }
+        // Duo 外屏：系统给出前摄挖孔（小圆，约 37pt）；同时给的整条状态栏竖带太大，跳过
+        for r in g.reservedRegions(kind: .occlusion) where r.isActive {
+            let f = r.frame
+            if f.width > 8, f.height > 8, f.width < 70, f.height < 70, f.intersects(bounds) { return f }
         }
         if DYDuoMetrics.isDuoHardware { return nil }
         guard let island = islandInWindow() else { return nil }

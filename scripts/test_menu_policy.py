@@ -12,8 +12,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 FEED = (ROOT / "DouDuo/DouyinFeedView.swift").read_text()
-UPSTREAM_ROOT = FEED[FEED.index("struct DYUpstreamFeedScreen:"):FEED.index("enum DDChromeMode:")]
-UPSTREAM_PAGE = FEED[FEED.index("struct DYUpstreamVideoPage:"):FEED.index("struct DYClassicVideoPage:")]
+UPSTREAM_ROOT = FEED[FEED.index("struct DYUpstreamFeedScreen:"):FEED.index("enum DDAppVersion")]
+UPSTREAM_PAGE = FEED[FEED.index("struct DYUpstreamVideoPage:"):FEED.index("enum DYFormat {")]
 EXTRAS = (ROOT / "DouDuo/DouyinExtras.swift").read_text()
 
 
@@ -88,8 +88,6 @@ class MenuPolicyTests(unittest.TestCase):
         self.assertIn("live.follow.strip.close", room)
         self.assertIn("DYFollowLiveSheet(bridge: bridge)", room)
         self.assertIn("DYRailReservedNudge()", room.split("private struct DYLiveRoomPage", 1)[1])
-        self.assertIn("if classicPreviewChrome", preview)
-        self.assertIn("discoverBar", preview)
         self.assertIn("followStrip", preview)
         self.assertLess(preview.index("railFollowDismiss"), preview.index("followStrip(scrollTail:"))
         strip = preview.split("followStrip(scrollTail:", 1)[1]
@@ -97,30 +95,12 @@ class MenuPolicyTests(unittest.TestCase):
         dismiss = block(room, "private var railFollowDismiss")
         self.assertIn("DYLivePreviewChrome.minTapHeight", dismiss)
         self.assertNotIn("ddGlassCapsule", dismiss)
-        self.assertNotIn("discoverBar", preview.split("} else if followStripExpanded", 1)[1].split("if followStripExpanded", 1)[0])
-        self.assertIn("classicPreviewChrome: !chromeMode.usesRail", FEED)
         panel = block(room, "private var discoverPanel")
         self.assertIn("live.discover.close", panel)
-        self.assertIn("!classicPreviewChrome", panel)
         self.assertNotIn("发现更多", panel)
         pick = block(room, "private func pickCategory")
-        self.assertIn("if !classicPreviewChrome", pick)
         self.assertIn("showDiscover = false", pick)
         self.assertIn("func dismissPreviewOverlays()", room)
-
-    def test_top_bar_icons_and_hit_targets(self):
-        top = block(UPSTREAM_ROOT, "private func topBarRow")
-        self.assertIn("ForEach(DYTab.allCases", top)
-        tabs = block(FEED, "enum DYTab:")
-        for title in ("关注", "推荐", "直播"):
-            self.assertIn('"' + title + '"', tabs)
-        self.assertIn('Text("信息")', top)
-        self.assertIn("showMessages = true", top)
-        self.assertNotIn("myUser?.name", top)
-        self.assertNotIn("showName", top)
-        self.assertIn("noticeUnread > 0", top)
-        self.assertIn("theme.status.danger", top)
-        self.assertEqual(top.count(".frame(minWidth: 44, minHeight: 44)"), 2)
 
     def test_current_item_menu(self):
         # 所有模式的「更多」都弹概念同款对话框（DYMoreBubble），不再用系统 Menu
@@ -150,15 +130,13 @@ class MenuPolicyTests(unittest.TestCase):
             self.assertIn(token, screen)
 
     def test_settings_paths_and_duration_preferences(self):
-        # 刷新推荐 / 弹幕 / 界面都在设置页；经典底栏「更多」= 概念「更多」的开关 + 设置
-        classic = block(FEED, "    private var conceptMoreItems: [DYConceptMoreItem]")
+        # 弹幕 / 界面都在设置页；首页「更多」只放当前视频的开关 + 设置
+        more = block(FEED, "    private var conceptRailMoreItems: [DYConceptMoreItem]")
         for gone in ("DYHashtagFilterButton", "$cacheCount", "播放设置", "内容偏好", '"刷新推荐"',
-                     "DYChromeModePicker", "DYDanmakuOptions"):
-            self.assertNotIn(gone, classic)
-        for token in ("muted.toggle()", "bgPlay.toggle()", "autoNext.toggle()"):
-            self.assertIn(token, classic)
-        self.assertIn('conceptMoreItems + [DYConceptMoreItem(id: "douyin.settings"', FEED)
-        self.assertNotIn("struct DYChromeModePicker", FEED)
+                     "DYDanmakuOptions"):
+            self.assertNotIn(gone, more)
+        for token in ("conceptMuted.toggle()", "conceptBgPlay.toggle()", "conceptAutoNext.toggle()"):
+            self.assertIn(token, more)
         screen = (ROOT / "DouDuo/DYSettingsScreen.swift").read_text()
         order = ['Text("界面")', 'Text("播放")', 'Text("推荐")', 'Text("存储")', 'Text("关于")']
         self.assertNotIn("刷新推荐", screen)
@@ -175,18 +153,10 @@ class MenuPolicyTests(unittest.TestCase):
                       "DYHashtagFilterScreen(currentTags: [], embedded: true)",
                       '"douyin_danmaku_v1"', "DYDanmakuPolicy.densityKey",
                       "DYStorageScreen(", "DYOfflineDownloadScreen(candidateSource:", "DDUpdateChecker.repoURL",
-                      "DDAppVersion.display", "DDChromeMode.key"):
+                      "DDAppVersion.display"):
             self.assertIn(token, screen)
-        self.assertEqual(FEED.count(".environment(\\.dyOpenSettings, { showSettings = true })"), 2)
-        self.assertEqual(FEED.count("DYSettingsScreen(onCacheCleared: { focusCurrent() },"), 2)
-        # 经典长按面板只留当前视频相关：铺满 / 静音 / 听书 / 自动连播 / 不感兴趣 / 倍速 / 发弹幕
-        panel = (ROOT / "DouDuo/DYVideoOptionsPanel.swift").read_text()
-        for token in ('"douyin.options.fit"', '"douyin.options.muted"', '"douyin.options.bgplay"', '"douyin.options.autonext"',
-                      '"douyin.dislike"', '"douyin.options.rate.', '"发弹幕"', '"douyin.options.settings"'):
-            self.assertIn(token, panel)
-        for gone in ("ambientLevel", "landscapeOnly", "portraitRatio", "landscapeRatio",
-                     "danmakuEnabled", "弹幕密度", "内容偏好"):
-            self.assertNotIn(gone, panel)
+        self.assertEqual(FEED.count(".environment(\\.dyOpenSettings, { showSettings = true })"), 1)
+        self.assertEqual(FEED.count("DYSettingsScreen(onCacheCleared: { focusCurrent() },"), 1)
         load = block(FEED, "func loadMore(_ bridge:")
         self.assertIn("added += fill(want - added)", load)
         # 凑不齐才放宽，横屏限定不放宽

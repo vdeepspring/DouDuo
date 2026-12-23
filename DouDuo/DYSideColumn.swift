@@ -7,49 +7,36 @@ import SwiftUI
 @MainActor @Observable
 final class DYSideColumn {
     static let shared = DYSideColumn()
-    static let key = "douyin_concept_side_column_v1"
     static let hintKey = "douyin_concept_side_column_hint_v1"
     static let hint = "长按视频中间打开更多，左滑看作者"
 
-    /// 设置「单列侧栏」，默认开
-    var enabled: Bool = UserDefaults.standard.object(forKey: DYSideColumn.key) as? Bool ?? true {
-        didSet { UserDefaults.standard.set(enabled, forKey: Self.key) }
-    }
     /// 合上用外屏（由根视图 DYHingeStateRoot 写入）
     var closed = false
     /// 系统竖栏（摄像头 / 时间那一侧）在左边：外屏横放时可能出现，由根视图写入
     var systemEdgeLeft = false
     /// 系统把标签栏横放在底部（内屏竖着拿），由根视图写入
     var barAtBottom = false
+    /// 窗口窄（直板 iPhone、分屏的窄窗），由根视图写入：标签栏几乎占满底边，右下角没地方再放按钮列
+    var narrow = false
     /// 标签栏在底部时，文案和进度条往上让这么多，不被栏压住
-    nonisolated static var bottomLift: CGFloat { MainActor.assumeIsolated { isOn && shared.barAtBottom ? 32 : 0 } }
+    nonisolated static var bottomLift: CGFloat { MainActor.assumeIsolated { shared.barAtBottom ? 32 : 0 } }
     /// 直播卡没有进度条，文案本来就更低，多抬一点
     nonisolated static var liveLift: CGFloat { bottomLift > 0 ? bottomLift + 12 : 0 }
-    /// 标签栏在底部时，按钮列落到右下角：底边跟标签栏底边齐平（系统标签栏离屏幕底 20）
+    /// 标签栏在底部时，按钮列落到右下角：底边跟标签栏底边齐平（系统标签栏离屏幕底 20）；窄窗放到标签栏上面
     nonisolated static func railBottom(_ normal: CGFloat) -> CGFloat {
-        MainActor.assumeIsolated { isOn && shared.barAtBottom ? min(normal, 20) : normal }
+        MainActor.assumeIsolated { shared.barAtBottom ? min(normal, shared.narrow ? 90 : 20) : normal }
     }
     /// 内屏竖着拿：频道跟右上角的时间同一行。分屏窄窗放不下，照旧排在时间下面
-    static func tabsBesideClock(width: CGFloat) -> Bool { isOn && shared.barAtBottom && !shared.closed && width >= 560 }
+    static func tabsBesideClock(width: CGFloat) -> Bool { shared.barAtBottom && !shared.closed && width >= 560 }
     /// 外屏横放时导航胶囊整根收起（由首页写入），「更多」面板没处挂：长按中间也回到 2 倍速
     var navHidden = false
     /// 长按视频中间 → 打开「更多」面板（面板挂在导航胶囊上，用计数通知它）
     private(set) var moreTick = 0
     func openMore() { moreTick += 1 }
 
-    /// 只在 Duo 的「概念」模式生效；TikTok 概念版和其它模式不动
-    nonisolated static var isOn: Bool {
-        MainActor.assumeIsolated {
-            shared.enabled && DYDuoMetrics.isDuoHardware
-                && UserDefaults.standard.string(forKey: DDChromeMode.key) == DDChromeMode.conceptRail.rawValue
-        }
-    }
     nonisolated static var isClosed: Bool { MainActor.assumeIsolated { shared.closed } }
     /// 控件跟着系统那一侧走：系统竖栏在左，控件也放左
-    nonisolated static var followsLeft: Bool { MainActor.assumeIsolated { isOn && shared.systemEdgeLeft } }
-
-    /// 控件放不放左边：单列侧栏只跟系统标签栏同侧，设置「胶囊靠左」不参与
-    nonisolated static func onLeft(setting: Bool) -> Bool { isOn ? followsLeft : setting }
+    nonisolated static var followsLeft: Bool { MainActor.assumeIsolated { shared.systemEdgeLeft } }
 
     /// 侧栏宽度：系统竖栏的宽度；量不到时按胶囊宽度留
     static var width: CGFloat { max(DYDuoMetrics.windowRightInset, DYConceptMetrics.trailingReserve) }
@@ -57,7 +44,7 @@ final class DYSideColumn {
     /// 单列侧栏用自己画的一套图标（Assets/ColumnIcons，名字以 dy. 开头）：平时描边，选中实心。
     /// 其它模式照旧用系统图标，全实心
     nonisolated static func icon(_ system: String, _ own: String, on: Bool = false) -> String {
-        isOn ? (on ? "dy.\(own).fill" : "dy.\(own)") : system + ".fill"
+        (on ? "dy.\(own).fill" : "dy.\(own)")
     }
 
     /// 系统标签栏固定三格：首页 / 信息 / 我的
@@ -168,7 +155,6 @@ struct DYSideColumnMoreButton: View {
 }
 
 /// 根视图读一次系统竖栏在哪侧，写给 DYSideColumn
-@available(iOS 27.1, *)
 struct DYSystemEdgeProbe: ViewModifier {
     @Environment(\.toolbarVerticalEdge) private var edge
     func body(content: Content) -> some View {

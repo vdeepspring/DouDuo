@@ -29,8 +29,6 @@ final class DYGalleryAudio: ObservableObject {
     /// 用户点了画面暂停；换到别的作品、或这一页重新出现时自动恢复
     @Published private(set) var userPaused = false
 
-    /// 全局静音偏好（设置/菜单里的「静音」）
-    static var globalMuted: Bool { UserDefaults.standard.bool(forKey: "douyin_muted_v1") }
 
     /// 只在页面成为当前页且未被遮罩挡住时播放；切走/进后台立刻停
     func sync(url: URL?, active: Bool, muted: Bool, uncovered: Bool = true, clearSuspended: Bool = false) {

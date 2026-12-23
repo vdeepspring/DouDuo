@@ -297,13 +297,13 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(["swiftc", "-parse-as-library", str(src_path), "-o", str(bin_path)], check=True)
     subprocess.run([str(bin_path)], check=True)
 
-# 4. Structural wiring assertions across all 4 UI modes & bridge layers
+# 4. Structural wiring assertions across the UI & bridge layers
 assert "Self.isWrite(body) && DYNativeTicket.hasTicket" in native_js, "DYNativeJS must never fall back native-ticket writes to WKWebView"
 assert "isWrite && hasNativeTicket" in feed and "DYNativeJS.isWrite(body)" in feed, "DouyinBridge.call must block WKWebView fallback for native-ticket writes"
 assert "DYAweme: DYLikeSyncItem" in extras
 assert "DYLikeSyncCenter.shared.reset(reason: \"reloadAfterLogin\")" in feed
-assert feed.count("DYLikeSyncCenter.shared.reset(reason: \"reloadAfterLogin\")") == 2, "Both feed screens must reset sync state"
-assert ".environment(\\.dyMineVisible, mainTab == .mine)" in feed, "Classic TabView must propagate dyMineVisible"
+assert feed.count("DYLikeSyncCenter.shared.reset(reason: \"reloadAfterLogin\")") == 1, "The feed screen must reset sync state"
+assert ".environment(\\.dyMineVisible, showMessages && messagesStartOnMine)" in feed, "The TabView must propagate dyMineVisible"
 assert ".environment(\\.dyMineVisible, showingMine)" in messages, "Embedded Messages Mine view must propagate dyMineVisible"
 assert "reconcileLikesIfVisible()" in extras, "DYMineScreen must reconcile likes on visibility & sync updates"
 assert "case .unlike = b" in extras and "DYLikeSyncCenter.shared.record(id: id, item: nil, liked: false)" in extras, "Mine batch unlike must notify DYLikeSyncCenter"

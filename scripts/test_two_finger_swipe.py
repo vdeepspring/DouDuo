@@ -92,16 +92,14 @@ class TwoFingerSwipeTests(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertIn("passed", run.stdout)
 
-    def test_wired_into_both_home_screens(self):
+    def test_wired_into_home_screen(self):
         feed = FEED.read_text(encoding="utf-8")
-        self.assertEqual(feed.count(".dyTwoFingerSwipe(enabled: twoFingerEnabled)"), 2,
-                         "默认/简洁/极简 和 经典 两个首页都要挂双指滑动")
-        # 经典按经典频道条的顺序；默认按 DYTab 现有顺序。顺序不能自己另写一份
-        self.assertIn("order: DYClassicChannelDrag.order", feed)
+        self.assertEqual(feed.count(".dyTwoFingerSwipe(enabled: twoFingerEnabled)"), 1,
+                         "首页要挂双指滑动")
+        # 按 DYTab 现有顺序，不能自己另写一份
         self.assertIn("order: DYTab.allCases", feed)
         # 直播间里不接双指（直播间有自己的手势）
-        self.assertRegex(feed, r"twoFingerEnabled: Bool \{[^}]*live\.entered", "默认模式：进了直播间不接双指")
-        self.assertRegex(feed, r"twoFingerEnabled: Bool \{[^}]*liveRoomOpen", "经典模式：进了直播间不接双指")
+        self.assertRegex(feed, r"twoFingerEnabled: Bool \{[^}]*live\.entered", "进了直播间不接双指")
 
     def test_wired_into_list_player(self):
         """点进去的视频（作者主页 / 搜索 / 分享）也能双指进沉浸，且首页不跟着响应。"""
@@ -110,7 +108,7 @@ class TwoFingerSwipeTests(unittest.TestCase):
         player = extras[extras.index("struct DYListPlayer: View"):]
         self.assertIn(".dyTwoFingerSwipe(enabled: twoFingerEnabled) { handleTwoFinger($0) }", player)
         self.assertIn("DYImmersiveState.shared.listPages.last == pageID", player, "只有最上面那层响应")
-        self.assertEqual(feed.count("DYImmersiveState.shared.listPages.isEmpty"), 2, "播放页开着时两个首页都不响应")
+        self.assertEqual(feed.count("DYImmersiveState.shared.listPages.isEmpty"), 1, "播放页开着时首页不响应")
         self.assertIn("onBack == nil ? immersive.on : immersive.listOn", feed, "首页和点进去的视频各记各的沉浸")
 
     def test_host_only_two_fingers(self):
@@ -130,10 +128,8 @@ class TwoFingerSwipeTests(unittest.TestCase):
         for t in ("双指上滑", "双指下滑", "双指左右滑", "双指捏合", "铺满全屏"):
             self.assertIn(t, guide)
         feed = FEED.read_text(encoding="utf-8")
-        self.assertEqual(feed.count(".dyGestureGuide(eligible:"), 2, "两个首页都要挂首次说明")
-        # 左右滑文案按各自界面的顺序写
+        self.assertEqual(feed.count(".dyGestureGuide(eligible:"), 1, "首页要挂首次说明")
         self.assertIn("channels: DYTab.allCases.map(\\.title)", feed)
-        self.assertIn("channels: DYClassicChannelDrag.order.map(\\.title)", feed)
 
 
 if __name__ == "__main__":

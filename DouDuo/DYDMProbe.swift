@@ -811,10 +811,6 @@ final class DYChatWebSession {
     var navigationEpoch: Int { epoch }
     var messagesAreVisible: Bool { messagesVisible }
 
-    func noteMessagesSize(_ size: CGSize) {
-        guard size.width > 1, size.height > 1, size != lastMessagesSize else { return }
-        lastMessagesSize = size
-    }
 
     func noteProvisionalNavigation() {
         epoch &+= 1

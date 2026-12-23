@@ -14,6 +14,6 @@ if 'final class DYDanmakuFeed: ObservableObject' not in model or '@Published var
     errs.append('缺少独立的 DYDanmakuFeed')
 if 'dm.items' in feed:
     errs.append('视频页不能直接读 dm.items，要经 DYDanmakuFed 包装')
-if feed.count('DYDanmakuFed(feed: dm.feed') != 2:
-    errs.append('两个视频页的播放器都要挂在 DYDanmakuFed 里')
+if feed.count('DYDanmakuFed(feed: dm.feed') != 1:
+    errs.append('视频页的播放器要挂在 DYDanmakuFed 里')
 print('\n'.join(errs) or 'ok'); sys.exit(1 if errs else 0)

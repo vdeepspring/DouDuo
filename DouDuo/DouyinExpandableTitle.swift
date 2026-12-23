@@ -2,7 +2,6 @@ import SwiftUI
 import UIKit
 
 extension EnvironmentValues {
-    @Entry var dyExpandVideoCaption: ((DYAweme) -> Void)? = nil
     @Entry var dyExpandedCaptionID: String? = nil
 }
 

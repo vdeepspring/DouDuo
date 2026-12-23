@@ -13,7 +13,7 @@ scale = capture['railWidthPixels'] / capture['railWidthPoints']
 corrected = capture['railCenterX'] - optical * scale
 assert abs(corrected-capture['signalCenterX']) <= 1, f'RED: measured build84 residual {corrected-capture["signalCenterX"]:.2f}px'
 feed = (root/'DouDuo/DouyinFeedView.swift').read_text()
-assert 'opticalLeadingInset: theme.media.expandedRailOpticalInset' in feed
+assert 'opticalLeadingInset: theme.media.expandedRailOpticalInset' in (root/'DouDuo/DYFeedLivePage.swift').read_text()
 for key, old in [('actionItemSpacing', 6), ('actionGroupSpacing', 10)]:
     value = re.search(r'let '+key+r': CGFloat = ([0-9.]+)', theme)
     assert value and float(value.group(1)) > old, 'spacing must increase: '+key

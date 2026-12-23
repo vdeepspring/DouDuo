@@ -703,14 +703,8 @@ struct DYMessagesScreen: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage(DDChromeMode.key) private var chromeModeRaw = DDChromeMode.classic.rawValue
-    @AppStorage(DYConceptMetrics.capsuleLeftKey) private var capsuleLeftSetting = false
-    /// 设置「胶囊靠左」：信息 / 我的页的胶囊和内容留白跟着换边（TikTok 概念版不参与）
-    private var conceptCapsuleLeft: Bool { DYSideColumn.onLeft(setting: capsuleLeftSetting) && chromeModeRaw == DDChromeMode.conceptRail.rawValue }
-    /// 设置「胶囊靠左」：简洁 / 极简的侧栏换到左边（概念模式另走 conceptCapsuleLeft）
-    private var simpleCapsuleLeft: Bool {
-        capsuleLeftSetting && (chromeModeRaw == DDChromeMode.rail.rawValue || chromeModeRaw == DDChromeMode.minimal.rawValue)
-    }
+    /// 控件跟着系统竖栏那一侧
+    private var conceptCapsuleLeft: Bool { DYSideColumn.followsLeft }
     let bridge: DouyinBridge
     var onClose: (() -> Void)? = nil
     /// 右侧栏底部「我的」：给了 mineContent 就在信息页里原地切换（不跳页）；只给 onMine 则交外层处理
@@ -798,7 +792,6 @@ struct DYMessagesScreen: View {
     @State private var shareOpenFailed = false
     @State private var shareOpenAttempt = 0
     @State private var handledShareRequest = ""
-    private var keepsSharedChatDock: Bool { openedFromShare && DDChromeMode.isClassic(chromeModeRaw) }
     private var compactSidebar: Bool { sidebarVisible && sidebarWidth < 250 }
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
@@ -833,9 +826,7 @@ struct DYMessagesScreen: View {
                     .onChange(of: safeGeometry.safeAreaInsets.top, initial: true) { _, value in messageTopInset = value }
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("douyin.messages.root")
-                    .modifier(DYSystemTabBar(hidden: !sidebarVisible && navigation.hasDetail && !keepsSharedChatDock,
-                                             owner: onClose == nil ? .messages : nil))
-                    .ignoresSafeArea(.container, edges: keepsSharedChatDock ? [.top] : [.top, .bottom])
+                    .ignoresSafeArea(.container, edges: [.top, .bottom])
                     .navigationTitle("")
                     .navigationBarTitleDisplayMode(.inline)
                     .backgroundPreferenceValue(DYMessageRowBoundsKey.self) { bounds in
@@ -880,29 +871,7 @@ struct DYMessagesScreen: View {
                         // iOS 27.1+ 简洁/极简：返回 / 分类 / 更多 / 我的 全在自绘右侧栏（messageRail），样式和位置跟视频页右侧栏一致。
                         // 经典模式：系统竖栏本身有 我的/消息/首页 Tab，再画一根栏会叠在同一列 →
                         // 返回、分类、更多改成系统竖栏里的项，由系统跟 Tab 一起排（同视频页经典模式），「我的」用系统 Tab 那个。
-                        if #available(iOS 27.1, *), isClassicChrome {
-                            if navigation.hasDetail {
-                                ToolbarItem(placement: .primaryAction) { detailBackButton }
-                                    .axisBehavior(.verticalPreferred)
-                                    .visibilityPriority(.high)
-                            }
-                            ToolbarItem(placement: .bottomBar) { DYVerticalBarOnly { classicCategoryCapsule } }
-                                .sharedBackgroundVisibility(.hidden)
-                                .axisBehavior(.verticalPreferred)
-                                .visibilityPriority(.high)
-                        }
-                        if #unavailable(iOS 27.1) {
-                            if !navigation.hasDetail && (!DDChromeMode.isClassic(chromeModeRaw) || onClose != nil) {
-                                ToolbarItem(placement: .cancellationAction) { rootBackButton }
-                            }
-                            if navigation.hasDetail {
-                                ToolbarItem(placement: .cancellationAction) { detailBackButton }
-                            }
-                        }
                         if navigation.isChat {
-                            if #unavailable(iOS 27.1) {
-                                ToolbarItem(placement: .primaryAction) { chatOptionsButton }
-                            }
                         }
                     }
             }
@@ -1016,7 +985,7 @@ struct DYMessagesScreen: View {
         .task { await loadRoot() }
         .task {
             // 网页聊天页 → App：点分享视频卡片跳原生播放（DouyinWebView 的 ddMsg 通道）
-            if #available(iOS 27.1, *) { DYLiveModel.log("DDMSG layout=resizable") } else { DYLiveModel.log("DDMSG layout=legacy") }
+            DYLiveModel.log("DDMSG layout=resizable")
             // 聊天里点对方头像/昵称：网页会整页跳 /user/<sec>（网页版主页）→ 拦下改开原生作者主页
             chatModel.onUserLink = { sec in
                 Task { @MainActor in self.openUser(sec: sec) }
@@ -1136,67 +1105,58 @@ struct DYMessagesScreen: View {
     /// divider authoritative; ArrangementView treats layout ratios as preferences.
     @ContentBuilder
     private var messageContent: some View {
-        if #available(iOS 27.1, *) {
-            // 右侧栏跟视频页一样用 DYAdaptiveActionRail：读系统竖栏那一列的宽度，伸进去居中对齐，
-            // 内容区只让出栏本身占的宽度（不再被安全区 + 栏宽挤两次）。
-            // 横屏时系统竖栏会被放到左边（toolbarVerticalEdge =.leading）
-            if isClassicChrome {
+        // 右侧栏跟视频页一样用 DYAdaptiveActionRail：读系统竖栏那一列的宽度，伸进去居中对齐，
+        // 内容区只让出栏本身占的宽度（不再被安全区 + 栏宽挤两次）。
+        // 横屏时系统竖栏会被放到左边（toolbarVerticalEdge =.leading）
+    DYAdaptiveActionRail { systemEdge in
+        GeometryReader { safe in
+            // 全屏时一律放右边。分屏且系统竖栏在左（抖多在左半屏）时跟视频页一样进左边那一列
+            // 否则左边那一列空着成黑边、侧栏挤在中间
+            let edge: HorizontalEdge = systemEdge == .leading && DYWindowSplit.isSplit ? .leading : .trailing
+            // 系统竖栏和侧栏同一边时，栏居中到那一列；不同边时离边 12
+            let column = systemEdge == edge ? (edge == .leading ? safe.safeAreaInsets.leading : safe.safeAreaInsets.trailing) : 0
+            // 跟视频页同一公式：有系统竖栏时栏居中在那一列（+光学微调）；没有时离边 12
+            let outer = column > 0 ? max(0, (column - Self.railWidth) / 2 + theme.media.expandedRailOpticalInset) : 12
+            // 内容区右侧要让出：栏宽 + 栏外留白 − 系统竖栏本身（那一列内容区本来就不占）
+            let reserve = max(0, Self.railWidth + outer * 2 - column)
+            // 概念：胶囊贴边（离边 6），内容区从屏幕物理右边算，只让出胶囊 + 边距，
+            // 系统竖栏那一列也拿来用；摄像头挖孔 / 横屏刘海另算，取大的
+            let concept = conceptNav != nil && edge == .trailing
+            let conceptReserve = conceptCapsuleLeft ? DYConceptMetrics.trailingReserve
+                                                    : Self.conceptTrailingReserve(safe, column: column)
+            ZStack(alignment: edge == .leading ? .leading : .trailing) {
                 messagePanes
-            } else {
-            DYAdaptiveActionRail { systemEdge in
-                GeometryReader { safe in
-                    // 全屏时一律放右边。分屏且系统竖栏在左（抖多在左半屏）时跟视频页一样进左边那一列
-                    // 否则左边那一列空着成黑边、侧栏挤在中间
-                    let edge: HorizontalEdge = systemEdge == .leading && (DYWindowSplit.isSplit || simpleCapsuleLeft) ? .leading : .trailing
-                    // 系统竖栏和侧栏同一边时，栏居中到那一列；不同边时离边 12
-                    let column = systemEdge == edge ? (edge == .leading ? safe.safeAreaInsets.leading : safe.safeAreaInsets.trailing) : 0
-                    // 跟视频页同一公式：有系统竖栏时栏居中在那一列（+光学微调）；没有时离边 12
-                    let outer = column > 0 ? max(0, (column - Self.railWidth) / 2 + theme.media.expandedRailOpticalInset) : 12
-                    // 内容区右侧要让出：栏宽 + 栏外留白 − 系统竖栏本身（那一列内容区本来就不占）
-                    let reserve = max(0, Self.railWidth + outer * 2 - column)
-                    // 概念：胶囊贴边（离边 6），内容区从屏幕物理右边算，只让出胶囊 + 边距，
-                    // 系统竖栏那一列也拿来用；摄像头挖孔 / 横屏刘海另算，取大的
-                    let concept = conceptNav != nil && DDChromeMode.isConceptRail(chromeModeRaw) && edge == .trailing
-                    let conceptReserve = conceptCapsuleLeft ? DYConceptMetrics.trailingReserve
-                                                            : Self.conceptTrailingReserve(safe, column: column)
-                    ZStack(alignment: edge == .leading ? .leading : .trailing) {
-                        messagePanes
-                            .padding(concept ? (conceptCapsuleLeft ? .leading : .trailing)
-                                             : (edge == .leading ? .leading : .trailing),
-                                     concept ? conceptReserve : reserve)
-                            .ignoresSafeArea(.container, edges: concept ? (conceptCapsuleLeft ? .leading : .trailing) : [])
-                            .opacity(showingMine ? 0 : 1)
-                            .allowsHitTesting(!showingMine)
-                        if showingMine || mineMounted, let mineContent {
-                            // 外层整页忽略了顶部安全区；「我的」自带导航栏，内容要让开状态栏 + 导航栏，
-                            // 否则页头（含「去登录」）被导航栏盖住、点不到。
-                            mineContent
-                                .environment(\.dyMineVisible, showingMine)
-                                .environment(\.dyTrailingColumnClaimed, concept)
-                                .safeAreaPadding(.top, messageTopInset)
-                                // 概念：「我的」整页铺满到屏幕右边，导航胶囊直接浮在上面
-                                .padding(edge == .leading ? .leading : .trailing, concept ? 0 : reserve)
-                                .ignoresSafeArea(.container, edges: concept ? .trailing : [])
-                                .opacity(showingMine ? 1 : 0)
-                                .allowsHitTesting(showingMine)
-                                .accessibilityHidden(!showingMine)
-                                .onAppear { mineMounted = true }
-                        }
-                        messageRail
-                            // 标签栏在底部时没有系统竖栏，离边距离由分类栏自己算，跟视频页同一列
-                            .padding(.horizontal, DYSideColumn.isOn && DYSideColumn.shared.barAtBottom ? 0 : outer)
-                            .frame(maxWidth: .infinity, alignment: edge == .leading ? .leading : .trailing)
-                            .ignoresSafeArea(edges: .horizontal)
-                    }
+                    .padding(concept ? (conceptCapsuleLeft ? .leading : .trailing)
+                                     : (edge == .leading ? .leading : .trailing),
+                             concept ? conceptReserve : reserve)
+                    .ignoresSafeArea(.container, edges: concept ? (conceptCapsuleLeft ? .leading : .trailing) : [])
+                    .opacity(showingMine ? 0 : 1)
+                    .allowsHitTesting(!showingMine)
+                if showingMine || mineMounted, let mineContent {
+                    // 外层整页忽略了顶部安全区；「我的」自带导航栏，内容要让开状态栏 + 导航栏，
+                    // 否则页头（含「去登录」）被导航栏盖住、点不到。
+                    mineContent
+                        .environment(\.dyMineVisible, showingMine)
+                        .environment(\.dyTrailingColumnClaimed, concept)
+                        .safeAreaPadding(.top, messageTopInset)
+                        // 概念：「我的」整页铺满到屏幕右边，导航胶囊直接浮在上面
+                        .padding(edge == .leading ? .leading : .trailing, concept ? 0 : reserve)
+                        .ignoresSafeArea(.container, edges: concept ? .trailing : [])
+                        .opacity(showingMine ? 1 : 0)
+                        .allowsHitTesting(showingMine)
+                        .accessibilityHidden(!showingMine)
+                        .onAppear { mineMounted = true }
                 }
+                messageRail
+                    // 标签栏在底部时没有系统竖栏，离边距离由分类栏自己算，跟视频页同一列
+                    .padding(.horizontal, DYSideColumn.shared.barAtBottom ? 0 : outer)
+                    .frame(maxWidth: .infinity, alignment: edge == .leading ? .leading : .trailing)
+                    .ignoresSafeArea(edges: .horizontal)
             }
-            }
-        } else {
-            legacyMessageContent
         }
     }
+    }
 
-    @available(iOS 27.1, *)
     private var messagePanes: some View {
         Group {
             GeometryReader { geo in
@@ -1276,7 +1236,6 @@ struct DYMessagesScreen: View {
 
     /// 概念模式内容区离屏幕物理右边的距离：胶囊宽 + 离边 + 8 的间隙；
     /// 硬件右侧安全区（横屏刘海）、压到右边的摄像头遮挡区比这个大就让到它们外面
-    @available(iOS 27.1, *)
     private static func conceptTrailingReserve(_ geo: GeometryProxy, column: CGFloat) -> CGFloat {
         let physicalWidth = geo.size.width + column
         var r = max(DYConceptMetrics.trailingReserve, DYDuoMetrics.windowRightInset)
@@ -1297,7 +1256,6 @@ struct DYMessagesScreen: View {
 
     /// 右缘按钮列所在那一条里，系统遮挡区（状态栏时间 / 信号圈 / 摄像头）的下沿；没有就 0。
     /// 遮挡区只报一部分时，Duo 右侧有系统状态列就至少按屏高 1/4 算（时间 + 信号圈约占到那里）
-    @available(iOS 27.1, *)
     private static func trailingStatusBottom(_ geo: GeometryProxy) -> CGFloat {
         let w = geo.size.width, h = geo.size.height
         let strip = CGRect(x: w - 80, y: 0, width: 80, height: h)
@@ -1332,7 +1290,7 @@ struct DYMessagesScreen: View {
     }
 
     @ViewBuilder private var messageRail: some View {
-        if conceptNav != nil && DDChromeMode.isConceptRail(chromeModeRaw) {
+        if conceptNav != nil {
             conceptMessageRail
         } else {
             classicMessageRail
@@ -1347,9 +1305,7 @@ struct DYMessagesScreen: View {
             let rows = showingMine ? 0 : (navigation.isChat ? 5 : 4)
             let hasBack = !showingMine && navigation.hasDetail
             // 返回键在分类胶囊上面：整列不能伸进右侧系统状态列（时间 / 信号圈），否则返回键被盖住点不到
-            let statusBottom: CGFloat = if #available(iOS 27.1, *) {
-                conceptCapsuleLeft ? 0 : Self.trailingStatusBottom(screen)
-            } else { 0 }
+            let statusBottom: CGFloat = conceptCapsuleLeft ? 0 : Self.trailingStatusBottom(screen)
             let l = Self.conceptRailLayout(height: h, rows: rows, hasBack: hasBack, statusBottom: statusBottom,
                                            backGap: theme.media.actionGroupSpacing)
             let railHeight = DYConceptRailLayout.verticalPadding * 2 + l.rowHeight * CGFloat(rows) + l.spacing * CGFloat(max(0, rows - 1))
@@ -1397,14 +1353,14 @@ struct DYMessagesScreen: View {
                 }
                 .padding(conceptCapsuleLeft ? .leading : .trailing,
                          DYConceptMetrics.edge - (DYRailCapsule.columnWidth - DYConceptMetrics.width) / 2)
-                .padding(.bottom, DYSideColumn.railBottom(DYConceptMetrics.centeredRailBottom(screenHeight: h, railHeight: railHeight, items: DYSideColumn.isOn ? DYSideColumn.navItems : 5)))
+                .padding(.bottom, DYSideColumn.railBottom(DYConceptMetrics.centeredRailBottom(screenHeight: h, railHeight: railHeight, items: DYSideColumn.navItems)))
                 .frame(maxWidth: .infinity, maxHeight: .infinity,
                        alignment: conceptCapsuleLeft ? .bottomLeading : .bottomTrailing)
                 .themeShadow(.mediaLabel)
                 // 单列侧栏：分类胶囊跟系统标签栏在同一列
-                .modifier(DYStatusColumnAlign(enabled: DYSideColumn.isOn && conceptCapsuleLeft == DYSideColumn.followsLeft,
+                .modifier(DYStatusColumnAlign(enabled: conceptCapsuleLeft == DYSideColumn.followsLeft,
                                               tag: "messages", onLeft: conceptCapsuleLeft))
-                if keyboardFrame == nil, !(DYSideColumn.isOn && navigation.hasDetail), let conceptNav {
+                if keyboardFrame == nil, !navigation.hasDetail, let conceptNav {
                     conceptNav(showingMine, liveEntryBadge) { mine in
                         withAnimation(.easeOut(duration: 0.18)) { showingMine = mine }
                     }
@@ -1449,24 +1405,22 @@ struct DYMessagesScreen: View {
     private var classicMessageRail: some View {
         VStack(spacing: theme.media.actionGroupSpacing) {
             // 返回：单独一颗圆（跟视频页从搜索进入时的返回圆钮一致）
-            if (!showingMine && navigation.hasDetail) || !DDChromeMode.isClassic(chromeModeRaw) || onClose != nil {
-                Button {
-                    // 信息、我的是并列两页：返回只退当前页里的上一层，到顶就关掉整页回视频（不再「我的 → 返回 → 信息」）
-                    if !showingMine && navigation.hasDetail { backFromMessage() }
-                    else if let onClose { onClose() } else { dismissRoot() }
-                } label: {
-                    Image(systemName: "chevron.backward")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(Color.primary)
-                        .frame(width: 50, height: 50)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .circle)
-                .disabled(openingChat != nil)
-                .accessibilityLabel("返回")
-                .accessibilityIdentifier(!showingMine && navigation.hasDetail ? "douyin.messages.back" : "douyin.messages.close")
+            Button {
+                // 信息、我的是并列两页：返回只退当前页里的上一层，到顶就关掉整页回视频（不再「我的 → 返回 → 信息」）
+                if !showingMine && navigation.hasDetail { backFromMessage() }
+                else if let onClose { onClose() } else { dismissRoot() }
+            } label: {
+                Image(systemName: "chevron.backward")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(Color.primary)
+                    .frame(width: 50, height: 50)
+                    .contentShape(Circle())
             }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .disabled(openingChat != nil)
+            .accessibilityLabel("返回")
+            .accessibilityIdentifier(!showingMine && navigation.hasDetail ? "douyin.messages.back" : "douyin.messages.close")
             // 四个分类 + 聊天时的「更多」只属于信息页；「我的」页把这组隐藏着占位、「账号」放在同一位置，
             // 两页栏高一样，返回键不会上下跳
             if !showingMine {
@@ -1494,7 +1448,7 @@ struct DYMessagesScreen: View {
                 .frame(width: Self.railWidth, height: 48 * 4 + theme.media.actionItemSpacing * 3 + 16)
             }
             // 我的：直接进「我的」
-            if mineContent != nil || (onMine != nil && !DDChromeMode.isClassic(chromeModeRaw)) {
+            if mineContent != nil || onMine != nil {
                 VStack(spacing: theme.media.actionItemSpacing) {
                     railButton(icon: "bubble.left.and.bubble.right", title: "信息", selected: !showingMine, badge: 0,
                                dot: showingMine && unreadTotal > 0,
@@ -1516,7 +1470,7 @@ struct DYMessagesScreen: View {
         // 跟视频页右侧栏同一套避让：状态栏（时间/信号环）显示时是系统遮挡区，
         // 聊天页多一颗「更多」栏变高，返回键会顶进去被盖住。只量栏本身（不含 Spacer），
         // 被挡住就整列往下让，最多让进底部 92pt 留白；状态栏隐藏时不动。
-        .modifier(DYRailReservedNudge(railEdge: (DYWindowSplit.isSplit || simpleCapsuleLeft) ? .leading : .trailing, verticalSpace: 0...92, disabled: keyboardFrame != nil))
+        .modifier(DYRailReservedNudge(railEdge: DYWindowSplit.isSplit ? .leading : .trailing, verticalSpace: 0...92, disabled: keyboardFrame != nil))
         // 底部位置跟视频页一致：离底 92pt。
         // 键盘弹出时底部安全区（home 条那一段）消失，贴底排的栏会被顶上去一截 —— 补回来，栏就不动。
         .padding(.bottom, keyboardFrame == nil ? 92 : 92 - keyboardBottomInset)
@@ -1590,31 +1544,6 @@ struct DYMessagesScreen: View {
         .accessibilityIdentifier(id)
     }
 
-    /// iOS 27.1 以下回退：全屏覆盖（原行为）
-    private var legacyMessageContent: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .topLeading) {
-                root
-                    .frame(width: geo.size.width, height: geo.size.height)
-                    .opacity(navigation.hasDetail ? 0 : 1)
-                    .allowsHitTesting(!navigation.hasDetail)
-                    .accessibilityHidden(navigation.hasDetail)
-                detailPane
-                    .frame(width: geo.size.width, height: geo.size.height)
-                    .opacity(navigation.hasDetail ? 1 : 0.001)
-                    .allowsHitTesting(navigation.hasDetail)
-                    .accessibilityHidden(!navigation.hasDetail)
-            }
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
-            .onChange(of: geo.size, initial: true) { _, value in
-                messageSize = value
-                // 记住真实尺寸：下次关闭信息页时网页按这个尺寸留在后台，回来不用整页重排
-                DYChatWebSession.shared.noteMessagesSize(value)
-            }
-        }
-        .clipped()
-        .modifier(DYEdgeSwipeBack(action: backFromMessage))
-    }
 
     private var strangerBadge: Int {
         let panel = cache.strangerUnread ?? strangerConversations.reduce(0) { $0 + (Int($1.badge) ?? 0) }
@@ -1769,24 +1698,6 @@ struct DYMessagesScreen: View {
         }
     }
 
-    private var chatOptionsButton: some View {
-        Button("更多", systemImage: "ellipsis") { showChatOptions = true }
-            .tint(.primary)
-            .accessibilityIdentifier("douyin.messages.more")
-            .popover(isPresented: $showChatOptions) {
-                if let web = chatModel.web, let id = navigation.chatID {
-                    DYChatOptionsPopover(web: web, conversationID: id) {
-                        Task { await readConversations() }
-                    }
-                    .presentationCompactAdaptation(.popover)
-                }
-            }
-            .onChange(of: showChatOptions) { _, showing in
-                if !showing, let web = chatModel.web, let id = navigation.chatID {
-                    Task { await DYChatWebBridge.closeOptions(web, id: id) }
-                }
-            }
-    }
 
     /// 往下翻网页的私信列表，直到多读到 minNewFriends 条主列表会话（好友/群）或翻到底。
     /// 网页会话列表是虚拟列表，只渲染可视区：必须边滚边读，一次滚 0.8 屏只能读到下一屏。
@@ -2423,7 +2334,6 @@ struct DYMessagesScreen: View {
             List {
                 Group {
                     friendStrip
-                    if #unavailable(iOS 27.1) { categoryStrip } else if isClassicChrome { DYHorizontalBarOnly { categoryStrip } }
                     conversationRows
                     if let error, recent.isEmpty {
                         VStack(spacing: 10) {
@@ -2486,54 +2396,8 @@ struct DYMessagesScreen: View {
         }
     }
 
-    private var categoryStrip: some View {
-        Group {
-            if compactSidebar {
-                Menu {
-                    Button("互动消息", systemImage: "heart") { selectCategory(.interactive) }
-                    Button("粉丝消息", systemImage: "person") { selectCategory(.fans) }
-                    Button("系统消息", systemImage: "bell") { selectCategory(.system) }
-                    Button("陌生人消息", systemImage: "person.crop.circle.badge.questionmark") { selectCategory(.stranger) }
-                } label: {
-                    VStack(spacing: 5) {
-                        Image(systemName: "square.grid.2x2").font(.title3)
-                        Text("消息分类").font(.caption2)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 64)
-                }
-                .accessibilityIdentifier("douyin.messages.categories")
-            } else {
-                HStack(alignment: .top, spacing: 0) {
-                    category(.interactive, icon: "heart.fill", tint: .pink,
-                        badge: (counts[DYNoticeGroup.comment.rawValue] ?? 0) + (counts[DYNoticeGroup.digg.rawValue] ?? 0))
-                    category(.fans, icon: "person.fill", tint: .blue, badge: counts[DYNoticeGroup.fans.rawValue] ?? 0)
-                    category(.system, icon: "bell.fill", tint: .gray, badge: counts[DYNoticeGroup.system.rawValue] ?? 0)
-                    category(.stranger, icon: "person.crop.circle.badge.questionmark", tint: .orange, badge: strangerBadge)
-                }
-                .padding(.horizontal, 8).padding(.vertical, 10)
-            }
-        }
-        .buttonStyle(.plain)
-    }
 
-    private var isClassicChrome: Bool { DDChromeMode.isClassic(chromeModeRaw) }
 
-    /// 经典模式：系统竖栏里的分类胶囊（图标+文字，同视频页玻璃胶囊），聊天时多一个「更多」
-    private var classicCategoryCapsule: some View {
-        VStack(spacing: theme.media.actionItemSpacing) {
-            railItem(.interactive, icon: "heart", title: "互动",
-                     badge: (counts[DYNoticeGroup.comment.rawValue] ?? 0) + (counts[DYNoticeGroup.digg.rawValue] ?? 0))
-            railItem(.fans, icon: "person", title: "粉丝", badge: counts[DYNoticeGroup.fans.rawValue] ?? 0)
-            railItem(.system, icon: "bell", title: "系统", badge: counts[DYNoticeGroup.system.rawValue] ?? 0)
-            railItem(.stranger, icon: "person.crop.circle.badge.questionmark", title: "陌生人", badge: strangerBadge)
-            if navigation.isChat { chatMoreRailButton }
-        }
-        .padding(.vertical, 8)
-        .frame(width: Self.railWidth)
-        .glassEffect(.regular, in: .capsule)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("douyin.messages.rail")
-    }
 
     private var chatMoreRailButton: some View {
         railButton(icon: "ellipsis", title: "更多", selected: showChatOptions, badge: 0,
@@ -2553,22 +2417,7 @@ struct DYMessagesScreen: View {
             }
     }
 
-    private var rootBackButton: some View {
-        Button("返回", systemImage: "chevron.backward") { if let onClose { onClose() } else { dismissRoot() } }
-            .labelStyle(.iconOnly)
-            .tint(.primary)
-            .frame(minWidth: 44, minHeight: 44)
-            .accessibilityIdentifier("douyin.messages.close")
-    }
 
-    private var detailBackButton: some View {
-        Button("返回", systemImage: "chevron.backward", action: backFromMessage)
-            .labelStyle(.iconOnly)
-            .tint(.primary)
-            .frame(minWidth: 44, minHeight: 44)
-            .disabled(openingChat != nil)
-            .accessibilityIdentifier("douyin.messages.back")
-    }
 
     private func railCategory(_ route: DYMsgRoute, icon: String, badge: Int) -> some View {
         let selected = navigation.category == route
@@ -3976,11 +3825,6 @@ struct DYEdgeSwipeBack: ViewModifier {
 
 /// 原生转发浮层；官网仅作后台数据与发送桥，登录时才显式进入官网。
 struct DYForwardScreen: View {
-    @AppStorage(DDChromeMode.key) private var mode = DDChromeMode.classic.rawValue
-    private var usesClassicLayout: Bool {
-        if #available(iOS 27.1, *) { return DDChromeMode.isClassic(mode) }
-        return false
-    }
     let item: DYAweme
     var fromOfflineLibrary = false
     var onlineActionsAllowed = true
@@ -4015,7 +3859,7 @@ struct DYForwardScreen: View {
         var result: [DYForwardPanelAction] = []
         if !onlineActionsAllowed {
             result.append(.init(id: "copy", title: "复制链接", symbol: "link"))
-            if usesClassicLayout || bubbleAnchor != nil {
+            if bubbleAnchor != nil {
                 result.append(.init(id: "download", title: saving ? "保存中…" : "下载", symbol: "arrow.down.to.line"))
             }
             result.append(.init(id: "other", title: "其他分享", symbol: "square.and.arrow.up"))
@@ -4023,7 +3867,7 @@ struct DYForwardScreen: View {
         }
         result.append(.init(id: "copy", title: "复制链接", symbol: "link"))
         if DouyinBridge.primary != nil { result.append(.init(id: "shortlink", title: shortLinking ? "生成中…" : "复制短链", symbol: "link.badge.plus")) }
-        if usesClassicLayout || bubbleAnchor != nil { result.append(.init(id: "download", title: saving ? "保存中…" : "下载", symbol: "arrow.down.to.line")) }
+        if bubbleAnchor != nil { result.append(.init(id: "download", title: saving ? "保存中…" : "下载", symbol: "arrow.down.to.line")) }
         result.append(.init(id: "other", title: "其他分享", symbol: "square.and.arrow.up"))
         if model.loginRequired { result.append(.init(id: "login", title: "登录抖音", symbol: "person.crop.circle")) }
         else if !model.loading && model.contacts.isEmpty { result.append(.init(id: "retry", title: "重新加载", symbol: "arrow.clockwise")) }
@@ -4031,20 +3875,6 @@ struct DYForwardScreen: View {
     }
     private var visibleContacts: [DYForwardContact] {
         model.contacts.filter { (!groupsOnly || $0.kind == 2) && (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)) }
-    }
-    private var classicPanel: some View {
-        DYNativeForwardPanel(contacts: accountPrepared && onlineActionsAllowed ? model.contacts : [],
-                             loading: onlineActionsAllowed && (!accountPrepared || model.loading || model.sending),
-                             status: onlineActionsAllowed
-                                 ? (accountPrepared ? (model.sendIssue ?? (selected != nil && !model.sending ? "" : saveMessage ?? (copiedLink ? "链接已复制" : model.message))) : "正在加载朋友…")
-                                 : (saveMessage ?? (copiedLink ? "链接已复制" : "联网后可私信分享")),
-                             actions: actions,
-                             onContact: selectRecipient,
-                             onAction: perform, onClose: { close() },
-                             selectedID: nativeSend ? selected?.id : nil, composer: nativeSend ? shareComposer : nil,
-                             onMore: nativeSend && !model.contacts.isEmpty ? { groupsOnly = false; query = ""; showContacts = true } : nil,
-                             contactOverride: webPicker ? pickerRow(avatar: 54) : nil)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
     private var upstreamPanel: some View {
         GeometryReader { geo in
@@ -4132,7 +3962,7 @@ struct DYForwardScreen: View {
     var body: some View {
         Group {
             if let bubbleAnchor { bubblePanel(bubbleAnchor) }
-            else if usesClassicLayout { classicPanel } else { upstreamPanel }
+            else { upstreamPanel }
         }
         .task(id: copiedLink) {
             guard copiedLink else { return }
@@ -4220,14 +4050,14 @@ struct DYForwardScreen: View {
                 if panelVisible { close() }
             }
             // 对话框形态和「更多」一样不打断播放
-            if !usesClassicLayout && bubbleAnchor == nil && !fromOfflineLibrary { DDPlayback.shared.pauseAll(reason: .cover) }
+            if bubbleAnchor == nil && !fromOfflineLibrary { DDPlayback.shared.pauseAll(reason: .cover) }
         }
         .onDisappear {
             panelVisible = false
             model.presented = false
             if onlineActionsAllowed { model.cancelPreparation() }
             model.scheduleIdleRelease()
-            if !usesClassicLayout && bubbleAnchor == nil && !fromOfflineLibrary { DDPlayback.shared.releaseCover() }
+            if bubbleAnchor == nil && !fromOfflineLibrary { DDPlayback.shared.releaseCover() }
         }
     }
     private var webPicker: Bool { onlineActionsAllowed && !DYForwardWebModel.nativeCard && (!model.layoutFixture || DYForwardWebModel.pickerFixture) }
@@ -4353,7 +4183,7 @@ struct DYForwardScreen: View {
         case "private", "groups": groupsOnly = action == "groups"; query = ""; showContacts = true
         case "copy":
             DYCopyVideoLink.copy(item); saveMessage = nil; copiedLink = true
-            if !usesClassicLayout { model.message = "链接已复制" }
+            model.message = "链接已复制"
             DYActionHUD.show("链接已复制", icon: "link")
         case "shortlink":
             // 抖音短链（v.douyin.com/xxx/）：接口要页面签名，走主签名页；生成失败就退回长链接
@@ -4364,7 +4194,7 @@ struct DYForwardScreen: View {
                 if let s = try? await bridge.shortLink(for: item.webURL) {
                     UIPasteboard.general.string = DYShareLink.shareText(for: item).replacingOccurrences(of: item.webURL.absoluteString, with: s)
                     saveMessage = nil; copiedLink = true
-                    if !usesClassicLayout { model.message = "短链已复制" }
+                    model.message = "短链已复制"
                     DYActionHUD.show("短链已复制", icon: "link")
                 } else {
                     saveMessage = "短链生成失败，已改为复制长链接"
@@ -5888,22 +5718,3 @@ private extension UIView {
         return nil
     }
 }
-
-@available(iOS 27.1, *)
-private struct DYVerticalBarOnly<Content: View>: View {
-    @Environment(\.toolbarVerticalEdge) private var edge
-    @ViewBuilder var content: () -> Content
-    var body: some View {
-        if edge != nil { content() }
-    }
-}
-
-@available(iOS 27.1, *)
-private struct DYHorizontalBarOnly<Content: View>: View {
-    @Environment(\.toolbarVerticalEdge) private var edge
-    @ViewBuilder var content: () -> Content
-    var body: some View {
-        if edge == nil { content() }
-    }
-}
-

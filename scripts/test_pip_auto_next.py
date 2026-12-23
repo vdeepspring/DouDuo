@@ -42,7 +42,7 @@ check('handBackPiPChain(reason: "pip-closed")' in src and "if closePiPChainIfOwn
 check("if DYPiPChain.shared.owns(player) { return }" in src.split("private func pauseForBackground() {", 1)[1][:200],
       "借出去时不被后台暂停")
 check('DYPiPChain.shared.hand(back: "teardown")' in src, "页面被回收时也交回")
-check(feed.count(".environment(\\.dyPiPChain, DYPiPChain.Hooks(") == 2, "推荐流两种界面都接上")
+check(feed.count(".environment(\\.dyPiPChain, DYPiPChain.Hooks(") == 1, "推荐流接上")
 check("func pipNext(after id: String) async -> DYAweme?" in host and "await feed.loadMore(bridge)" in host.split("func pipNext", 1)[1][:600],
       "下一条到尾时先补一页")
 check("func pipSettle(" in host, "交回时列表跳过去并记住进度")

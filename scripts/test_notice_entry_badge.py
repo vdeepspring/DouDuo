@@ -18,7 +18,7 @@ class NoticeEntryBadge(unittest.TestCase):
         self.assertIn("$0.muted != true", MSG)
 
     def test_both_feed_screens_poll(self):
-        self.assertEqual(FEED.count(".task { await pollNoticeUnread() }"), 2)
+        self.assertEqual(FEED.count(".task { await pollNoticeUnread() }"), 1)
         self.assertNotIn(".task { await refreshNoticeUnread() }", FEED)
 
     def test_poll_skips_background_and_open_messages(self):

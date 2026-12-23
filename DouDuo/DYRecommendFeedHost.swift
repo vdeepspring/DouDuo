@@ -17,11 +17,11 @@ struct DYOfflinePlaybackContext {
     }
 }
 
-/// 推荐流的共用操作（默认 / 简洁 / 极简 / 经典四种界面同一份）。
+/// 推荐流的共用操作。
 ///
 /// 维护规矩：推荐流「数据怎么动」只写在这里——刷新、连播、不感兴趣、话题屏蔽、存档会话、上报观看、
 /// 点赞收藏等。两个推荐页（`DYUpstreamFeedScreen`、`DYClassicFeedScreen`）只负责「长什么样」，
-/// 不要在它们里面再各写一份同名函数；需要按界面区分的，见 docs/ui-modes.md 的「必须分开」清单。
+/// 不要在它们里面再各写一份同名函数；约定见 docs/ui-modes.md。
 @MainActor
 protocol DYRecommendFeedHost: View {
     var bridge: DouyinBridge { get }

@@ -305,7 +305,7 @@ struct DYFeedLiveVideo: View {
         GeometryReader { g in
             let vs = controller.videoSize
             // 单列侧栏：外屏竖拿时直播画面也整块放在侧栏左边（同视频页）
-            let inColumn = DYSideColumn.isOn && hingeClosed && vs.width > 1 && vs.height > 1
+            let inColumn = hingeClosed && vs.width > 1 && vs.height > 1
             let place = inColumn ? DYSideColumn.placement(viewport: g.size, videoAspect: vs.width / vs.height, column: DYSideColumn.width)
                                  : (scale: 1, x: 0)
             let fitted = vs.width > 1 && vs.height > 1

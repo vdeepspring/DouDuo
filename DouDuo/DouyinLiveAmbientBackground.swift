@@ -741,16 +741,6 @@ extension DYLiveAmbientBitmap {
 
 #if DEBUG
 private enum DYLiveAmbientPreviewArt {
-    static func solid(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat) -> UIImage {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24), format: format)
-        return renderer.image { context in
-            UIColor(red: red, green: green, blue: blue, alpha: 1).setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 24, height: 24))
-        }
-    }
 }
 
 private struct DYLiveAmbientPreview: View {

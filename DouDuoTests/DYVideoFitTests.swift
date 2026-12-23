@@ -89,29 +89,9 @@ struct DYVideoFitTests {
         #expect(DYVideoFit.preferenceKey == "douyin_autofit_v1")
     }
 
-    @Test(arguments: [
-        DYVideoFit.Surface.classicMore,
-        DYVideoFit.Surface.classicOptions,
-    ])
-    func playbackSurfacesShowFillWidth(_ surface: DYVideoFit.Surface) {
-        #expect(DYVideoFit.showsLabeledControl(on: surface))
+    @Test func moreMenuFillWidthNames() {
         #expect(DYVideoFit.title == "铺满宽度")
         #expect(DYVideoFit.moreIdentifier == "douyin.quick.fit")
-    }
-
-    @Test func settingsDoesNotDuplicateThePlaybackControl() {
-        #expect(DYVideoFit.showsLabeledControl(on: .settings) == false)
-    }
-
-    /// 默认/简洁/极简：按钮栏的全屏（铺满）键换成了转发，铺满收进「更多」
-    @Test func railMoreMenuHoldsFillWidth() {
-        #expect(DYVideoFit.showsLabeledControl(on: .upstreamMore) == true)
-    }
-
-    /// 所有模式的「更多」都放铺满开关
-    @Test(arguments: ["classic", "rail", "minimal", "duoClassic"])
-    func everyMoreMenuShowsFillWidth(chrome: String) {
-        #expect(DYVideoFit.showsLabeledControl(on: DYVideoFit.moreSurface(for: chrome)) == true)
     }
 
     @Test func widerPortraitCropsWhenFilledAndLetterboxesWhenFit() {

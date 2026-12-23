@@ -31,8 +31,6 @@ struct DYRailCapsule: View {
     let slots: [DYRailSlot]
     var blocksTap: () -> Bool = { false }
     var boost: DYBoostControl? = nil
-    /// 概念模式的按钮列：胶囊底跟设置「按钮胶囊」走
-    var concept = false
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
     @Environment(\.horizontalSizeClass) private var hSize
@@ -41,7 +39,7 @@ struct DYRailCapsule: View {
     static let width: CGFloat = 44
     static func width(_ hSize: UserInterfaceSizeClass?) -> CGFloat { width }
 
-    private var railWidth: CGFloat { concept && DYSideColumn.isOn ? DYConceptMetrics.width : Self.width(hSize) }
+    private var railWidth: CGFloat { Self.width(hSize) }
     /// 横屏矮屏（外屏横放等）：收紧行距和带数字的行高，整列不顶出屏幕上沿
     private var short: Bool { vSize == .compact }
 
@@ -51,7 +49,7 @@ struct DYRailCapsule: View {
         }
         .padding(.vertical, short ? 6 : 8)
         .frame(width: railWidth)
-        .modifier(DYRailCapsuleBackground(concept: concept))
+        .modifier(DYRailCapsuleBackground())
         .frame(width: Self.columnWidth)
     }
 
@@ -74,7 +72,7 @@ struct DYRailCapsule: View {
                 .frame(width: 34, height: 34)
                 if !slot.text.isEmpty {
                     Text(slot.text).font(.caption2.weight(.medium)).monospacedDigit()
-                        .foregroundStyle(concept && DYSideColumn.isOn ? theme.media.onMedia.color(for: scheme) : theme.media.onMediaSecondary.color(for: scheme))
+                        .foregroundStyle(theme.media.onMediaSecondary.color(for: scheme))
                         .lineLimit(1).minimumScaleFactor(0.7)
                 }
             }
@@ -124,25 +122,8 @@ struct DYRailMoreLabel: View {
     }
 }
 
-/// 按钮胶囊 + 下面一颗「更多」：更多弹概念同款对话框（DYMoreBubble）
-struct DYRailColumn: View {
-    let slots: [DYRailSlot]
-    let tint: Color
-    let moreID: String
-    let more: () -> [DYConceptMoreItem]
-    @Environment(\.appTheme) private var theme
-    var body: some View {
-        VStack(spacing: theme.media.actionGroupSpacing) {
-            DYRailCapsule(slots: slots)
-            DYMoreBubbleButton(id: moreID, items: more) { DYRailMoreLabel(tint: tint) }
-        }
-        .themeShadow(.mediaLabel)
-    }
-}
-
 private struct DYRailCapsuleBackground: ViewModifier {
-    let concept: Bool
     func body(content: Content) -> some View {
-        if concept { content.ddConceptRailBackground() } else { content.ddMediaGlassCapsule() }
+        content.ddMediaGlassCapsule()
     }
 }

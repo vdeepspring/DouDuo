@@ -152,8 +152,8 @@ precondition(DYDMDirectCommit.accept(opened: false, allowed: true) == false, "a 
 print("PASS DM banner policy: gates, refresh, timer token, alias, generic fallback, motion, direct route")
 '''
 feed = (root / "DouDuo/DouyinFeedView.swift").read_text()
-if feed.count("DYDMBannerModifier(messagesVisible: showMessages, openMessages:") != 2:
-    raise SystemExit("default and classic must share the banner tap path")
+if feed.count("DYDMBannerModifier(messagesVisible: showMessages, openMessages:") != 1:
+    raise SystemExit("home must wire the banner tap path")
 nav = probe[probe.index("func noteProvisionalNavigation()"):probe.index("func noteDidFinish()")]
 if "cancelDirect()" not in nav:
     raise SystemExit("a page navigation must cancel an in-flight direct open")

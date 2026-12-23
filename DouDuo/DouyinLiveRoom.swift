@@ -1537,7 +1537,6 @@ private let ddLiveCategories: [DYLiveCategory] = [
     .init(id: "exercise", name: "运动", kind: .partition(.init(id: "108", type: "4", name: "运动"))),
 ]
 
-@available(iOS 27.1, *)
 private func dyLiveHingeStatus(_ hinge: DeviceHinge?) -> DYLiveHingeStatus {
     guard let hinge else { return .unsupported }
     if hinge.status == .closed { return .closed }
@@ -1549,11 +1548,7 @@ private func dyLiveHingeStatus(_ hinge: DeviceHinge?) -> DYLiveHingeStatus {
 private extension View {
     @ViewBuilder
     func onLiveHingeChange(_ apply: @escaping (DYLiveHingeStatus) -> Void) -> some View {
-        if #available(iOS 27.1, *) {
-            onHingeChange { _, context in apply(dyLiveHingeStatus(context.hinge)) }
-        } else {
-            self
-        }
+        onHingeChange { _, context in apply(dyLiveHingeStatus(context.hinge)) }
     }
 
     func placed(in pane: CGRect) -> some View {
@@ -1658,7 +1653,6 @@ struct DYLiveFeed: View {
     var screenInsets: EdgeInsets = .init()
     var moduleRequest: DYLiveModuleRequest? = nil
     /// 默认模式保留左上角「发现更多 / 正在直播」。简洁和极简只从模块菜单进入。
-    var classicPreviewChrome: Bool = true
     var onChannelDrag: ((CGFloat, CGFloat) -> Void)? = nil
     var onChannelDragEnd: ((CGFloat, CGFloat, CGFloat, Bool) -> Void)? = nil
     @StateObject private var chat = DYLiveChat()
@@ -1726,7 +1720,7 @@ struct DYLiveFeed: View {
             // 整屏仍按竖屏铺满。只有桌面模式把横屏画面放到状态栏下面，并贴住上窗格底边。
             // 铺满完全听按钮的：开着就铺满，方向不同（横屏放竖屏 / 竖屏放横屏）由 DYVideoFit.vlcScale 自己不铺
             // 单列侧栏的频道预览不铺满：铺满会盖进时间 / 按钮那一列。进了直播间仍听按钮的
-            let inColumn = DYSideColumn.isOn && hingeClosedRoot && shown.layout == .existing
+            let inColumn = hingeClosedRoot && shown.layout == .existing
             let fillWidth = model.fillScreen && !(inColumn && !model.entered)
             let videoFrame = shown.layout == .layoutA
                 ? DYLiveLayoutAVideo.frame(
@@ -1779,18 +1773,15 @@ struct DYLiveFeed: View {
                               else { performSplitToggle(role: placement.role, eligible: layout.stable.decision.layout) }
                           })
                 }
-                if !model.entered, classicPreviewChrome || showDiscover || followStripExpanded {
+                if !model.entered, showDiscover || followStripExpanded {
                     let chrome = previewChrome(in: geo, pane: shown.interaction)
                     VStack(alignment: .leading, spacing: 0) {
-                        if classicPreviewChrome {
-                            discoverBar
-                                .padding(.trailing, chrome.trailing)
-                        } else if followStripExpanded {
+                        if followStripExpanded {
                             // 关闭键只占发现按钮那一行的高度，头像条才和经典模式展开后对齐。
                             railFollowDismiss
                                 .padding(.trailing, chrome.trailing)
                         }
-                        if followStripExpanded, (!classicPreviewChrome || !model.followLive.isEmpty) {
+                        if followStripExpanded {
                             Group {
                                 if model.followLive.isEmpty {
                                     railFollowNote
@@ -1957,9 +1948,6 @@ struct DYLiveFeed: View {
                 }
             }
         }
-        .onChange(of: classicPreviewChrome) { _, _ in
-            dismissPreviewOverlays()
-        }
         .onChange(of: bridge.followSession) { _, _ in
             cancelFollowPick()
             model.invalidateFollowLive()
@@ -2071,7 +2059,6 @@ struct DYLiveFeed: View {
     }
 
     private func liveDivisions(in geo: GeometryProxy) -> [DYLiveDivision] {
-        guard #available(iOS 27.1, *) else { return [] }
         return geo.reservedRegions(kind: .division).map {
             DYLiveDivision(frame: $0.frame, isActive: $0.isActive)
         }
@@ -2128,10 +2115,8 @@ struct DYLiveFeed: View {
         let trailing = DYLivePreviewChrome.horizontalInset(inset(geo.safeAreaInsets.trailing, screenInsets.trailing))
         let divisions = previewDivisions(in: geo)
         var regions = divisions
-        if #available(iOS 27.1, *) {
-            for region in geo.reservedRegions(kind: .occlusion) where region.isActive {
-                regions.append(region.frame)
-            }
+        for region in geo.reservedRegions(kind: .occlusion) where region.isActive {
+            regions.append(region.frame)
         }
         let fitted = DYLivePreviewChrome.containedInsets(
             pane: pane, top: top, leading: leading, trailing: trailing, regions: regions)
@@ -2142,7 +2127,6 @@ struct DYLiveFeed: View {
     }
 
     private func previewDivisions(in geo: GeometryProxy) -> [CGRect] {
-        guard #available(iOS 27.1, *) else { return [] }
         var frames: [CGRect] = []
         for region in geo.reservedRegions(kind: .division) where region.isActive {
             frames.append(region.frame)
@@ -2154,49 +2138,25 @@ struct DYLiveFeed: View {
         local > 0.5 ? local : passed
     }
 
-    /// 顶部第一行：发现更多、关注直播选择器。位置由导航下沿和安全区决定。
-    /// 关注在播 = 叠起来的红圈头像，不写字。
-    private var discoverBar: some View {
-        HStack(spacing: 8) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) { showDiscover.toggle() }
-            } label: {
-                Image(systemName: showDiscover ? "xmark" : "square.grid.2x2")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(width: 36, height: 36)
-                    .ddMediaGlassCircle()
-                    .frame(width: DYLivePreviewChrome.minTapHeight, height: DYLivePreviewChrome.minTapHeight)
-                    .contentShape(Rectangle())
-            }
-            .foregroundStyle(.primary).buttonStyle(.plain)
-            .accessibilityLabel(showDiscover ? "收起" : "发现更多")
-            .accessibilityIdentifier("live.discover")
-            if !model.followLive.isEmpty { followLiveButton }
-            Spacer(minLength: 0)
-        }
-    }
 
     private var discoverPanel: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if !classicPreviewChrome {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) { showDiscover = false }
-                } label: {
-                    Text("关闭")
-                        .font(.subheadline.weight(.medium))
-                        .frame(minWidth: 44, minHeight: 44)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(foreground)
-                .accessibilityIdentifier("live.discover.close")
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { showDiscover = false }
+            } label: {
+                Text("关闭")
+                    .font(.subheadline.weight(.medium))
+                    .frame(minWidth: 44, minHeight: 44)
             }
+            .buttonStyle(.plain)
+            .foregroundStyle(foreground)
+            .accessibilityIdentifier("live.discover.close")
             categoryStrip
             if let categoryHint {
                 Text(categoryHint).font(.caption)
                     .foregroundStyle(theme.media.onMediaSecondary.color(for: scheme))
             }
         }
-        .padding(.top, classicPreviewChrome ? 14 : 0)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -2243,9 +2203,7 @@ struct DYLiveFeed: View {
             selectedCategory = c.id; categoryHint = nil
             model.select(zone, bridge)
         }
-        if !classicPreviewChrome {
-            withAnimation(.easeInOut(duration: 0.2)) { showDiscover = false }
-        }
+        withAnimation(.easeInOut(duration: 0.2)) { showDiscover = false }
     }
 
     private func dismissPreviewOverlays() {
@@ -2304,36 +2262,6 @@ struct DYLiveFeed: View {
         followPick = pick
     }
 
-    /// 替换原「我的关注」入口：有关注主播在播才出现。不再写「N 位正在直播」，只叠 3 个红圈头像 + 「+N」角标，
-    /// 点开是一排头像，点头像直接进直播间。
-    private var followLiveButton: some View {
-        let count = model.followLive.count
-        let shown = Array(model.followLive.prefix(3))
-        return Button { followStripExpanded.toggle() } label: {
-            HStack(spacing: 4) {
-                HStack(spacing: -10) {
-                    ForEach(shown) { r in
-                        CachedAsyncImage(url: r.avatar.flatMap(URL.init(string:))) { $0.resizable().scaledToFill() }
-                            placeholder: { theme.media.chromeFill.color(for: scheme) }
-                            .frame(width: 26, height: 26).clipShape(Circle())
-                            .overlay(Circle().stroke(theme.status.danger.color(for: scheme), lineWidth: 1.5))
-                    }
-                }
-                if count > shown.count {
-                    Text("+\(count - shown.count)").font(.caption2.weight(.semibold)).monospacedDigit()
-                }
-                Image(systemName: followStripExpanded ? "chevron.up" : "chevron.down").font(.caption2.weight(.semibold))
-            }
-            .padding(.leading, 5).padding(.trailing, 8)
-            .frame(height: 36)
-            .ddMediaGlassCapsule()
-            .frame(minHeight: DYLivePreviewChrome.minTapHeight)
-            .contentShape(Rectangle())
-        }
-        .foregroundStyle(.primary).buttonStyle(.plain)
-        .accessibilityIdentifier("live.follow")
-        .accessibilityLabel("\(count) 位正在直播（关注的主播）")
-    }
 
     private func followStrip(scrollTail: CGFloat) -> some View {
         ScrollView(.horizontal) {
@@ -2449,10 +2377,10 @@ struct DYLiveFeed: View {
                                    isolationID: "\(bridge.followSession):\(room.id)",
                                    bridge: bridge, onAuthor: { liveAuthor = $0 },
                                    onLike: { await chat.like() },
-                                   showsPreviewFill: classicPreviewChrome,
+                                   showsPreviewFill: false,
                                    previewFillTop: previewFillTop,
                                    previewFillTrailing: previewFillTrailing,
-                                   avoidsRail: !classicPreviewChrome)
+                                   avoidsRail: true)
                         .containerRelativeFrame([.horizontal, .vertical])
                         .contentShape(Rectangle())
                         .accessibilityHidden(model.currentID != room.id)
@@ -2774,7 +2702,7 @@ private struct DYLiveRoomPage: View {
                         Color.black
                         // 省电预加载截到的真实画面优先（划的过程中、现连出画前都垫着它），没有才用封面
                         let frame = model.previewFrame(for: room.id)
-                        let inColumn = DYSideColumn.isOn && hingeClosed
+                        let inColumn = hingeClosed
                         let fills = model.fillScreen && !(inColumn && !model.entered) && room.portrait == (geo.size.height >= geo.size.width)
                         let aspect = frame.map { $0.size.width / max($0.size.height, 1) } ?? (room.portrait ? 9.0 / 16 : 16.0 / 9)
                         let box = fills ? geo.size

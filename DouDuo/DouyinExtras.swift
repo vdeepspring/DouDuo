@@ -2519,11 +2519,9 @@ struct DYMineScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
     @Environment(\.dyMineVisible) private var mineVisible
-    @AppStorage(DDChromeMode.key) private var chromeModeRaw = DDChromeMode.classic.rawValue
     let bridge: DouyinBridge
     let onLogin: () -> Void
     let onAuthor: (DYAweme) -> Void
-    var onMessages: (() -> Void)? = nil
     /// 嵌在信息页里（跟信息共用右侧栏）：不画自己的返回键、不做左缘返回
     var embedded = false
     /// 内存缓存：「我的」被重建（切 Tab / 经典模式底栏切换）时直接用上次的资料和列表，先出画面再后台刷新。
@@ -2566,13 +2564,12 @@ struct DYMineScreen: View {
         NavigationStack {
             content
                 // 左缘右滑返回（和左上「返回」同条件：经典模式下「我的」是底部 Tab，没有上一层）
-                .dyEdgeBack(enabled: !embedded && !DDChromeMode.isClassic(chromeModeRaw)) { dismiss() }
-                .modifier(DYSystemTabBar())
+                .dyEdgeBack(enabled: !embedded) { dismiss() }
                 .navigationTitle(user?.name ?? "我的")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar(embedded ? .hidden : .automatic, for: .navigationBar)
                 .toolbar {
-                    if !embedded && !DDChromeMode.isClassic(chromeModeRaw) {
+                    if !embedded {
                         ToolbarItem(placement: .navigation) { Button("返回", systemImage: "chevron.backward") { dismiss() } }
                     }
                     // 嵌在信息页（简洁 / 极简）时「账号」在右侧栏，顶栏不放，免得跟返回键挤在一起
@@ -3832,8 +3829,7 @@ final class DYPagedModelHolder: ObservableObject {
 
 extension ToolbarContent {
     @ToolbarContentBuilder func dyVerticalPreferred() -> some ToolbarContent {
-        if #available(iOS 27.1, *) { self.axisBehavior(.verticalPreferred) }
-        else { self }
+        self.axisBehavior(.verticalPreferred)
     }
 }
 

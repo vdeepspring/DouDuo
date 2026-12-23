@@ -533,8 +533,8 @@ class LiveAdaptiveLayoutTests(unittest.TestCase):
         self.assertIn("Color.clear.allowsHitTesting(false)", button)
         overlay = screen.split(".overlay {", 1)[1].split(".onPreferenceChange(DYTopChromeFrameKey", 1)[0]
         self.assertIn("layoutAModuleAnchor.active", overlay)
-        self.assertIn("rootActionRail(nil, selector: true)", overlay)
-        self.assertLess(overlay.index("layoutAModuleButton"), overlay.index("rootActionRail(nil, selector: true)"))
+        self.assertIn("conceptNavDock", overlay)
+        self.assertLess(overlay.index("layoutAModuleButton"), overlay.index("conceptNavDock"))
         self.assertNotIn("ready", toggle)
         self.assertIn("DYLiveLayoutToggle.returnTopInset", room.split("private struct DYLiveRoomPage", 1)[1])
         self.assertIn('accessibilityIdentifier("live.room.more")', room)

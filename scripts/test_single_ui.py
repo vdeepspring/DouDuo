@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""概念模式单列侧栏：画面摆放的几何（编译真代码跑）、生效范围、接入点。"""
+"""唯一一套界面：画面摆放的几何（编译真代码跑）、接入点，旧界面模式没有残留。"""
 import pathlib, re, subprocess, sys, tempfile
 R = pathlib.Path(__file__).resolve().parent.parent / "DouDuo"
 col = (R / "DYSideColumn.swift").read_text()
@@ -10,15 +10,17 @@ def check(ok, msg):
     print(("PASS " if ok else "FAIL ") + msg)
     if not ok: fails.append(msg)
 
-check("DDChromeMode.conceptRail.rawValue" in col and "DYDuoMetrics.isDuoHardware" in col, "只在 Duo 的概念模式生效")
+every = "\n".join(p.read_text() for p in R.glob("*.swift"))
+check(not re.search(r"DDChromeMode|douyin_chrome_mode|chromeModeRaw|usesClassicLayout|DYTikTok|DYCapsuleSize|DYNavTint|DYConceptNavSlots|DYSideColumn\.isOn", every), "只有一套界面，旧模式和专用设置没有残留")
+check("#available(iOS" not in every and "@available(iOS" not in every and (R.parent / "DouDuo.xcodeproj/project.pbxproj").read_text().count("IPHONEOS_DEPLOYMENT_TARGET = 27.1;") == 2, "最低 iOS 27.1，没有旧系统分支")
 check("static let navItems = 3" in col and "TabView(selection: columnTab)" in feed, "三格导航是系统标签栏")
-check("get: { showMessages && !sideColumn }" in feed and "if sideColumn { DDPlayback.shared.releaseCover() }" in feed, "信息 / 我的同级切换，不再整页弹出；切回来解除停播")
+check("DDPlayback.shared.releaseCover()   // 系统标签栏切页没有 onDismiss" in feed and "messagesNavDock" not in feed, "信息 / 我的同级切换，不再整页弹出；切回来解除停播")
 check("seam: true" not in (R / "ShortVideoPlayer.swift").read_text() and "seamWidth" not in col, "过渡只画在画面外面，不盖视频")
 icons = R / "Assets.xcassets/ColumnIcons"
 check(all((icons / f"dy.{n}{s}.imageset/dy.{n}{s}.svg").exists() for n in ("home", "message", "person", "heart", "comment", "star", "share", "people", "eye") for s in ("", ".fill")), "自绘图标描边 / 实心两态齐全")
-check("onContextMenu: sideColumn && onBack == nil" in feed, "没有「更多」键时长按画面中间打开")
-check("if hingeClosed && sideColumn { return DYImmersiveState.shared.on }" in feed, "外屏时间 / 信号不藏，沉浸除外")
-check("!live.clean && !sideColumn" in feed and "columnLiveMoreItems : conceptRailMoreItems" in feed, "直播页没有右侧栏，入口在顶上的更多里")
+check("onContextMenu: onBack == nil" in feed, "没有「更多」键时长按画面中间打开")
+check("不挡画面，只有沉浸才藏\n        return DYImmersiveState.shared.on\n" in feed, "外屏时间 / 信号不藏，沉浸除外")
+check("let actions: AnyView? = entry?.actions" in feed and "columnLiveMoreItems : conceptRailMoreItems" in feed, "直播页没有右侧栏，入口在顶上的更多里")
 check("|| commentRailSettle }" in feed, "评论打开时整列收起")
 
 check(".glassEffect(.regular.interactive(), in: .capsule)" in col and chrome.count("DYSideColumnGlass()") == 1, "按钮列跟系统标签栏同一种玻璃")

@@ -99,17 +99,10 @@ extension View {
     /// iOS 26 以下回退 `.ultraThinMaterial` 圆底（选中态叠一层 22% 的 tint）。
     @ViewBuilder
     func ddGlassCircle(_ tint: Color? = nil) -> some View {
-        if #available(iOS 26.0, *) {
-            if let tint {
-                self.foregroundStyle(.primary).glassEffect(.regular.tint(tint.opacity(0.22)).interactive(), in: .circle)
-            } else {
-                self.foregroundStyle(.primary).glassEffect(.regular.interactive(), in: .circle)
-            }
+        if let tint {
+            self.foregroundStyle(.primary).glassEffect(.regular.tint(tint.opacity(0.22)).interactive(), in: .circle)
         } else {
-            self
-                .foregroundStyle(.primary)
-                .background(tint.map { $0.opacity(0.22) } ?? .clear, in: Circle())
-                .background(.ultraThinMaterial, in: Circle())
+            self.foregroundStyle(.primary).glassEffect(.regular.interactive(), in: .circle)
         }
     }
 }
@@ -118,11 +111,7 @@ extension View {
     /// 竖向液态玻璃胶囊（小红书式右侧栏底板）
     @ViewBuilder
     func ddGlassCapsule() -> some View {
-        if #available(iOS 26.0, *) {
-            self.foregroundStyle(.primary).glassEffect(.regular.interactive(), in: .capsule)
-        } else {
-            self.foregroundStyle(.primary).background(.ultraThinMaterial, in: Capsule())
-        }
+        self.foregroundStyle(.primary).glassEffect(.regular.interactive(), in: .capsule)
     }
 }
 
@@ -155,7 +144,6 @@ enum WuWeiDesign {
 extension EnvironmentValues {
     @Entry var dyRootRailTab: DYTab? = nil
     /// 评论面板右侧已经让开系统竖栏（外层按遮挡区缩窄了宽度），面板内不必再给关闭键额外留 88pt。
-    @Entry var dyCommentTrailingCleared: Bool = false
     /// 系统铰链为 closed（合屏）。由根视图 DYHingeStateRoot 统一下发。
     @Entry var dyHingeClosed: Bool = false
 }

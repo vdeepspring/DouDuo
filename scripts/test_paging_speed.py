@@ -87,10 +87,10 @@ print("paging decision passed")
         extras = (ROOT / 'DouDuo/DouyinExtras.swift').read_text()
         live = (ROOT / 'DouDuo/DouyinLiveRoom.swift').read_text()
         pager = (ROOT / 'DouDuo/DYFeedPager.swift').read_text()
-        # 推荐流四种界面共用 DYFeedPager：桥只挂在这一处，两套根视图都必须走它（经典布局曾漏挂）
+        # 推荐流走 DYFeedPager：桥只挂在这一处
         self.assertEqual(pager.count('.background(DYPagingSpeedBridge('), 1)
         self.assertNotIn('DYPagingSpeedBridge', feed)
-        self.assertEqual(feed.count('DYFeedPager('), 2)
+        self.assertEqual(feed.count('DYFeedPager('), 1)
         self.assertNotIn('ScrollView(.vertical) {\n                    LazyVStack(spacing: 0) {\n                        ForEach(feed.items)', feed)
         self.assertEqual(extras.count('.background(DYPagingSpeedBridge('), 2)
         self.assertNotIn('DYPagingSpeedBridge', live)

@@ -21,7 +21,7 @@ check("环境键 dyOpenCommentAuthor 已声明",
       re.search(r"@Entry var dyOpenCommentAuthor: \(\(DYAweme\.Author\) -> Void\)\? = nil", src) is not None)
 
 injections = re.findall(r"\.environment\(\\\.dyOpenCommentAuthor, \{ a in showComments = false; authorTarget = a \}\)", src)
-check("两个 feed 页都注入了作者主页回调（共 2 处）", len(injections) == 2)
+check("feed 页注入了作者主页回调", len(injections) == 1)
 
 check("评论面板读取该环境键",
       re.search(r"@Environment\(\\\.dyOpenCommentAuthor\) private var openCommentAuthor", src) is not None)

@@ -16,12 +16,12 @@ assert "await feed.loadMore(bridge)" in HOST[HOST.index("func retryEmptyRecommen
 online = HOST[HOST.index("if !offline {"):HOST.index("await resumeOnlineRecommendations()")]
 assert "feed.items.isEmpty" in online and "retryEmptyRecommendations(recheckPath: false)" in online
 
-assert FEED.count('Button("重试") { Task { await retryEmptyRecommendations() } }') == 2
+assert FEED.count('Button("重试") { Task { await retryEmptyRecommendations() } }') == 1
 assert 'Button("重试") { Task { await feed.loadMore(bridge)' not in FEED
 LIFE = (ROOT / "DouDuo/DYFeedLifecycle.swift").read_text()
-# 两套界面共用 DYFeedLifecycle：网络恢复补拉只写一份，两套都挂上
+# 网络恢复补拉写在 DYFeedLifecycle 里，首页挂上
 assert LIFE.count("DYOfflineDownloads.shared.$reachabilityTick") == 1
-assert FEED.count(".modifier(DYFeedLifecycle(") == 2
+assert FEED.count(".modifier(DYFeedLifecycle(") == 1
 assert "func reloadIfStalled()" in FEED
 assert "DDPAGE wait-timeout" in FEED
 assert "guard !offlinePlayback else { return }" in FEED  # 有离线视频时仍不打网络

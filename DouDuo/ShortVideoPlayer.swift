@@ -473,10 +473,6 @@ struct PlayerPage: View {
     var onHorizontalDrag: ((CGFloat, CGFloat) -> Void)? = nil
     var onHorizontalDragEnd: ((CGFloat, CGFloat, CGFloat, Bool) -> Void)? = nil
     /// 简洁 / 极简 / 概念简洁：隐藏底部进度条，进度改画在模块入口（概念简洁是导航胶囊）外圈
-    @AppStorage("douyin_chrome_mode_v1") private var chromeModeRaw = "classic"
-    private var progressOnRail: Bool {
-        offlineContext?.inLibrary != true && !DYSideColumn.isOn && (chromeModeRaw == "minimal" || chromeModeRaw == "rail" || chromeModeRaw == "conceptRail" || chromeModeRaw == "conceptTikTok")
-    }
     /// 上一次刷新「正在播放」信息的位置（约每秒一次）
     @State private var lastNowPlaying = -10.0
     /// 静音（右下角按钮，全局记住）
@@ -596,7 +592,7 @@ struct PlayerPage: View {
 
     /// 单列侧栏的软边：画面没被放大、没给评论让位时才画
     private var softEdges: Bool {
-        DYSideColumn.isOn && !fillsVideoPlane && videoScale == 1 && !showsVideoAboveComments && !restrictsPlaybackToPane
+        !fillsVideoPlane && videoScale == 1 && !showsVideoAboveComments && !restrictsPlaybackToPane
     }
     private var fillsVideoPlane: Bool { fillWidth && !showsVideoAboveComments }
     /// 实际播放速度（含按住的临时 2 倍）：播放器、音频引擎、弹幕时钟和倍速角标都认这一个值
@@ -732,8 +728,8 @@ struct PlayerPage: View {
             if isActive && !touchpadEngaged && (!danmaku.isEmpty || dmStress) {
                 DYDanmakuLayer(items: danmaku, clock: dmClock, topInset: topInset)
                     // 单列侧栏：弹幕只在画面这一侧滚，不进时间 / 按钮那一列
-                    .modifier(DDClipIf(on: DYSideColumn.isOn))
-                    .padding(DYSideColumn.isOn ? chromeInsets : EdgeInsets())
+                    .modifier(DDClipIf(on: true))
+                    .padding(chromeInsets)
             }
             // 手势层铺满整页（含视频上下黑边）：横滑快进 / 单击 / 双击 / 长按，竖滑漏给分页
             if player != nil || vlc != nil { gestures }
@@ -785,7 +781,7 @@ struct PlayerPage: View {
         }
         .overlay(alignment: .bottom) {
             // 沉浸模式平时不画进度条；横滑快进期间临时显示一条只读进度，松手即收
-            if isActive && (!cleanScreen && !progressOnRail || cleanScreen && seeking) {
+            if isActive && (!cleanScreen || cleanScreen && seeking) {
                 DDClockReader(clock: clock) { cur in
                 progressBar(cur)
                     .allowsHitTesting(!cleanScreen)
@@ -1124,7 +1120,7 @@ struct PlayerPage: View {
     }
 
     private func pushRailProgress() {
-        guard isActive, progressOnRail || DYImmersiveState.shared.on || DYImmersiveState.shared.listOn else { return }
+        guard isActive, DYImmersiveState.shared.on || DYImmersiveState.shared.listOn else { return }
         let pos = seeking ? seekPreview : current
         DDRailProgress.shared.update(id: id, fraction: duration > 0 ? pos / duration : 0, seeking: seeking)
     }

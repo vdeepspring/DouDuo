@@ -72,7 +72,6 @@ struct DYForwardSuccessBanner: View {
     let onOpen: () -> Void
     let onClose: () -> Void
 
-    @AppStorage(DDChromeMode.key) private var mode = DDChromeMode.classic.rawValue
 
     var body: some View {
         HStack(spacing: 10) {
@@ -105,11 +104,8 @@ struct DYForwardSuccessBanner: View {
         .padding(.horizontal, 14).padding(.vertical, 10)
         .foregroundStyle(.white)
         .background {
-            if !DDChromeMode.isClassic(mode) {
-                RoundedRectangle(cornerRadius: 18).fill(Color(uiColor: .secondarySystemBackground))
-            }
+            RoundedRectangle(cornerRadius: 18).fill(Color(uiColor: .secondarySystemBackground))
         }
-        .glassEffect(DDChromeMode.isClassic(mode) ? .regular : .identity, in: .rect(cornerRadius: 18))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("douyin.forward.success")
         .accessibilityAction(.escape, onClose)

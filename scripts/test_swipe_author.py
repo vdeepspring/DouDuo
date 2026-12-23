@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""默认界面和单列侧栏：视频上横滑不再拖进度，左滑进作者主页（首页推荐 / 关注全屏打开），右滑不做事；拖进度用底部进度条。"""
+"""视频上横滑不再拖进度，左滑进作者主页（首页推荐 / 关注全屏打开），右滑不做事；拖进度用底部进度条。"""
 import sys, pathlib
 R = pathlib.Path(__file__).resolve().parent.parent / "DouDuo"
 feed = (R / "DouyinFeedView.swift").read_text()
@@ -9,12 +9,12 @@ def check(ok, msg):
     print(("PASS " if ok else "FAIL ") + msg)
     if not ok: fails.append(msg)
 
-page = feed[feed.index("struct DYUpstreamVideoPage: View"):feed.index("struct DYClassicVideoPage: View")]
+page = feed[feed.index("struct DYUpstreamVideoPage: View"):feed.index("enum DYFormat {")]
 host = feed[feed.index("struct DYUpstreamFeedScreen: DYRecommendFeedHost"):feed.index("struct DYWebTarget")]
 check("onSwipeLeft: swipesToAuthor ? { if !boost.blocksTap { (onSwipeLeft ?? onAuthor)() } } : nil," in page
-      and "var swipesToAuthor: Bool { sideColumn || !chromeMode.usesRail }" in page, "视频左滑进作者主页（有导航回调就不再快进）")
+      and "var swipesToAuthor: Bool { true }" in page, "视频左滑进作者主页（有导航回调就不再快进）")
 check("onSwipeRight:" not in page, "右滑不做事")
-check("onSwipeLeft: onNavigateLeft)" in feed, "DYVideoPage 把左滑回调传给默认界面")
+check("onSwipeLeft: onNavigateLeft)" in feed, "DYVideoPage 把左滑回调传给视频页")
 check("onNavigateLeft: { openAuthorFull(item.author) })" in host, "首页推荐左滑全屏打开作者主页")
 check("onAuthorFull: { a in openAuthorFull(a.author) }," in host and "onAuthorFull.map { full in { full(item) } }" in extras, "关注左滑同样全屏")
 check(".fullScreenCover(item: $authorFullTarget" not in host

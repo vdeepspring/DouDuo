@@ -128,6 +128,36 @@ final class DYGalleryAudio: ObservableObject {
     }
 }
 
+/// 图文打开评论后，图片四周那圈接边的光。图是静止的，只算一次
+private struct DYGalleryCommentLight: View {
+    let url: URL
+    let target: CGRect
+    @State private var engine = DYAmbientEngine()
+    @State private var aspect = 0.0
+
+    var body: some View {
+        GeometryReader { g in
+            let page = g.frame(in: .global)
+            if aspect > 0 {
+                let size = DYVideoFit.contentSize(container: target.size, videoAspect: aspect, fillWidth: false)
+                DYAmbientLight(engine: engine, item: nil,
+                               video: CGRect(x: target.midX - page.minX - size.width / 2, y: target.midY - page.minY - size.height / 2,
+                                             width: size.width, height: size.height), running: false)
+                    .frame(height: max(1, min(page.height, target.maxY - page.minY + DDTheme.sheetCornerRadius)))
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .task(id: url) {
+            guard let image = await ImageCache.shared.load(url), image.size.height > 0 else { return }
+            let art = await DYCoverArt.load(url)
+            guard !Task.isCancelled else { return }
+            engine.setCover(art?.bright)
+            aspect = image.size.width / image.size.height
+        }
+    }
+}
+
 /// 图集画面（多图左右翻）+ 背景音乐
 struct DYImageGallery: View {
     let images: [String]
@@ -141,10 +171,14 @@ struct DYImageGallery: View {
     var onDoubleTap: (() -> Void)? = nil
 
     @Environment(\.ddCoverLevel) private var coverLevel
+    @Environment(\.dyCommentVideoFrame) private var commentFrame
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var audio = DYGalleryAudio()
     @State private var playbackID = UUID()
     @State private var prefetchTask: Task<Void, Never>?
     @State private var page = 0
+
+    private var currentURL: URL? { images.indices.contains(page) ? URL(string: images[page]) : nil }
 
     private func liveURL(at index: Int) -> URL? {
         guard liveVideos.indices.contains(index), !liveVideos[index].isEmpty else { return nil }
@@ -178,6 +212,8 @@ struct DYImageGallery: View {
     var body: some View {
         TabView(selection: $page) {
             ForEach(Array(images.enumerated()), id: \.offset) { index, s in
+                GeometryReader { g in
+                let frame = g.frame(in: .global)
                 ZStack {
                     CachedAsyncImage(url: URL(string: s)) { img in
                         img.resizable().scaledToFit()
@@ -189,10 +225,31 @@ struct DYImageGallery: View {
                         DYLiveClipView(url: live)
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // 打开评论：图片在评论上方那一块里重新放下，长图宽图都完整
+                .padding(.top, isActive ? commentFrame.map { max(0, $0.minY - frame.minY) } ?? 0 : 0)
+                .padding(.bottom, isActive ? commentFrame.map { max(0, frame.maxY - $0.maxY) } ?? 0 : 0)
+                .animation(reduceMotion ? nil : DYCommentMotion.animation, value: commentFrame != nil)
+                }
                 .tag(index)
             }
         }
         .tabViewStyle(.page(indexDisplayMode: hidesIndex ? .never : .always))
+        // 打开评论后图片缩小，四周用这张图自己的颜色铺底，不露出页面底色
+        .background {
+            DYCoverBackdrop(url: isActive ? currentURL : nil)
+                .ignoresSafeArea()
+                .opacity(isActive && commentFrame != nil ? 1 : 0)
+                .animation(reduceMotion ? nil : DYCommentMotion.animation, value: commentFrame != nil)
+        }
+        .overlay {
+            if isActive, let commentFrame, let currentURL {
+                DYGalleryCommentLight(url: currentURL, target: commentFrame)
+                    // 图片到位后才接边，缩放途中位置对不上
+                    .transition(.asymmetric(insertion: reduceMotion ? .identity : .opacity.animation(.easeOut(duration: 0.12).delay(DYCommentMotion.seconds)),
+                                            removal: .identity))
+            }
+        }
         .overlay {
             if isActive && audio.userPaused {
                 Image(systemName: "play.fill")

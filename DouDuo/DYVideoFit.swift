@@ -71,6 +71,18 @@ enum DYVideoFit {
         return (scale, CGSize(width: target.midX - viewport.midX, height: centerY - viewport.midY))
     }
 
+    /// 打开评论时画面从原位（rest，铺满时就是整页）连续缩到评论上方。progress 0 是原位，1 是到位。
+    /// 返回值相对「整页居中的完整画面」，铺满裁切的画面从放大状态开始缩，不会先跳一下
+    static func commentLift(viewport: CGRect, fitted: CGSize, rest: CGRect, target: CGRect?, progress: CGFloat) -> (scale: CGFloat, offset: CGSize) {
+        guard let target, fitted.width > 0, fitted.height > 0 else { return (1, .zero) }
+        let end = commentPlacement(viewport: viewport, fitted: fitted, target: target)
+        let start = max(rest.width / fitted.width, rest.height / fitted.height)
+        let from = CGSize(width: rest.midX - viewport.width / 2, height: rest.midY - viewport.height / 2)
+        return (start + (end.scale - start) * progress,
+                CGSize(width: from.width + (end.offset.width - from.width) * progress,
+                       height: from.height + (end.offset.height - from.height) * progress))
+    }
+
     /// VLC 先按等比 fit 画，再只在需要铺满时放大。Fit 的倍数是 1。
     static func vlcScale(fillWidth: Bool, videoAspect: Double, screenAspect: Double) -> CGFloat {
         guard videoAspect > 0, screenAspect > 0 else { return 1 }

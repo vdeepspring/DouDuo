@@ -30,6 +30,23 @@ struct DYVideoFitTests {
         #expect(restored.offset == .zero)
     }
 
+    /// 打开评论的缩放：起点跟原来的画面一样大、一样位置，终点就是评论上方的完整画面
+    @Test(arguments: [9.0 / 16, 3.0 / 4, 16.0 / 9], [true, false])
+    func commentLiftStartsWhereTheVideoIs(_ aspect: Double, fills: Bool) {
+        let viewport = CGRect(x: 0, y: 0, width: 669, height: 951)
+        let target = CGRect(x: 0, y: 0, width: 669, height: 361)
+        let fitted = DYVideoFit.contentSize(container: viewport.size, videoAspect: aspect, fillWidth: false)
+        let shown = DYVideoFit.contentSize(container: viewport.size, videoAspect: aspect, fillWidth: fills)
+        let rest = CGRect(x: 0, y: (viewport.height - shown.height) / 2, width: shown.width, height: shown.height)
+        let start = DYVideoFit.commentLift(viewport: viewport, fitted: fitted, rest: rest, target: target, progress: 0)
+        #expect(abs(max(shown.width / (fitted.width * start.scale), shown.height / (fitted.height * start.scale)) - 1) < 0.001)
+        #expect(abs(viewport.width / 2 + start.offset.width - rest.midX) < 0.001)
+        let end = DYVideoFit.commentLift(viewport: viewport, fitted: fitted, rest: rest, target: target, progress: 1)
+        let placed = DYVideoFit.commentPlacement(viewport: viewport, fitted: fitted, target: target)
+        #expect(abs(end.scale - placed.scale) < 0.001)
+        #expect(abs(end.offset.height - placed.offset.height) < 0.001)
+    }
+
     @Test(arguments: [
         PinchCase(magnitude: 0.80, committed: false),
         PinchCase(magnitude: 0.93, committed: false),

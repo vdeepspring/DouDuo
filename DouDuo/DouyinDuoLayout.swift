@@ -496,6 +496,23 @@ struct DYPanelDismissGesture: ViewModifier {
     }
 }
 
+/// 打开 / 关闭评论：面板滑动和画面缩放用同一条曲线，同时开始、同时到位
+enum DYCommentMotion {
+    static let seconds = 0.25
+    static let animation = Animation.easeOut(duration: seconds)
+}
+
+/// 把 0…1 的进度逐帧交给内容，画面的填充方式和缩放才能在同一帧一起变
+struct DYCommentLift<Content: View>: View, Animatable {
+    var progress: CGFloat
+    @ViewBuilder let content: (CGFloat) -> Content
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+    var body: some View { content(progress) }
+}
+
 /// Compact descriptions use the same viewport as the in-place comment pane.
 struct DYInlineCommentPlacement {
     let videoFrame: CGRect?
@@ -504,9 +521,12 @@ struct DYInlineCommentPlacement {
     let panelWidth: CGFloat
 
     static func applies(to aweme: DYAweme?, enabled: Bool) -> Bool {
-        guard enabled, let aweme,
-              aweme.images.isEmpty, aweme.play != nil else { return false }
-        return aweme.videoAspect.isFinite && aweme.videoAspect > 1
+        guard enabled, let aweme else { return false }
+        return !aweme.images.isEmpty || aweme.play != nil
+    }
+    /// 横视频：画面贴着评论上沿，评论区跟着变高。竖视频和图文固定占上面 38%
+    static func isLandscapeVideo(_ aweme: DYAweme) -> Bool {
+        aweme.images.isEmpty && aweme.play != nil && aweme.videoAspect.isFinite && aweme.videoAspect > 1
     }
 
     @MainActor init?(_ geo: GeometryProxy, aweme: DYAweme?, enabled: Bool, showsCaption: Bool,
@@ -521,8 +541,9 @@ struct DYInlineCommentPlacement {
         let split: CGFloat
         if liftsVideo {
             let available = CGSize(width: bounds.width, height: max(0, bottom) * 0.38)
-            let fitted = DYVideoFit.contentSize(container: available, videoAspect: aweme.videoAspect, fillWidth: false)
-            let frame = CGRect(x: bounds.minX, y: 0, width: bounds.width, height: fitted.height)
+            let height = Self.isLandscapeVideo(aweme)
+                ? DYVideoFit.contentSize(container: available, videoAspect: aweme.videoAspect, fillWidth: false).height : available.height
+            let frame = CGRect(x: bounds.minX, y: 0, width: bounds.width, height: height)
             videoFrame = frame
             split = frame.maxY
         } else {
@@ -540,7 +561,7 @@ extension DYInlineCommentPlacement {
     /// 返回面板上沿以上、状态栏以下的区域里视频该落的位置（宽度同视口，高度已按可用空间收缩），
     /// 交给播放层按评论上移同一套位移处理。
     @MainActor static func sheetVideoFrame(_ geo: GeometryProxy, aweme: DYAweme?, sheetShown: Bool) -> CGRect? {
-        guard sheetShown, let aweme, applies(to: aweme, enabled: true), !DYDuoMetrics.foldIsActive(geo),
+        guard sheetShown, let aweme, applies(to: aweme, enabled: true), isLandscapeVideo(aweme), !DYDuoMetrics.foldIsActive(geo),
               geo.size.width < DYDuoMetrics.legacyWideMin, geo.size.height > geo.size.width else { return nil }
         let bounds = geo.frame(in: .global)
         let bottom = bounds.maxY + DYDuoMetrics.bottomSafeAreaExtension(in: geo)
@@ -586,7 +607,7 @@ struct DYInlineCommentOverlay: ViewModifier {
                             .onTapGesture(perform: onClose)
                             .accessibilityHidden(true)
                         DYEdgePanelSurface(width: placement.panelWidth, height: placement.panelHeight,
-                                           onClose: onClose) {
+                                           opaque: true, onClose: onClose) {
                             DYCommentPanel(bridge: bridge, aweme: aweme, onClose: onClose, focus: focus)
                                 .id(aweme.id)
                         }
@@ -595,7 +616,7 @@ struct DYInlineCommentOverlay: ViewModifier {
                         .accessibilityAddTraits(.isModal)
                     }
                 }
-                .animation(reduceMotion ? nil : .snappy, value: placement != nil)
+                .animation(reduceMotion ? nil : DYCommentMotion.animation, value: placement != nil)
             }
     }
 }
@@ -617,16 +638,35 @@ extension View {
 struct DYCommentBarPolicy: ViewModifier {
     let hidesStatus: Bool
     let usesHorizontalStatus: Bool
+    /// 首页有侧边标签栏：竖排一关它会先跳到底部再消失，得等它藏好；关评论时反过来，要先恢复竖排它才回到侧边
+    var hasTabBar = false
+    /// 换状态栏排法会让整个窗口重新排版，压在动画中间就掉帧，所以等面板到位再换
+    @State private var hidden = false
+    @State private var horizontal = false
 
     @ViewBuilder func body(content: Content) -> some View {
         content
-            .toolbarVerticalBehavior(usesHorizontalStatus || hidesStatus ? .disabled : .automatic)
-            .dyCommentStatusVisibility(hidden: hidesStatus)
+            .toolbarVerticalBehavior(hidden || horizontal ? .disabled : .automatic)
+            .dyCommentStatusVisibility(hidden: hidden)
+            .task(id: hidesStatus) {
+                guard hidden != hidesStatus else { return }
+                if hidesStatus || !hasTabBar {
+                    // 面板首帧要现搭评论列表，动画会晚起步；先让出这一帧，主线程空下来才开始计时
+                    try? await Task.sleep(for: .milliseconds(20))
+                    try? await Task.sleep(for: .seconds(DYCommentMotion.seconds + 0.1))
+                }
+                if !Task.isCancelled { hidden = hidesStatus }
+            }
+            .task(id: usesHorizontalStatus) {
+                guard horizontal != usesHorizontalStatus else { return }
+                if usesHorizontalStatus, hasTabBar { try? await Task.sleep(for: .milliseconds(60)) }
+                if !Task.isCancelled { horizontal = usesHorizontalStatus }
+            }
     }
 }
 
 /// Compact presentations reach the display edges. A full-screen presentation
-/// supplies modal focus/dismissal; only its bottom panel draws Liquid Glass.
+/// supplies modal focus/dismissal; only its bottom panel draws a surface.
 private struct DYBottomSheetPresenter<Panel: View>: ViewModifier {
     @Binding var isPresented: Bool
     let kind: DYBottomSheetKind
@@ -671,7 +711,7 @@ private struct DYEdgeBottomPanel<Panel: View>: View {
                     .contentShape(Rectangle())
                     .onTapGesture { dismiss() }
                     .accessibilityHidden(true)
-                DYEdgePanelSurface(width: panelWidth, height: panelHeight, onClose: { dismiss() }) {
+                DYEdgePanelSurface(width: panelWidth, height: panelHeight, opaque: kind == .comments, onClose: { dismiss() }) {
                     panel()
                         .onPreferenceChange(DYBottomPanelContentHeightKey.self) { height in
                             if height > 0 { contentHeight = height }
@@ -692,6 +732,8 @@ private struct DYEdgePanelSurface<Panel: View>: View {
     @State private var dragOffset: CGFloat = 0
     let width: CGFloat
     let height: CGFloat
+    /// 评论要长时间读字，用不透明底色；分享、更多菜单仍是玻璃
+    var opaque = false
     let onClose: () -> Void
     @ViewBuilder var panel: () -> Panel
 
@@ -711,7 +753,7 @@ private struct DYEdgePanelSurface<Panel: View>: View {
                 }))
         }
         .frame(width: width, height: height, alignment: .top)
-        .dyPanelGlass(in: shape)
+        .dyPanelSurface(in: shape, opaque: opaque)
         .clipShape(shape)
         .offset(y: dragOffset)
         .accessibilityElement(children: .contain)
@@ -914,8 +956,9 @@ extension View {
     @ViewBuilder func dyDisableVerticalToolbar() -> some View {
         self.toolbarVerticalBehavior(.disabled)
     }
-    @ViewBuilder func dyPanelGlass<S: Shape>(in shape: S) -> some View {
-        self.glassEffect(.regular, in: shape)
+    @ViewBuilder func dyPanelSurface<S: Shape>(in shape: S, opaque: Bool) -> some View {
+        if opaque { self.background(Color.ddBackground, in: shape) }
+        else { self.glassEffect(.regular, in: shape) }
     }
 }
 
@@ -946,7 +989,7 @@ struct DYClosedPortraitAlignment: ViewModifier {
         let place = inColumn ? DYSideColumn.placement(viewport: viewport, videoAspect: videoAspect, column: DYSideColumn.width) : (scale: 1, x: 0)
         // 内屏竖拿：画面让开右下角的按钮列；看完整画面时按钮列收起了，回到正中
         let shift = hingeClosed || !raisesFit || fullPicture ? .zero : DYSideColumn.openShift(viewport: viewport, videoAspect: videoAspect, fillWidth: fills)
-        content.scaleEffect(place.scale).offset(x: inColumn ? place.x : DYDuoMetrics.closedPortraitVideoOffset(viewport: viewport, videoAspect: videoAspect,
+        content.scaleEffect(place.scale).offset(x: inColumn ? place.x : !raisesFit ? 0 : DYDuoMetrics.closedPortraitVideoOffset(viewport: viewport, videoAspect: videoAspect,
                                                                  fills: fills, isDuo: DYDuoMetrics.isDuoHardware, isClosed: hingeClosed) + shift.width,
                        y: shift.height)
     }

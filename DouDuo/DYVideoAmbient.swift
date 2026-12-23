@@ -124,13 +124,14 @@ final class DYAmbientEngine: @unchecked Sendable {
     private var cutPace: Float = 0.9
     /// 取来的小图转成 RGB
     private var small: [UInt32] = []
+    private var smallSize = (0, 0)
     /// 每个像素在取来的小图里的字节位置
     private var offsets: [Int32] = []
     private var offsetShape: [Int] = []
     private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
     private var colorSpace = DYAmbientEngine.sRGB
     /// 主线程上换图；只在主线程设
-    @MainActor var onImage: ((CGImage, [CGRect], CGSize) -> Void)?
+    @MainActor var onImage: ((CGImage, [CGRect], CGSize, CGRect) -> Void)?
 
     // 每个 item 挂一个输出，只在主线程读写
     @MainActor private var outputs = NSMapTable<AVPlayerItem, AVPlayerItemVideoOutput>.weakToStrongObjects()
@@ -198,12 +199,19 @@ final class DYAmbientEngine: @unchecked Sendable {
     // MARK: 后台队列
 
     private func rebuild() {
-        let h = video.height > 0 && video.width > 0 ? max(16, min(256, Int(CGFloat(Self.sourceWidth) * video.height / video.width))) : 0
-        map = DYAmbientMap(page: page, video: video, sourceWidth: Self.sourceWidth, sourceHeight: h)
-        // 尺寸变了旧图对不上，先用封面顶一下，下一帧就换成画面
+        let rows = video.height > 0 && video.width > 0 ? max(16, min(256, Int(CGFloat(Self.sourceWidth) * video.height / video.width))) : 0
+        map = DYAmbientMap(page: page, video: video, sourceWidth: Self.sourceWidth, sourceHeight: rows)
         shown = []; target = []; pace = []; offsets = []
-        hasFrame = false
-        showCover(jump: true)
+        let (w, h) = smallSize
+        if hasFrame, let map, w > 0, small.count == w * h {
+            // 只是换了位置（开合评论、转屏）：拿最近一帧重算，先退回封面会闪一下
+            small.withUnsafeBytes { aim($0.baseAddress!, width: w, height: h, rowBytes: w * 4, map: map) }
+            shown = target; settled = true
+            publish(map)
+        } else {
+            hasFrame = false
+            showCover(jump: true)
+        }
         retime()
     }
 
@@ -300,6 +308,7 @@ final class DYAmbientEngine: @unchecked Sendable {
         let ly = CVPixelBufferGetBytesPerRowOfPlane(pb, 0), lc = CVPixelBufferGetBytesPerRowOfPlane(pb, 1)
         let ys = luma.assumingMemoryBound(to: UInt8.self), cs = chroma.assumingMemoryBound(to: UInt8.self)
         if small.count != w * h { small = [UInt32](repeating: 0, count: w * h) }
+        smallSize = (w, h)
         small.withUnsafeMutableBufferPointer { out in
             func byte(_ v: Float) -> UInt32 { UInt32(max(0, min(255, v + 0.5))) }
             for y in 0..<h {
@@ -401,8 +410,8 @@ final class DYAmbientEngine: @unchecked Sendable {
               let image = CGImage(width: map.width, height: map.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: map.width * 4,
                                   space: colorSpace, bitmapInfo: info, provider: provider, decode: nil,
                                   shouldInterpolate: true, intent: .defaultIntent) else { return }
-        let strips = map.strips, page = page
-        DispatchQueue.main.async { [weak self] in self?.onImage?(image, strips, page) }
+        let strips = map.strips, page = page, video = video
+        DispatchQueue.main.async { [weak self] in self?.onImage?(image, strips, page, video) }
     }
 }
 
@@ -414,11 +423,19 @@ struct DYAmbientStage: View {
     let videoAspect: Double
     let fills: Bool
     let running: Bool
+    /// 评论打开、画面已缩到上方时的那一块（全局坐标）；nil 是平时
+    var commentFrame: CGRect? = nil
     @Environment(\.dyHingeClosed) private var closed
 
     var body: some View {
         GeometryReader { g in
-            DYAmbientLight(engine: engine, item: item, video: Self.videoRect(g.size, aspect: videoAspect, closed: closed, fills: fills), running: running)
+            let lifted = commentFrame.map { Self.liftedRect(g.frame(in: .global), aspect: videoAspect, target: $0) }
+            DYAmbientLight(engine: engine, item: item,
+                           video: lifted ?? Self.videoRect(g.size, aspect: videoAspect, closed: closed, fills: fills), running: running)
+                // 只算评论上方这一块，多留一截垫在面板圆角后面
+                .frame(height: lifted.map { min(g.size.height, $0.maxY + DDTheme.sheetCornerRadius) } ?? g.size.height)
+                // 只有淡入淡出走动画；高度跟着动会露出一条切边
+                .transaction { $0.animation = nil }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -428,6 +445,15 @@ struct DYAmbientStage: View {
             let art = await DYCoverArt.load(cover)
             if !Task.isCancelled { engine.setCover(art?.bright) }
         }
+    }
+
+    /// 缩到评论上方后，画面在整页里的位置
+    static func liftedRect(_ page: CGRect, aspect: Double, target: CGRect) -> CGRect {
+        let fitted = DYVideoFit.contentSize(container: page.size, videoAspect: aspect, fillWidth: false)
+        let place = DYVideoFit.commentPlacement(viewport: page, fitted: fitted, target: target)
+        let s = CGSize(width: fitted.width * place.scale, height: fitted.height * place.scale)
+        return CGRect(x: page.width / 2 + place.offset.width - s.width / 2, y: page.height / 2 + place.offset.height - s.height / 2,
+                      width: s.width, height: s.height)
     }
 
     /// 画面在整页里的位置（跟 DYClosedPortraitAlignment 同一套几何）
@@ -462,6 +488,11 @@ final class DYAmbientLightView: UIView {
     private var layers: [CALayer] = []
     private var laidOut: [CGRect] = []
     private var laidPage = CGSize.zero
+    private var laidVideo = CGRect.zero
+    private var fadesIn = false
+    private static func moved(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) > 24 || abs(a.minY - b.minY) > 24 || abs(a.maxX - b.maxX) > 24 || abs(a.maxY - b.maxY) > 24
+    }
     private var background = false
     var video = CGRect.zero { didSet { if video != oldValue { setNeedsLayout() } } }
     var running = false { didSet { if running != oldValue { sync() } } }
@@ -470,7 +501,11 @@ final class DYAmbientLightView: UIView {
         self.engine = engine
         super.init(frame: .zero)
         isUserInteractionEnabled = false
-        engine.onImage = { [weak self] in self?.show($0, $1, $2) }
+        engine.onImage = { [weak self] image, strips, page, video in
+            // 画面已经挪走了，后台才算完的旧位置图不要
+            guard let self, !Self.moved(video, self.video) else { return }
+            self.show(image, strips, page)
+        }
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(left), name: UIApplication.didEnterBackgroundNotification, object: nil)
         center.addObserver(self, selector: #selector(back), name: UIApplication.willEnterForegroundNotification, object: nil)
@@ -488,6 +523,9 @@ final class DYAmbientLightView: UIView {
     override func didMoveToWindow() { super.didMoveToWindow(); sync() }
     override func layoutSubviews() {
         super.layoutSubviews()
+        // 开合评论时画面换了位置：旧图对不上，先撤掉，新的算好再淡入
+        if Self.moved(video, laidVideo), layers.contains(where: { $0.contents != nil }) { show(nil, [], bounds.size); fadesIn = true }
+        laidVideo = video
         engine.place(page: bounds.size, video: video)
         if DYAmbientMap.gaps(page: bounds.size, video: video) == .zero { show(nil, [], bounds.size) }
     }
@@ -510,5 +548,11 @@ final class DYAmbientLightView: UIView {
         }
         for l in layers { l.contents = image }
         CATransaction.commit()
+        if fadesIn, image != nil {
+            fadesIn = false
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0; fade.duration = 0.12
+            layer.add(fade, forKey: "settle")
+        }
     }
 }

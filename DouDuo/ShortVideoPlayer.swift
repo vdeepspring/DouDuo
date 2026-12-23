@@ -588,14 +588,18 @@ struct PlayerPage: View {
     @State private var videoScale: CGFloat = 1
     @Environment(\.dyUsesClassicVideoLayout) private var usesClassicVideoLayout
     @Environment(\.dyCommentVideoFrame) private var commentVideoFrame
+    @Environment(\.dyHingeClosed) private var hingeClosed
     @Environment(\.accessibilityReduceMotion) private var commentReduceMotion
 
-    /// 评论打开且外屏要把横屏视频移到评论上方：四种界面都一样
+    /// 关评论时位置立刻没了，画面还要从那里放大回来：留着上一次的
+    @State private var lastCommentFrame: CGRect?
+
+    /// 评论打开且要把画面缩到评论上方
     private var showsVideoAboveComments: Bool { isActive && commentVideoFrame != nil }
 
     /// 画面没被放大、没给评论让位、不是看完整画面时才画环境光
     private var showsAmbient: Bool {
-        videoAspect > 0 && videoScale == 1 && !showsVideoAboveComments && !restrictsPlaybackToPane && !fullPicture
+        videoAspect > 0 && videoScale == 1 && !restrictsPlaybackToPane && !fullPicture
     }
     /// 用户自己暂停了才显示进度条；缓冲、切后台不算。看完整画面时一直显示
     private var showsProgress: Bool { isActive && (seeking || fullPicture || userPaused && !cleanScreen) }
@@ -677,7 +681,7 @@ struct PlayerPage: View {
                         ? DYVideoFit.commentPlacement(viewport: geometry.frame(in: .global), fitted: fitted, target: commentVideoFrame)
                         : (scale: CGFloat(1), offset: CGSize.zero)
                     ZStack {
-                        videoPlane
+                        videoPlane(fills: fillsVideoPlane)
                             .modifier(DDOptionalMask(on: DDOptionalMask<Rectangle>.needed(zoom: videoScale, moved: showsVideoAboveComments || restrictsPlaybackToPane)) {
                                 Rectangle()
                                     .frame(width: fitted.width, height: fitted.height)
@@ -698,37 +702,52 @@ struct PlayerPage: View {
                     .allowsHitTesting(false)
                 }
             } else {
+                // 同一个画面层只改填充、缩放和位移，不重建，打开评论时不闪黑、不断播
+                DYCommentLift(progress: showsVideoAboveComments ? 1 : 0) { progress in
                 GeometryReader { outer in
-                    // 评论打开、外屏把横屏视频移到评论上方：与经典同一套位移（DYVideoFit.commentPlacement），
-                    // 不切换渲染分支，避免重建画面层闪黑。
-                    let lift = showsVideoAboveComments
-                        ? DYVideoFit.commentPlacement(viewport: outer.frame(in: .global),
-                                                      fitted: DYVideoFit.contentSize(container: outer.size, videoAspect: videoAspect, fillWidth: false),
-                                                      target: commentVideoFrame)
+                    let lifted = progress > 0
+                    let fills = fillWidth && !lifted
+                    let lift = lifted
+                        ? DYVideoFit.commentLift(viewport: outer.frame(in: .global),
+                                                 fitted: DYVideoFit.contentSize(container: outer.size, videoAspect: videoAspect, fillWidth: false),
+                                                 rest: DYAmbientStage.videoRect(outer.size, aspect: videoAspect, closed: hingeClosed, fills: fillWidth),
+                                                 target: commentVideoFrame ?? lastCommentFrame, progress: progress)
                         : (scale: CGFloat(1), offset: CGSize.zero)
-                    videoPlane
-                    .modifier(DDOptionalMask(on: DDOptionalMask<Rectangle>.needed(zoom: videoScale, moved: showsVideoAboveComments || restrictsPlaybackToPane)) {
+                    videoPlane(fills: fills)
+                    .modifier(DDOptionalMask(on: DDOptionalMask<Rectangle>.needed(zoom: videoScale, moved: restrictsPlaybackToPane)) {
                     GeometryReader { geometry in
-                        let fitted = DYVideoFit.contentSize(container: geometry.size, videoAspect: videoAspect, fillWidth: fillsVideoPlane)
+                        let fitted = DYVideoFit.contentSize(container: geometry.size, videoAspect: videoAspect, fillWidth: fills)
                         Rectangle()
                             .frame(width: fitted.width, height: fitted.height)
                             .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
                     }
                     })
-                    .scaleEffect(showsVideoAboveComments ? 1 : videoScale)
+                    .scaleEffect(lifted ? 1 : videoScale)
                     .allowsHitTesting(false)
                         // 仅系统铰链 closed 时左贴边；展开、半折、分屏均保持原来的居中。
                         .modifier(DYClosedPortraitAlignment(viewport: outer.size,
-                                                           videoAspect: videoAspect, fills: fillsVideoPlane,
-                                                           raisesFit: !showsVideoAboveComments))
+                                                           videoAspect: videoAspect, fills: fills,
+                                                           raisesFit: !lifted))
                     .scaleEffect(lift.scale)
                     .offset(x: lift.offset.width, y: lift.offset.height)
-                    .animation(commentReduceMotion ? nil : .snappy, value: showsVideoAboveComments)
                 }
+                }
+                .animation(commentReduceMotion ? nil : DYCommentMotion.animation, value: showsVideoAboveComments)
+                .onChange(of: commentVideoFrame) { _, frame in if let frame { lastCommentFrame = frame } }
             }
             if showsAmbient {
-                DYAmbientStage(engine: ambient, item: vlc == nil ? player?.currentItem : nil, cover: posterURL,
-                               videoAspect: videoAspect, fills: fillsVideoPlane, running: isActive && isPlaying)
+                DYCommentLift(progress: showsVideoAboveComments ? 1 : 0) { progress in
+                    // 画面在动的时候环境光对不上位置：垫到画面下面淡出，到位后再按新位置盖上来
+                    let settled = progress == 0 || progress == 1
+                    let lifted = progress == 1 || progress > 0 && !showsVideoAboveComments
+                    DYAmbientStage(engine: ambient, item: vlc == nil ? player?.currentItem : nil, cover: posterURL,
+                                   videoAspect: videoAspect, fills: fillWidth, running: isActive && isPlaying && settled,
+                                   commentFrame: lifted ? commentVideoFrame ?? lastCommentFrame : nil)
+                        .opacity(settled ? 1 : 0)
+                        .animation(commentReduceMotion ? nil : .easeOut(duration: 0.1), value: settled)
+                        .zIndex(settled ? 0 : -1)
+                }
+                .animation(commentReduceMotion ? nil : DYCommentMotion.animation, value: showsVideoAboveComments)
             }
             // 弹幕只跟随弹幕开关（danmaku 数组在开关关闭时本来就是空），不跟清屏 / 沉浸走：
             // 沉浸只藏菜单和按钮，弹幕照常显示；弹幕层不吃点击（allowsHitTesting(false)），放开不会挡手势和按钮。
@@ -1086,16 +1105,16 @@ struct PlayerPage: View {
         }
     }
 
-    private var videoPlane: some View {
+    private func videoPlane(fills: Bool) -> some View {
         ZStack {
             if let vlc {
                 // 画面铺到屏幕边缘（状态栏/底部安全区也盖住）：跟抖音原生一样，不留上下黑边
-                VLCPlayerSurface(controller: vlc, fillWidth: fillsVideoPlane, letterbox: .clear).ignoresSafeArea(edges: playbackSafeAreaEdges)
+                VLCPlayerSurface(controller: vlc, fillWidth: fills, letterbox: .clear).ignoresSafeArea(edges: playbackSafeAreaEdges)
             } else if let player {
                 // 画面层真正有帧可显示（isReadyForDisplay）就撤掉封面：预加载 / 本地缓存的视频滑过来就是真画面，
                 // 不再「先闪一下封面再播」
                 ZStack {
-                    VideoSurface(player: player, fillWidth: fillsVideoPlane, onReady: { if !firstFrame { firstFrame = true }; layerReady = true; DYReadiness.mark(id) },
+                    VideoSurface(player: player, fillWidth: fills, prefersFill: fillWidth, onReady: { if !firstFrame { firstFrame = true }; layerReady = true; DYReadiness.mark(id) },
                                  pictureInPicture: pictureInPicture,
                                  pictureInPictureEnabled: DYAutoPiP.shortVideoWantsAutomaticPiP(
                                      preference: autoPiP, cleanScreen: cleanScreen, isActive: isActive),
@@ -1112,7 +1131,7 @@ struct PlayerPage: View {
                     // 头部缓存接在线流：新播放器先叠在上面亮相（已缓冲、时间点对齐），再撤掉旧的，
                     // 避免换 AVPlayerLayer 的 player 时断帧
                     if let np = nextPlayer {
-                        VideoSurface(player: np, fillWidth: fillsVideoPlane)
+                        VideoSurface(player: np, fillWidth: fills, prefersFill: fillWidth)
                             .ignoresSafeArea(edges: playbackSafeAreaEdges)
                             .opacity(nextOpacity)
                             .allowsHitTesting(false)
@@ -1123,7 +1142,7 @@ struct PlayerPage: View {
             }
             if vlc == nil, let hd = hdPlayer {
                 // 0.001 而不是 0：完全透明的层可能不出画面，换上来时会黑一下
-                VideoSurface(player: hd, fillWidth: fillsVideoPlane).ignoresSafeArea(edges: playbackSafeAreaEdges)
+                VideoSurface(player: hd, fillWidth: fills, prefersFill: fillWidth).ignoresSafeArea(edges: playbackSafeAreaEdges)
                     .opacity(hdVisible ? 1 : 0.001).allowsHitTesting(false)
             }
             // 不再铺首帧图/封面临时顶替：出帧前就是纯黑，出帧即真画面
@@ -2697,6 +2716,8 @@ func ddWrite(_ s: String) {
 struct VideoSurface: UIViewRepresentable {
     let player: AVPlayer
     var fillWidth: Bool = true
+    /// 用户选的铺满与否。fillWidth 变了它没变 = 评论开合临时切的，大小已由外层缩放接管
+    var prefersFill: Bool? = nil
     /// 画面层第一次有帧可显示时回调（先按同向规则定好铺满方式再回调，不会先小后跳）
     var onReady: (() -> Void)? = nil
     var pictureInPicture: DYPictureInPicture? = nil
@@ -2706,6 +2727,7 @@ struct VideoSurface: UIViewRepresentable {
     func makeUIView(context: Context) -> PlayerUIView {
         let v = PlayerUIView(player: player)
         v.fillWidth = fillWidth
+        v.prefersFill = prefersFill
         v.onReady = onReady
         // 初始用 fit；真正的铺满由 applyGravity 按「是否同向」决定（surface 首帧前隐藏，看不到这中间态）
         v.playerLayer.videoGravity = .resizeAspect
@@ -2715,9 +2737,11 @@ struct VideoSurface: UIViewRepresentable {
     }
     func updateUIView(_ uiView: PlayerUIView, context: Context) {
         if uiView.detached == nil, uiView.playerLayer.player !== player { uiView.playerLayer.player = player; uiView.watchSize() }
+        let instant = prefersFill != nil && uiView.fillWidth != fillWidth && uiView.prefersFill == prefersFill
         uiView.fillWidth = fillWidth
+        uiView.prefersFill = prefersFill
         uiView.onReady = onReady
-        uiView.applyGravity()
+        uiView.applyGravity(instant: instant)
         configurePictureInPicture(uiView)
     }
     private func configurePictureInPicture(_ view: PlayerUIView) {
@@ -2731,6 +2755,7 @@ struct VideoSurface: UIViewRepresentable {
 final class PlayerUIView: UIView {
     weak var pictureInPicture: DYPictureInPicture?
     var fillWidth = true
+    var prefersFill: Bool?
     var onReady: (() -> Void)?
     private var readyObs: NSKeyValueObservation?
     /// 后台播放：进后台前把 player 从画面层摘下，系统才不会因「视频不可见」把声音一起停掉；回前台再挂回
@@ -2780,7 +2805,8 @@ final class PlayerUIView: UIView {
             DispatchQueue.main.async { self?.applyGravity() }
         }
     }
-    func applyGravity() {
+    /// instant：不要系统自带的过渡动画，否则会和评论缩放叠在一起，画面到位后又缩一下
+    func applyGravity(instant: Bool = false) {
         guard let size = playerLayer.player?.currentItem?.presentationSize, size.width > 1, size.height > 1,
               bounds.width > 1, bounds.height > 1 else { return }
         let video = size.width / size.height, screen = bounds.width / bounds.height
@@ -2794,7 +2820,11 @@ final class PlayerUIView: UIView {
             ddWrite("DDGRAVITY video=\(String(format: "%.2f", video)) screen=\(String(format: "%.2f", screen)) bounds=\(bounds.size) fill=\(fillWidth) same=\(sameOrientation) crop=\(String(format: "%.2f", crop)) -> \(g == .resizeAspectFill ? "FILL" : "FIT")")
         }
         #endif
-        if playerLayer.videoGravity != g { playerLayer.videoGravity = g }
+        guard playerLayer.videoGravity != g else { return }
+        CATransaction.begin()
+        if instant { CATransaction.setDisableActions(true) }
+        playerLayer.videoGravity = g
+        CATransaction.commit()
     }
 }
 

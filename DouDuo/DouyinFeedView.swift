@@ -2273,7 +2273,8 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
         .environment(\.dyCommentsOpen, commentsOpen)
         // 外屏叠放评论时状态栏让位（与经典首页同口径）
         .modifier(DYCommentBarPolicy(hidesStatus: hidesCommentStatus,
-                                     usesHorizontalStatus: horizontalCommentStatus))
+                                     usesHorizontalStatus: horizontalCommentStatus,
+                                     hasTabBar: true))
         // 直播间返回键只保留 DYLiveRoomPage 里那一颗画面内「返回」胶囊：
         // 主视图不挂 NavigationStack / toolbar，避免 Duo 系统侧栏再渲染一个重复的返回按钮。
     }
@@ -2498,8 +2499,8 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     /// 右侧按钮列要不要收起：评论打开期间，以及评论面板滑下去的那段动画里。
     /// 按钮列画在这一层（评论区在视频页里面），面板收起时按钮列回来早了会压在面板上。
     private var commentChromeHidden: Bool { commentsOpen || commentRailSettle }
-    /// 评论面板下滑动画（.snappy）时长，按钮列等这么久再回来
-    private static let commentRailSettleDelay: Duration = .milliseconds(400)
+    /// 评论面板滑下去要这么久，按钮列等它走完再回来
+    private static let commentRailSettleDelay: Duration = .seconds(DYCommentMotion.seconds)
 
     private func settleCommentRail() {
         commentRailSettle = true

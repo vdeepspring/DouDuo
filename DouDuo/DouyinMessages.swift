@@ -1459,7 +1459,7 @@ struct DYMessagesScreen: View {
     }
 
     /// 主私信网页一直没连上：另开一张后台私信网页代发（同续火花），网页还活着时回查送达再拆
-    private static func detachedChatSend(_ convID: String, _ text: String) async -> DYChatSendOutcome {
+    static func detachedChatSend(_ convID: String, _ text: String) async -> DYChatSendOutcome {
         let c = try? await DYNativeIM.shared.conversation(convID)
         var recent: [DYIMMessage] = []
         if let c { recent = (try? await DYNativeIM.shared.recentMessages(c, limit: 30)) ?? [] }
@@ -3173,10 +3173,7 @@ struct DYForwardScreen: View {
     @State private var accountPrepared = false
     @State private var selected: DYForwardContact?
     @State private var shareNote = ""
-    @State private var pickQuery = ""
-    @State private var pickSearched = false
     @State private var panelVisible = false
-    @Environment(\.dyForwardCompletion) private var shareCompleted
     @State private var showContacts = false
     @State private var groupsOnly = false
     @State private var query = ""
@@ -3205,22 +3202,20 @@ struct DYForwardScreen: View {
     }
     private var panel: some View {
         DYNativeForwardPanel(contacts: accountPrepared && onlineActionsAllowed ? model.contacts : [],
-                             loading: onlineActionsAllowed && (!accountPrepared || model.loading || model.sending),
+                             loading: onlineActionsAllowed && (!accountPrepared || model.loading),
                              status: panelStatus,
                              actions: actions,
                              onContact: selectRecipient,
                              onAction: perform, onClose: { dismiss() },
-                             selectedID: nativeSend ? selected?.id : nil, composer: nativeSend ? shareComposer : nil,
-                             onMore: nativeSend && !model.contacts.isEmpty ? { groupsOnly = false; query = ""; showContacts = true } : nil,
-                             onLogin: onlineActionsAllowed && accountPrepared && model.loginRequired ? { showLogin = true } : nil,
-                             contactOverride: webPicker ? pickerRow(avatar: 60) : nil)
+                             selectedID: selected?.id, composer: onlineActionsAllowed ? shareComposer : nil,
+                             onMore: onlineActionsAllowed && !model.contacts.isEmpty ? { groupsOnly = false; query = ""; showContacts = true } : nil,
+                             onLogin: onlineActionsAllowed && accountPrepared && model.loginRequired ? { showLogin = true } : nil)
     }
     /// 好友排得出来就不说话；只有加载、出错、发送时才在下面说一句
     private var panelStatus: String {
         guard onlineActionsAllowed else { return "联网后可私信分享" }
         guard accountPrepared else { return "正在恢复朋友缓存…" }
-        if let issue = model.sendIssue { return issue }
-        if model.sending || model.contacts.isEmpty { return model.message }
+        if model.contacts.isEmpty { return model.message }
         return model.loading ? "正在更新朋友列表…" : ""
     }
     var body: some View {
@@ -3235,6 +3230,7 @@ struct DYForwardScreen: View {
                     // UIKit 输入框：打开就自己要焦点弹键盘（SwiftUI TextField 在这层叠的弹窗里点了没反应，
                     DYForwardSearchField(text: $query, autoFocus: true)
                         .frame(maxWidth: .infinity)
+                        .fixedSize(horizontal: false, vertical: true)   // 不加会被撑满半屏
                         .accessibilityIdentifier("douyin.forward.search.field")
                     if !query.isEmpty {
                         Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.themeTextSecondary) }
@@ -3269,10 +3265,10 @@ struct DYForwardScreen: View {
                                 .frame(width: 44, height: 44).clipShape(Circle())
                             Text(contact.name).foregroundStyle(.themeTextPrimary).lineLimit(1)
                             Spacer(minLength: 8)
-                            // 点「发送」= 选中这个人回到分享面板（面板里可捎句话再发，走原来那套确认/防重复）
-                            Button("发送") {
+                            // 只是选中这个人、回到分享卡片；真正发送要在卡片里点
+                            Button("选择") {
                                 showContacts = false
-                                selectRecipient(contact)
+                                if selected?.id != contact.id { selectRecipient(contact) }
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(theme.status.danger.color(for: scheme))
@@ -3292,147 +3288,48 @@ struct DYForwardScreen: View {
         .sheet(isPresented: $showLogin, onDismiss: { Task { await restorePeople() } }) { DYForwardOfficialScreen(item: item) }
         .sheet(isPresented: $showOtherApps) { DYForwardSystemShare(url: item.webURL) }
         .task(id: onlineActionsAllowed) { if onlineActionsAllowed { await restorePeople() } }
+        .onChange(of: shareNote) { _, note in model.updateNote(note) }
         .onAppear {
             panelVisible = true
             model.presented = true
-            model.cancelIdleRelease()
-            model.resetRevive()
-            model.pickStatus = ""
-            let work = item.webURL.lastPathComponent
-            model.onPickSent = { [model] contact in
-                guard let receipt = DYForwardReceipt(state: "sent", source: "callback", contact: contact,
-                                                     workID: work, accountScope: model.accountScope) else { return }
-                shareCompleted?(receipt)
-                if panelVisible { dismiss() }
-            }
+            if shareNote.isEmpty, let kept = model.takeKeptNote(item) { shareNote = kept }
+            model.onTapped = { if panelVisible { dismiss() } }
         }
         .onDisappear {
             panelVisible = false
-            model.presented = false
-            if onlineActionsAllowed { model.cancelPreparation() }
-            model.scheduleIdleRelease()
+            model.closePanel()
         }
-    }
-    private var webPicker: Bool { onlineActionsAllowed && !DYForwardWebModel.nativeCard && (!model.layoutFixture || DYForwardWebModel.pickerFixture) }
-    // 假数据模式也走这套界面，真正发送在 send() 里拦下
-    private var nativeSend: Bool { onlineActionsAllowed && DYForwardWebModel.nativeCard }
-    private func pickerRow(avatar: CGFloat) -> AnyView {
-        let height = avatar + 8 + 42
-        return AnyView(VStack(alignment: .leading, spacing: WuWeiDesign.Spacing.sm) {
-            if model.pickerReady {
-                HStack(spacing: WuWeiDesign.Spacing.sm) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.themeTextSecondary)
-                    DYForwardSearchField(text: $pickQuery, placeholder: "搜索朋友")
-                        .frame(height: 36)
-                    if !pickQuery.isEmpty {
-                        Button { pickQuery = "" } label: {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(.themeTextSecondary)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("清除搜索")
-                    }
-                }
-                .font(.subheadline)
-                .padding(.horizontal, WuWeiDesign.Spacing.md)
-                .frame(minHeight: 36)
-                .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
-                .padding(.horizontal, WuWeiDesign.Spacing.lg)
-                .padding(.bottom, WuWeiDesign.Spacing.xs)
-                .task(id: pickQuery) {
-                    guard pickSearched || !pickQuery.isEmpty else { return }
-                    try? await Task.sleep(for: .milliseconds(350))
-                    guard !Task.isCancelled else { return }
-                    pickSearched = true
-                    model.searchPicker(pickQuery)
-                }
-            }
-            ZStack(alignment: .topLeading) {
-                if accountPrepared {
-                    DYForwardWebContainer(model: model, url: item.webURL)
-                        .id(model.accountScope)
-                        .frame(height: 640)
-                        .frame(height: height, alignment: .top)
-                        .clipped()
-                        .opacity(model.pickerReady ? 1 : 0.001)
-                        .accessibilityLabel("抖音朋友列表")
-                }
-                if model.pickerReady && model.pickerCount == 0 && !pickQuery.isEmpty {
-                    Text("没有找到「\(pickQuery)」")
-                        .font(.subheadline)
-                        .foregroundStyle(.themeTextSecondary)
-                        .frame(maxWidth: .infinity, minHeight: height)
-                        .allowsHitTesting(false)
-                }
-                if !model.pickerReady {
-                    HStack(spacing: WuWeiDesign.Spacing.sm) {
-                        if !model.loginRequired { ProgressView() }
-                        Text(model.loginRequired ? "登录抖音后显示可转发的朋友" : "正在加载朋友…")
-                            .font(.subheadline)
-                            .foregroundStyle(.themeTextSecondary)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: height)
-                    .allowsHitTesting(false)
-                }
-            }
-            .frame(height: height)
-            if !model.pickStatus.isEmpty {
-                Text(model.pickStatus)
-                    .font(.subheadline)
-                    .foregroundStyle(.themeTextSecondary)
-                    .padding(.horizontal, WuWeiDesign.Spacing.lg)
-            }
-        }
-        .onAppear { model.pickerStyle = pickerStyle(avatar: avatar, height: height); model.applyPicker() }
-        .onChange(of: scheme) { model.pickerStyle = pickerStyle(avatar: avatar, height: height); model.applyPicker() })
-    }
-    private func pickerStyle(avatar: CGFloat, height: CGFloat) -> [String: Any] {
-        let traits = UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light)
-        func css(_ c: UIColor) -> String {
-            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-            c.resolvedColor(with: traits).getRed(&r, green: &g, blue: &b, alpha: &a)
-            return "rgba(\(Int(r * 255)),\(Int(g * 255)),\(Int(b * 255)),\(String(format: "%.3f", a)))"
-        }
-        return ["w": 84, "av": Double(avatar), "h": Double(height), "gap": 8, "inset": 16,
-                "font": Double(UIFont.preferredFont(forTextStyle: .subheadline).pointSize),
-                "color": css(.label), "fill": css(.tertiarySystemFill)]
     }
     private var shareComposer: AnyView? {
         guard let selected else { return nil }
-        return AnyView(DYForwardCompose(contact: selected, item: item, note: $shareNote, sending: model.sending,
-            requiresVerification: model.requiresVerification(selected, itemURL: item.webURL)) {
-            // 原生选人、网页代发：点发送立刻收面板，后台发完弹轻提示
-            if DYForwardWebModel.nativeCard, !DYNativeIM.directSendAllowed, !model.layoutFixture {
-                if model.sendInBackground(to: selected, item: item, note: shareNote) {
-                    shareNote = ""; self.selected = nil
-                    if panelVisible { dismiss() }
-                } else {
-                    DYActionHUD.show("上一条转发还在发送，稍等一下", icon: "hourglass")
-                }
-                return
-            }
-            Task {
-                if let receipt = await model.send(to: selected, itemURL: item.webURL, note: shareNote, item: item) {
-                    shareCompleted?(receipt)
-                    shareNote = ""
-                    if panelVisible { dismiss() }
-                }
-            }
-        })
+        return AnyView(DYForwardCompose(contact: selected, item: item, note: $shareNote, state: composeState(selected),
+                                        surface: model.surfaceVisible ? AnyView(DYForwardTapSurface(model: model)) : nil,
+                                        onRetry: { model.retry(item) }))
+    }
+    private func composeState(_ contact: DYForwardContact) -> DYForwardCompose.SendState {
+        if model.pick != nil { return .blocked("上一条还在发送，稍等一下") }
+        if model.requiresVerification(contact, itemURL: item.webURL) { return .blocked("上次的结果没确认，请先到消息中核对") }
+        switch model.aim {
+        case .ready: return .ready
+        case .missing:
+            return .blocked(contact.kind == 2 ? "这个群暂时只能在抖音 App 里转发" : "抖音网页的名单里没有这位朋友，可在抖音 App 里转发")
+        case .failed(let why): return .failed(why)
+        case .idle, .preparing: return .preparing
+        }
     }
     private func selectRecipient(_ contact: DYForwardContact) {
-        guard !model.sending else { return }
         selected = selected?.id == contact.id ? nil : contact
-        model.sendIssue = nil
+        model.select(selected, item: item, note: shareNote)
     }
     private func restorePeople() async {
-        if model.layoutFixture || DYForwardWebModel.pickerFixture { accountPrepared = true; return }
+        if model.layoutFixture { accountPrepared = true; model.prepareShare(item); return }
         accountPrepared = false
         await DYMessageCache.shared.prepare()
         model.restorePeople(scope: DYMessageCache.shared.accountScope)
         accountPrepared = true
+        model.prepareShare(item)
     }
     private func perform(_ action: String) {
-        guard !onlineActionsAllowed || !model.sending else { return }
         switch action {
         case "private", "groups": groupsOnly = action == "groups"; query = ""; showContacts = true
         // 点完就收卡片，结果用提示浮层说（浮层在单独的窗口里，不跟着卡片消失）
@@ -3471,7 +3368,7 @@ struct DYForwardScreen: View {
         case "watchlater": onWatchLater?(); dismiss()
         case "dislike": dismiss(); onDislike?()
         case "other": showOtherApps = true
-        case "retry": model.web?.reload()
+        case "retry": model.retry(item)
         default: break
         }
     }
@@ -3529,34 +3426,42 @@ struct DYForwardOfficialScreen: View {
 /// 由官网已加载的分享组件处理选人、登录、签名与视频卡片协议；不拼造私信请求。
 @MainActor final class DYForwardWebModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
     static let cachedNative = DYForwardWebModel(nativeOnly: true)
-    /// 转发走原生：朋友列表直接用私信会话（秒出），视频卡片用私信接口直接发，不再等网页分享框。
-    /// 关掉时仍走网页分享框那套
-    static var nativeCard: Bool {
-        // 默认跟原生私信同开关；设置 › 原生开关 里可单独关掉，退回网页分享框
-        DYNativeSwitch.forward.on
-    }
     @Published private(set) var accountScope = ""
     @Published var message = "正在打开抖音官方分享面板…"
     @Published var loading = true
     @Published var fullPage = false
     @Published var contacts: [DYForwardContact] = []
     @Published var loginRequired = false
-    @Published var sending = false
-    @Published var sendIssue: String?
     @Published private(set) var unconfirmedShares = Set<String>()
-    @Published var pickerReady = false
-    @Published var pickStatus = ""
-    var pickerStyle: [String: Any]?
-    var onPickSent: ((DYForwardContact) -> Void)?
-    private var pickPending: (contact: DYForwardContact, id: UUID)?
-    private var pickerApply: Task<Void, Never>?
+    /// 选中的人能不能发（见 DYForwardTapSend）
+    @Published private(set) var aim = Aim.idle
+    private var aimed: DYForwardContact?
+    private var aimSession = ""
+    private var aimTask: Task<Void, Never>?
+    private var aimStartedAt = Date()
+    private var shareItem: DYAweme?
+    private var shareNote = ""
+    /// 人已经点了网页按钮、还在等抖音结果的那一条。同时只有一条
+    struct Pick {
+        let id = UUID()
+        let contact: DYForwardContact
+        let item: DYAweme
+        let note: String
+        let session: String
+        let scope: String
+    }
+    @Published private(set) var pick: Pick?
+    /// 视频没发成（或没确认）时，捎的话留到下次打开同一条作品的卡片
+    private(set) var keptNote: (work: String, text: String)?
+    /// 点到网页按钮后收起卡片
+    var onTapped: (() -> Void)?
+    private var baseRequested = false
+    private var switching: Task<Void, Never>?
     let nativeOnly: Bool
     let layoutFixture: Bool
     var expectedID = ""
     weak var web: WKWebView?
     var retainedWeb: WKWebView?
-    private var preparationCancelled = false
-    private var dispatched = false
     private var readyForSend = false
     private var bridgeFailed = false
     private var navigationGeneration = UUID()
@@ -3564,46 +3469,33 @@ struct DYForwardOfficialScreen: View {
     private var opening: Task<Void, Never>?
     /// 转发面板正开着：后台预热不许换页（会把正在用的朋友列表换掉）
     var presented = false
-    /// 发送时网页挂在这里（主窗口里一个看不见的 1×1 小格子）：不在窗口里的 WKWebView 脚本会被限速
-    private static let preloadHolder: UIView = {
+    /// 不用时网页停在这里（主窗口里一个看不见的 1×1 小格子）：不在窗口里的 WKWebView 脚本会被限速、名单会被清空
+    private static let parking: UIView = {
         let v = UIView(frame: CGRect(x: -4, y: -4, width: 1, height: 1))
         v.isUserInteractionEnabled = false
         v.clipsToBounds = true
         v.alpha = 0.01
         return v
     }()
-    /// 刷视频时不再预加载分享网页：网页只在点发送时才建、才加载，发完闲置一会就整个释放
-    private var idleRelease: Task<Void, Never>?
-    static let idleReleaseSeconds: Double = 45
-    func scheduleIdleRelease() {
-        idleRelease?.cancel()
-        guard nativeOnly, !layoutFixture, !Self.pickerFixture, retainedWeb != nil || web != nil else { return }
-        idleRelease = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Self.idleReleaseSeconds))
-            guard let self, !Task.isCancelled else { return }
-            self.releaseIdleWeb()
-        }
+    static func park(_ web: WKWebView) {
+        guard let window = web.window ?? keyWindow() else { return }
+        if parking.superview !== window { window.addSubview(parking) }
+        guard web.superview !== parking else { return }
+        web.isUserInteractionEnabled = false
+        // 直接换父视图，中间不经过「没有窗口」的状态
+        parking.addSubview(web)
+        web.frame = CGRect(x: 0, y: 0, width: max(web.frame.width, 320, window.bounds.width), height: 640)
     }
-    func cancelIdleRelease() { idleRelease?.cancel(); idleRelease = nil }
-    private func releaseIdleWeb() {
-        guard !presented, !sending, backgroundSend == nil, let w = retainedWeb ?? web else { return }
-        opening?.cancel(); opening = nil; reviving?.cancel(); reviving = nil
+    /// 整个扔掉：换账号、结果没确认（迟到的提示不能算到下一次头上）、系统内存紧张
+    private func dropWeb(_ why: String) {
+        opening?.cancel(); opening = nil; switching?.cancel(); switching = nil
+        guard let w = retainedWeb ?? web else { return }
         w.stopLoading()
         w.navigationDelegate = nil; w.uiDelegate = nil
         w.removeFromSuperview()
         retainedWeb = nil; web = nil
-        readyForSend = false; bridgeFailed = false; pickerReady = false
-        expectedID = ""; navigationGeneration = UUID()
-        DYLiveModel.log("DDFORWARD web-release idle")
-    }
-
-    /// 把网页挂回主窗口里看不见的小格子（预热和面板关闭后共用）
-    static func park(_ web: WKWebView) {
-        guard web.superview == nil || web.window == nil, let window = keyWindow() else { return }
-        if preloadHolder.superview !== window { window.addSubview(preloadHolder) }
-        web.removeFromSuperview()
-        web.frame = CGRect(x: 0, y: 0, width: max(320, window.bounds.width), height: 640)
-        preloadHolder.addSubview(web)
+        readyForSend = false; bridgeFailed = false; expectedID = ""; navigationGeneration = UUID()
+        DYLiveModel.log("DDFORWARD web-drop \(why)")
     }
     private static func keyWindow() -> UIWindow? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
@@ -3618,6 +3510,14 @@ struct DYForwardOfficialScreen: View {
         self.layoutFixture = false
         #endif
         super.init()
+        if nativeOnly {
+            NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, !self.presented, self.pick == nil else { return }
+                    self.dropWeb("memory")
+                }
+            }
+        }
         #if DEBUG && targetEnvironment(simulator)
         if layoutFixture {
             contacts = (1...9).map { .init(id: "layout-fixture-\($0)", name: "合成测试\($0)", avatar: nil, kind: $0 == 9 ? 2 : 1) }
@@ -3631,11 +3531,15 @@ struct DYForwardOfficialScreen: View {
         #endif
     }
 
+    private func activate(scope: String) {
+        dropWeb("account")
+        navigationGeneration = UUID(); accountScope = scope
+        readyForSend = false; bridgeFailed = false; loginRequired = false; lastRemoteRefresh = nil; expectedID = ""
+        pick = nil; keptNote = nil; unconfirmedShares.removeAll(); nativeConversationIDs = [:]
+    }
     func restorePeople(scope: String) {
         if accountScope != scope {
-            stop(); web?.navigationDelegate = nil; retainedWeb = nil; web = nil
-            navigationGeneration = UUID(); accountScope = scope
-            readyForSend = false; bridgeFailed = false; sending = false; lastRemoteRefresh = nil; expectedID = ""
+            activate(scope: scope)
         }
         let cache = DYPeopleCache.shared
         cache.activate(scope: scope)
@@ -3650,7 +3554,7 @@ struct DYForwardOfficialScreen: View {
             refreshNativeContacts(scope: scope)
             return
         }
-        if let web, !sending {
+        if let web {
             // 官网没有好友变更游标：温上下文仅本地差异扫描，最多每5分钟后台校准一次来源快照。
             if lastRemoteRefresh.map({ Date().timeIntervalSince($0) >= 300 }) ?? true { web.reload() }
             else { openPanel() }
@@ -3701,7 +3605,7 @@ struct DYForwardOfficialScreen: View {
                 cache.reorderContacts(recent: rows.map(\.id), scope: scope)
                 self.contacts = cache.contacts
                 self.loading = false; self.loginRequired = false
-                if !self.sending { self.message = self.contacts.isEmpty ? "还没有可转发的私信朋友" : "选择朋友转发当前作品" }
+                self.message = self.contacts.isEmpty ? "还没有可转发的私信朋友" : "选择朋友转发当前作品"
                 DYLiveModel.log("DDFORWARD native-list n=\(rows.count) groups=\(rows.filter { $0.kind == 2 }.count) convs=\(all.count) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
             } catch {
                 guard let self, !Task.isCancelled, self.accountScope == scope else { return }
@@ -3716,191 +3620,222 @@ struct DYForwardOfficialScreen: View {
             }
         }
     }
-    private var backgroundSend: Task<Void, Never>?
-    private(set) var sendingInBackground = false
-    /// 点发送立刻关面板，后台交给网页分享框发；发完用轻提示告诉结果（成功 / 失败都只提示一次，绝不自动重发）
-    func sendInBackground(to contact: DYForwardContact, item: DYAweme, note: String) -> Bool {
-        guard !sending, backgroundSend == nil else { return false }
-        sendingInBackground = true
-        let name = contact.name
-        DYLiveModel.log("DDFORWARD bg-send start kind=\(contact.kind) note=\(!note.isEmpty)")
-        backgroundSend = Task { [weak self] in
-            guard let self else { return }
-            let t0 = Date()
-            let receipt = await self.send(to: contact, itemURL: item.webURL, note: note, item: item)
-            self.sendingInBackground = false; self.backgroundSend = nil
-            let ms = Int(Date().timeIntervalSince(t0) * 1000)
-            if receipt != nil {
-                DYActionHUD.show("已发送给 \(name)", icon: "paperplane.fill", duration: 2.5)
-            } else {
-                let why = self.message.hasPrefix("正在") || self.message.isEmpty ? "转发没有完成，尚未发送，请重试" : self.message
-                DYActionHUD.show(why, icon: "exclamationmark.circle.fill", duration: 3.5)
-            }
-            DYLiveModel.log("DDFORWARD bg-send done ok=\(receipt != nil) ms=\(ms) msg=\(self.message)")
-            if !self.presented { self.scheduleIdleRelease() }
-        }
-        return true
-    }
-    func send(to contact: DYForwardContact, itemURL: URL, note: String = "", item: DYAweme? = nil) async -> DYForwardReceipt? {
-        // 好友列表是原生的；发送只在总闸打开时才走私信接口直发，否则交给后台网页分享框（官方 confirmSharee）
-        if Self.nativeCard, DYNativeIM.directSendAllowed, !layoutFixture, let item, let conv = nativeConversationIDs[contact.id] {
-            return await sendNative(to: contact, conversationID: conv, item: item, note: note)
-        }
-        #if DEBUG && targetEnvironment(simulator)
-        if layoutFixture && DYMessageFixture.enabled && ProcessInfo.processInfo.environment["DOUDUO_SHARE_LAYOUT"] == "1" {
-            guard !sending, contacts.contains(contact) else { return nil }
-            sending = true; preparationCancelled = false; dispatched = false
-            defer { sending = false; dispatched = false }
-            let delay = ProcessInfo.processInfo.environment["DOUDUO_SHARE_DELAY"]
-            dispatched = delay == "dispatched"
-            try? await Task.sleep(for: .milliseconds(delay == nil ? 350 : 5000))
-            guard !preparationCancelled, !Task.isCancelled else { return nil }
-            dispatched = true
-            return DYForwardReceipt(state: "sent", source: "callback", contact: contact,
-                workID: itemURL.lastPathComponent, accountScope: DYMessageFixture.scope)
-        }
-        #endif
-        guard !layoutFixture else { message = "合成布局测试：未发送任何消息"; return nil }
-        guard !sending, !requiresVerification(contact, itemURL: itemURL), contacts.contains(where: { $0.id == contact.id }) else { return nil }
-        let account = accountScope, target = itemURL.lastPathComponent
-        var confirmed = false
-        sendIssue = nil
-        preparationCancelled = false; dispatched = false
-        sending = true; message = "正在准备转发…"
-        idleRelease?.cancel(); idleRelease = nil
-        defer { if accountScope == account { sending = false; dispatched = false; if !confirmed { sendIssue = message } } }
+    // MARK: 准备网页
+
+    /// 启动后空闲时加载一次，停在后台。之后换视频都在网页内切换，不再整页加载；刷视频时什么也不做
+    func loadBase(_ item: DYAweme) async {
+        guard nativeOnly, !layoutFixture, !baseRequested, web == nil, !presented, item.id.allSatisfy(\.isNumber) else { return }
+        baseRequested = true
+        guard await DYNativeCookies.loggedIn() else { DYLiveModel.log("DDFORWARD base skip=no-login"); return }
         await DYMessageCache.shared.prepare()
-        guard DYMessageCache.shared.accountScope == account else { message = "登录账号已变化，尚未发送，请重新打开分享"; return nil }
-        let deadline = Date().addingTimeInterval(sendingInBackground ? 30 : 15)
-        // 原生选人时面板里没挂网页：没预热过就现建一个挂到看不见的小格子里
-        if web == nil, nativeOnly {
-            let w = retainedWeb ?? DYForwardWebContainer.makeWeb(model: self)
-            if retainedWeb == nil { retainedWeb = w }
-            web = w; w.navigationDelegate = self; w.uiDelegate = self
-            if w.window == nil { Self.park(w) }
-            DYLiveModel.log("DDFORWARD send web-create")
-        }
-        while web == nil && Date() < deadline {
-            guard !Task.isCancelled, !preparationCancelled, accountScope == account else { return nil }
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        guard let web, accountScope == account else { return nil }
-        // A navigation to this work may already be in flight. Do not restart it.
-        if expectedID != target || (web.url == nil && !web.isLoading) {
-            readyForSend = false; bridgeFailed = false; loginRequired = false; expectedID = target
-            web.load(URLRequest(url: itemURL))
-        } else if !readyForSend, !web.isLoading, web.url?.lastPathComponent == target {
-            openPanel()
-        }
-        while !readyForSend && Date() < deadline && !loginRequired && !bridgeFailed {
-            guard !Task.isCancelled, !preparationCancelled, accountScope == account, expectedID == target else { return nil }
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        guard !Task.isCancelled, !preparationCancelled, accountScope == account, expectedID == target else { return nil }
-        guard readyForSend else { message = loginRequired ? "请先登录抖音，尚未发送" : "转发组件尚未就绪，尚未发送，请稍后重试"; return nil }
-        dispatched = true
-        message = "正在发送，请稍候…可关闭面板"
-        do {
-            let raw = try await web.callAsyncJavaScript(
-                "return JSON.stringify(await window.__ddNativeForward.send(expected, recipient, note));",
-                arguments: ["expected": expectedID, "recipient": contact.id, "note": note], contentWorld: .page) as? String
-            guard accountScope == account, expectedID == target else { return nil }
-            let data = raw?.data(using: .utf8)
-            let response = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: String] }
-            if ["unconfirmed", "note-rejected", "note-unconfirmed"].contains(response?["state"] ?? "unconfirmed") {
-                unconfirmedShares.insert(account + "|" + target + "|" + contact.id)
-            }
-            switch response?["state"] {
-            case "sent":
-                if let receipt = DYForwardReceipt(state: response?["state"], source: response?["source"], contact: contact,
-                    workID: target, accountScope: account) {
-                    confirmed = true
-                    message = "分享成功"
-                    return receipt
-                }
-                message = "发送未确认，请到抖音消息核对，勿重复发送"
-            case "note-unavailable": message = "捎句话暂不可用，尚未发送，请稍后重试或清空附言"
-            case "note-rejected": message = "视频已分享，但捎句话未发送成功，请到消息中核对，勿重复分享"
-            case "note-unconfirmed": message = "视频已分享，捎句话发送结果未确认，请到消息中核对，勿重复分享"
-            case "rejected": message = "抖音未接受本次转发，请到消息中核对"
-            case "missing-recipient" where contact.kind == 2: message = "这个群暂时只能在抖音 App 里转发，尚未发送"
-            case "missing-recipient" where Self.nativeCard: message = "网页分享列表里没有这位朋友，尚未发送；可在抖音 App 里转发"
-            case "not-ready", "wrong-work", "missing-recipient": message = "当前作品或朋友列表已变化，请重新打开转发"
-            default: message = "发送未确认，请到抖音消息核对，勿重复发送"
-            }
-            DYLiveModel.log("DDFORWARD send=\(response?["state"] ?? "unconfirmed") kind=\(contact.kind) source=\(response?["source"] ?? "unknown") elapsed_ms=\(response?["elapsed_ms"] ?? "unknown")")
-        } catch {
-            guard accountScope == account, expectedID == target else { return nil }
-            message = "发送未确认，请到抖音消息核对，勿重复发送"
-            unconfirmedShares.insert(account + "|" + target + "|" + contact.id)
-            let failure = error as NSError
-            DYLiveModel.log("DDFORWARD send=unconfirmed source=webkit code=\(failure.code)")
-        }
-        return nil
+        let scope = DYMessageCache.shared.accountScope
+        guard !scope.isEmpty, web == nil, !presented else { return }
+        if accountScope != scope { activate(scope: scope) }
+        DYPeopleCache.shared.activate(scope: scope)
+        DYLiveModel.log("DDFORWARD base load")
+        fullLoad(item.webURL)
     }
 
-    /// 原生发卡片：照网页官方转发发出的 aweType 800 卡片拼字段，私信接口直接发；
-    /// 服务端回执带回同一个 client_message_id 才算成功，否则一律「未确认」，绝不自动重发。
-    private func sendNative(to contact: DYForwardContact, conversationID: String, item: DYAweme, note: String) async -> DYForwardReceipt? {
-        guard !sending, !requiresVerification(contact, itemURL: item.webURL) else { return nil }
-        let account = accountScope, target = item.id
-        var confirmed = false
-        sendIssue = nil; preparationCancelled = false; dispatched = false
-        sending = true; message = "正在发送…"
-        defer { if accountScope == account { sending = false; dispatched = false; if !confirmed { sendIssue = message } } }
-        func image(_ s: String?) -> [String: Any]? {
-            guard let s, let u = URL(string: s) else { return nil }
-            // uri = 去掉 /obj/ 前缀和 ~tplv 处理参数、扩展名后的图片路径（网页卡片里就是这样）
-            var path = u.path
-            if path.hasPrefix("/obj/") { path.removeFirst(5) } else if path.hasPrefix("/") { path.removeFirst() }
-            if let r = path.range(of: "~") { path = String(path[..<r.lowerBound]) }
-            if let dot = path.range(of: ".", options: .backwards), path.distance(from: dot.lowerBound, to: path.endIndex) <= 5 { path = String(path[..<dot.lowerBound]) }
-            return ["uri": path, "url_list": [s]]
+    /// 卡片打开：把网页换到这条作品。人选好友的这一两秒里通常就换好了
+    func prepareShare(_ item: DYAweme) {
+        shareItem = item
+        // 上一条还没出结果，不能动它的网页；等结果回来再换
+        guard pick == nil, !accountScope.isEmpty, !layoutFixture || Self.pickerFixture else { return }
+        let url = item.webURL, target = url.lastPathComponent
+        if let web, expectedID == target, !bridgeFailed, !loginRequired {
+            if !readyForSend, !web.isLoading, switching == nil { openPanel() }
+            return
         }
-        var card: [String: Any] = ["itemId": item.id, "content_title": item.desc]
-        if let uid = item.author.uid, !uid.isEmpty { card["uid"] = uid }
-        if let c = image(item.cover) { card["cover_url"] = c }
-        if let a = image(item.author.avatar) { card["content_thumb"] = a }
-        if item.width > 0, item.height > 0 { card["cover_width"] = Int(item.width); card["cover_height"] = Int(item.height) }
-        dispatched = true
-        let t0 = Date()
-        do {
-            let r = try await DYNativeIM.shared.sendVideoCardReceipt(card, to: conversationID)
-            guard accountScope == account else { return nil }
-            DYLiveModel.log("DDFORWARD native-card sent kind=\(contact.kind) server=\(r.serverID > 0) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
-            confirmed = true
-            message = "分享成功"
-            let receipt = DYForwardReceipt(state: "sent", source: "callback", contact: contact, workID: target, accountScope: account)
-            let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty {
-                do { _ = try await DYNativeIM.shared.sendTextReceipt(text, to: conversationID) }
-                catch {
-                    DYLiveModel.log("DDFORWARD native-note fail \(error)")
-                    confirmed = false
-                    message = "视频已分享，但捎句话未发送成功，请到消息中核对，勿重复分享"
-                    unconfirmedShares.insert(account + "|" + target + "|" + contact.id)
-                    return nil
+        if let web, readyForSend, !bridgeFailed, !loginRequired, web.url?.host() == "www.douyin.com" {
+            switchWork(web, to: target, url: url)
+        } else {
+            fullLoad(url)
+        }
+    }
+    func retry(_ item: DYAweme) {
+        // 人主动点的重试，允许再弹一次验证。网页其实已经好了（比如刚过完验证）就不重新加载
+        captchaAsked = false
+        if bridgeFailed || !readyForSend { bridgeFailed = false; expectedID = ""; readyForSend = false }
+        prepareShare(item)
+        if let aimed { select(aimed, item: item, note: shareNote) }
+    }
+    private func fullLoad(_ url: URL) {
+        switching?.cancel(); switching = nil
+        let w = retainedWeb ?? DYForwardWebContainer.makeWeb(model: self)
+        retainedWeb = w; web = w
+        w.navigationDelegate = self; w.uiDelegate = self
+        if w.window == nil { Self.park(w) }
+        readyForSend = false; bridgeFailed = false; loginRequired = false; expectedID = url.lastPathComponent
+        DYLiveModel.log("DDFORWARD load work=\(expectedID.suffix(6))")
+        #if DEBUG && targetEnvironment(simulator)
+        if Self.pickerFixture, let path = ProcessInfo.processInfo.environment["DOUDUO_PICKER_FIXTURE_FILE"],
+           let html = try? String(contentsOfFile: path, encoding: .utf8) {
+            w.loadHTMLString(html, baseURL: url)
+            return
+        }
+        #endif
+        w.load(URLRequest(url: url))
+    }
+    /// 网页内换作品：改地址后让抖音网页自己的路由换过去（模拟器实测约 0.7 秒，整页加载要 2.5～15 秒）。
+    /// 4 秒还没换过来就整页加载一次。只读，不碰任何按钮
+    private func switchWork(_ web: WKWebView, to target: String, url: URL) {
+        opening?.cancel(); switching?.cancel()
+        expectedID = target; readyForSend = false
+        DYLiveModel.log("DDFORWARD switch to=\(target.suffix(6))")
+        switching = Task { [weak self, weak web] in
+            guard let web else { return }
+            let js = "history.pushState(null, '', '/video/' + id); window.dispatchEvent(new PopStateEvent('popstate', {state: null})); return location.pathname;"
+            _ = try? await web.callAsyncJavaScript(js, arguments: ["id": target], contentWorld: .page)
+            guard !Task.isCancelled, let self, self.expectedID == target else { return }
+            self.openPanel()
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled, self.expectedID == target, self.web === web, self.pick == nil else { return }
+            self.switching = nil
+            guard !self.readyForSend, !self.loginRequired, !self.captchaAsked else { return }   // 正在过验证时不能刷新
+            DYLiveModel.log("DDFORWARD switch-fallback")
+            self.fullLoad(url)
+        }
+    }
+
+    // MARK: 选人与发送位置
+
+    /// 选中（或取消）一个人：找到他在网页里的官方按钮，铺到「发送」位置。这一步不发送
+    func select(_ contact: DYForwardContact?, item: DYAweme, note: String) {
+        aimTask?.cancel(); aimTask = nil
+        aimed = contact; shareItem = item; shareNote = note
+        aimSession = UUID().uuidString
+        guard let contact else { aim = .idle; clearAim(); return }
+        aim = .preparing; aimStartedAt = Date()
+        let session = aimSession, work = item.webURL.lastPathComponent
+        aimTask = Task { [weak self] in
+            var steady = false
+            while !Task.isCancelled {
+                guard let self, self.aimSession == session else { return }
+                var state = "wait"
+                if self.pick == nil, let web = self.web, self.readyForSend, self.expectedID == work {
+                    let cfg: [String: Any] = ["work": work, "session": session, "uid": String(contact.id.dropFirst(2)),
+                                              "h": 48, "w": Double(max(self.surfaceWidth, 60)), "label": "发送给 \(contact.name)"]
+                    state = (try? await web.callAsyncJavaScript("return window.__ddAim ? window.__ddAim.set(cfg) : 'wait';",
+                                                                arguments: ["cfg": cfg], contentWorld: .page) as? String) ?? "wait"
+                    guard !Task.isCancelled, self.aimSession == session else { return }
                 }
+                self.applyAim(state)
+                steady = state == "ready"
+                if self.aim == .missing { return }
+                if self.loginRequired { return }
+                if self.bridgeFailed || (!steady && self.pick == nil && Date().timeIntervalSince(self.aimStartedAt) > 30) {
+                    self.aim = .failed("分享网页没加载出来")
+                    DYLiveModel.log("DDFORWARD aim fail bridge=\(self.bridgeFailed)")
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(steady ? 500 : 150))
             }
-            return receipt
-        } catch {
-            guard accountScope == account else { return nil }
-            DYLiveModel.log("DDFORWARD native-card fail kind=\(contact.kind) \(error) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
-            switch error {
-            case DYIMError.rejected(let why) where why == "会话信息刷新失败" || why == "身份令牌获取失败":
-                message = "转发准备失败，尚未发送，请稍后重试"
-            case DYIMError.sessionKicked:
-                message = "抖音把这次转发判为异常，登录可能已失效，请重新登录"
-                unconfirmedShares.insert(account + "|" + target + "|" + contact.id)
-            case DYIMError.noLogin:
-                message = "请先登录抖音，尚未发送"
-            case DYIMError.rejected:
-                message = "抖音未接受本次转发，请到消息中核对"
-            default:
-                message = "发送未确认，请到抖音消息核对，勿重复发送"
-                unconfirmedShares.insert(account + "|" + target + "|" + contact.id)
+        }
+    }
+    func updateNote(_ note: String) { shareNote = note }
+    func takeKeptNote(_ item: DYAweme) -> String? {
+        guard let kept = keptNote, kept.work == item.id else { return nil }
+        keptNote = nil
+        return kept.text
+    }
+    private func applyAim(_ state: String) {
+        let next: Aim = switch state {
+        case "ready": .ready
+        case "missing": .missing
+        default: .preparing
+        }
+        guard next != aim else { return }
+        if next != .preparing {
+            DYLiveModel.log("DDFORWARD aim=\(state) wait_ms=\(Int(Date().timeIntervalSince(aimStartedAt) * 1000))")
+        } else { aimStartedAt = Date() }
+        aim = next
+        surfaceHost?.subviews.first?.isUserInteractionEnabled = next == .ready
+    }
+    private func clearAim() {
+        web?.evaluateJavaScript("window.__ddAim && window.__ddAim.clear()")
+    }
+    private weak var surfaceHost: UIView?
+    private var surfaceWidth: CGFloat { surfaceHost?.bounds.width ?? 300 }
+    /// 网页准备好、选中的人也在同一条作品上时，才把网页放进卡片
+    var surfaceVisible: Bool { aimed != nil && pick == nil && web != nil && aim == .ready }
+    func attach(to host: UIView) {
+        surfaceHost = host
+        guard let web, pick == nil else { return }
+        if web.superview !== host { host.addSubview(web); host.setNeedsLayout() }
+        web.isUserInteractionEnabled = aim == .ready
+    }
+    /// 卡片收起：网页回到后台停着，不加载也不释放
+    func closePanel() {
+        presented = false; onTapped = nil
+        aimTask?.cancel(); aimTask = nil; aimed = nil; aim = .idle
+        if pick == nil { clearAim() }
+        if let web { Self.park(web) }
+    }
+
+    // MARK: 结果
+
+    private func tapped(uid: String) {
+        guard pick == nil, let contact = aimed, contact.id.dropFirst(2) == uid, let item = shareItem,
+              item.webURL.lastPathComponent == expectedID else { return }
+        let next = Pick(contact: contact, item: item, note: shareNote.trimmingCharacters(in: .whitespacesAndNewlines),
+                        session: aimSession, scope: accountScope)
+        pick = next
+        // 卡片马上收起：连选中的人也清掉，否则结果回来得快时按钮会在收起动画里重新就位，连点会多发一条
+        aimTask?.cancel(); aimTask = nil; aim = .idle; aimed = nil; presented = false
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        if let web { Self.park(web) }
+        onTapped?()
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(15))
+            guard let self, self.pick?.id == next.id else { return }
+            DYLiveModel.log("DDPICK result=timeout")
+            self.unconfirmedShares.insert(next.scope + "|" + next.item.id + "|" + next.contact.id)
+            self.pick = nil
+            if !next.note.isEmpty { self.keptNote = (next.item.id, next.note) }
+            self.dropWeb("unconfirmed")
+            DYActionHUD.show("发送结果没确认，请到消息里核对，别重复发", icon: "exclamationmark.circle.fill", duration: 3.5)
+            self.resumeAfterResult()
+        }
+    }
+    private func finish(_ done: Pick, ok: Bool, text: String) {
+        pick = nil
+        DYLiveModel.log("DDPICK result=\(ok ? "sent" : "fail")")
+        if ok {
+            DYActionHUD.show("已发送给 \(done.contact.name)", icon: "paperplane.fill", duration: 2.5)
+            if !done.note.isEmpty { sendNote(done) }
+        } else {
+            if !done.note.isEmpty { keptNote = (done.item.id, done.note) }
+            DYActionHUD.show("抖音提示：\(text)", icon: "exclamationmark.circle.fill", duration: 3.5)
+        }
+        resumeAfterResult()
+    }
+    /// 等结果期间人又打开了卡片：现在才把网页换过去
+    private func resumeAfterResult() {
+        guard presented, let shareItem else { return }
+        prepareShare(shareItem)
+        if let aimed { select(aimed, item: shareItem, note: shareNote) }
+    }
+    /// 视频确认发成功后，捎的话从私信网页的聊天输入框发出（跟平时在聊天里发文字同一条路）。只发一次
+    private func sendNote(_ done: Pick) {
+        let conversation = nativeConversationIDs[done.contact.id]
+            ?? DYNativeIM.shared.conversations.values.first { "\($0.type)|" + ($0.type == 1 ? String($0.peerUID) : $0.id) == done.contact.id }?.id
+        Task { [weak self] in
+            var outcome = DYChatSendOutcome.failed
+            if self?.layoutFixture == true {
+                if ProcessInfo.processInfo.environment["DOUDUO_NOTE_FAIL"] != "1" { outcome = .sent }
+            } else if let conversation {
+                outcome = await DYMessagesScreen.detachedChatSend(conversation, done.note)
             }
-            return nil
+            DYLiveModel.log("DDFORWARD note=\(outcome) conv=\(conversation != nil)")
+            guard outcome != .sent, let self, self.accountScope == done.scope,
+                  let receipt = DYForwardReceipt(state: "sent", source: "callback", contact: done.contact,
+                                                 workID: done.item.id, accountScope: done.scope) else { return }
+            if outcome == .failed, let conversation {
+                DYChatComposerModel.handoff[done.scope + "|conversation:" + conversation] = done.note
+            }
+            DYForwardResults.shared.entry = .init(receipt: receipt, title: outcome == .failed ? "视频已发送，捎的话没发出" : "视频已发送，捎的话没确认",
+                                                  detail: outcome != .failed ? "先到聊天里看看有没有发出"
+                                                      : conversation == nil ? "没找到聊天，内容：\(done.note)" : "点“去看看”自己发给 \(done.contact.name)")
         }
     }
 
@@ -3908,25 +3843,16 @@ struct DYForwardOfficialScreen: View {
         unconfirmedShares.contains(accountScope + "|" + itemURL.lastPathComponent + "|" + contact.id)
     }
 
-    /// Closing cancels only preparation. An accepted request remains tracked and is never retried.
-    func cancelPreparation() {
-        // 后台代发不受面板关闭影响
-        guard sending, !dispatched, !sendingInBackground else { return }
-        preparationCancelled = true
-        message = "已取消，尚未发送"
-    }
-
-    func stop() { cancelPreparation(); opening?.cancel(); opening = nil; web?.stopLoading() }
-    /// 温启动：网页仍在上一条作品且分享组件已就绪，只做一次差异扫描，不重新加载页面。
-    func warmPanel() {
-        guard let web, web.url?.lastPathComponent == expectedID else { return }
-        openPanel()
-    }
+    func stop() { opening?.cancel(); opening = nil; web?.stopLoading() }
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         navigationGeneration = UUID(); readyForSend = false; bridgeFailed = false; opening?.cancel()
-        pickerReady = false
     }
-    @Published var pickerCount = -1
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard nativeOnly else { return }
+        dropWeb("process")
+        // 后台被系统清掉就算了，等下次分享再加载；卡片正开着才马上重来
+        if presented, pick == nil, let shareItem { prepareShare(shareItem) }
+    }
     static var pickerFixture: Bool {
         #if DEBUG && targetEnvironment(simulator)
         ProcessInfo.processInfo.environment["DOUDUO_PICKER_FIXTURE"] == "1"
@@ -3934,127 +3860,26 @@ struct DYForwardOfficialScreen: View {
         false
         #endif
     }
-    private var pickSearching = false
-    private var reviving: Task<Void, Never>?
-    private var reviveCount = 0
-    func resetRevive() { reviveCount = 0 }
-    /// 网页分享浮层「外壳还在、朋友被清空」时用：先让浮层收起再重新悬停叫出来，等朋友真的回来再排版。
-    /// 每次打开最多 5 次，避免官网一直不给时空转
-    static let reviveJS = #"""
-    (() => {
-      const entry = document.querySelector('[data-e2e="video-share-icon-container"]') || document.querySelector('[data-e2e="video-player-share"]');
-      const panel = document.querySelector('[data-e2e="video-share-container"]');
-      if (panel && panel.querySelector('[data-userid]')) return 'rows';
-      if (!entry) return 'no-entry';
-      for (let node = entry, depth = 0; node && depth < 5; node = node.parentElement, depth++) {
-        const key = Object.keys(node).find(k => k.startsWith('__reactProps'));
-        const props = key && node[key];
-        if (!props || typeof props.onMouseEnter !== 'function') continue;
-        const ev = {currentTarget: node, target: entry, relatedTarget: document.body, preventDefault(){}, stopPropagation(){}};
-        if (typeof props.onMouseLeave === 'function') props.onMouseLeave(ev);
-        setTimeout(() => props.onMouseEnter(ev), 60);
-        return 'rehover';
-      }
-      return 'no-hover';
-    })()
-    """#
-    private func revivePicker() {
-        guard reviving == nil, reviveCount < 5, let web, !fullPage else { return }
-        reviveCount += 1
-        let work = expectedID, attempt = reviveCount
-        reviving = Task { [weak self, weak web] in
-            defer { self?.reviving = nil }
-            for round in 0..<24 {
-                guard let self, let web, !Task.isCancelled, self.presented, self.expectedID == work else { return }
-                let state = (try? await web.evaluateJavaScript(Self.reviveJS) as? String) ?? "nil"
-                if state == "rows" {
-                    DYLiveModel.log("DDPICK revive ok attempt=\(attempt) round=\(round)")
-                    self.applyPicker()
-                    return
-                }
-                if round == 0 || state != "rehover" { DYLiveModel.log("DDPICK revive attempt=\(attempt) round=\(round) state=\(state)") }
-                // 悬停后给官网一点时间把朋友填回来，再看
-                try? await Task.sleep(for: .milliseconds(round % 4 == 0 ? 600 : 250))
-            }
-            DYLiveModel.log("DDPICK revive fail attempt=\(attempt)")
-        }
-    }
-    func searchPicker(_ q: String) {
-        pickSearching = !q.isEmpty
-        guard let web else { return }
-        Task {
-            let ok = (try? await web.callAsyncJavaScript("return window.__ddPicker ? window.__ddPicker.search(q) : false;",
-                                                         arguments: ["q": q], contentWorld: .page) as? Bool) ?? false
-            DYLiveModel.log("DDPICK search len=\(q.count) ok=\(ok)")
-        }
-    }
-    func applyPicker() {
-        pickerApply?.cancel()
-        guard let style = pickerStyle, let web, !fullPage else { return }
-        let generation = navigationGeneration, work = expectedID
-        pickerApply = Task { [weak self, weak web] in
-            // 网页容器可能先出现，好友行稍后才填入；独立等到网页完成，不依赖缓存扫描回调。
-            let maxAttempts = 80
-            for attempt in 0..<maxAttempts {
-                guard let self, !Task.isCancelled, let web, self.web === web,
-                      self.navigationGeneration == generation, self.expectedID == work,
-                      web.url?.lastPathComponent == work else { return }
-                let n = (try? await web.callAsyncJavaScript("return window.__ddPicker ? window.__ddPicker.apply(cfg) : -1;",
-                                                             arguments: ["cfg": style], contentWorld: .page) as? Int) ?? -2
-                guard !Task.isCancelled, self.web === web, self.navigationGeneration == generation,
-                      self.expectedID == work, web.url?.lastPathComponent == work else { return }
-                if n > 0 || attempt == maxAttempts - 1 { DYLiveModel.log("DDPICK apply n=\(n) attempt=\(attempt)") }
-                if n > 0 { self.pickerReady = true; return }
-                try? await Task.sleep(for: .milliseconds(300))
-            }
-        }
-    }
-    private struct PickEvent: Decodable { let k: String; let uid: String?; let name: String?; let text: String?; let trusted: Bool?; let total: String? }
+    private struct PickEvent: Decodable { let k: String; let session: String?; let uid: String?; let text: String?; let trusted: Bool? }
     func pickEvent(_ raw: String) {
         guard let e = raw.data(using: .utf8).flatMap({ try? JSONDecoder().decode(PickEvent.self, from: $0) }) else { return }
         switch e.k {
-        case "focus":
-            DYLiveModel.log("DDPICK webfocus \(e.text ?? "")")
-        case "count":
-            let n = Int(e.text ?? "") ?? -1
-            if n != pickerCount { DYLiveModel.log("DDPICK count=\(n) total=\(e.total ?? "-")") }
-            pickerCount = n
-            // 网页的分享浮层是「悬停」弹出来的，复用同一个网页再开时过几秒会被官网自己收掉（容器还在、朋友全没了）。
-            // 面板开着、没在搜索时看到这种「空了」就重新悬停一次把朋友叫回来
-            if n == 0, e.total == nil, presented, pickerReady, !pickSearching { revivePicker() }
+        case "state":
+            guard e.session == aimSession, pick == nil, aim == .ready || aim == .preparing, e.text != "missing" else { return }
+            applyAim(e.text ?? "")
+        case "blocked":
+            DYLiveModel.log("DDPICK blocked=\(e.text ?? "")")
         case "tap":
-            let uid = e.uid ?? "", name = e.name ?? ""
-            DYLiveModel.log("DDPICK tap trusted=\(e.trusted ?? false) kind=\(contacts.first { $0.id.hasSuffix("|" + uid) }?.kind ?? 0)")
-            guard !uid.isEmpty else { return }
-            let contact = contacts.first { $0.id.hasSuffix("|" + uid) } ?? DYForwardContact(id: "1|" + uid, name: name, avatar: nil, kind: 1)
-            let token = UUID()
-            pickPending = (contact, token)
-            pickStatus = "正在发送给\(contact.name)…"
-            Task { [weak self] in
-                try? await Task.sleep(for: .seconds(12))
-                guard let self, self.pickPending?.id == token else { return }
-                self.pickPending = nil
-                self.pickStatus = "已点发送，暂未收到抖音的结果"
-                DYLiveModel.log("DDPICK result=timeout")
-            }
+            DYLiveModel.log("DDPICK tap trusted=\(e.trusted ?? false) kind=\(aimed?.kind ?? 0)")
+            guard e.trusted == true, e.session == aimSession else { return }
+            tapped(uid: e.uid ?? "")
         case "text":
-            guard let pending = pickPending, let text = e.text else { return }
-            if text.count <= 12 { DYLiveModel.log("DDPICK text=\(text)") }
-            if text.range(of: "分享成功|发送成功|已分享|已发送", options: .regularExpression) != nil {
-                pickPending = nil
-                pickStatus = "已发送给\(pending.contact.name)"
-                DYLiveModel.log("DDPICK result=sent")
-                onPickSent?(pending.contact)
-            } else if text.range(of: "失败|异常|频繁|重试|请登录|重新登录", options: .regularExpression) != nil {
-                pickPending = nil
-                pickStatus = "发送失败：\(text)"
-                DYLiveModel.log("DDPICK result=fail")
-            }
+            guard let pick, e.session == pick.session, let text = e.text, let ok = Self.result(of: text) else { return }
+            finish(pick, ok: ok, text: text)
         default: break
         }
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if Self.pickerFixture { loading = false; applyPicker(); return }
         guard webView.url?.lastPathComponent == expectedID else {
             DYLiveModel.log("DDFORWARD finish-mismatch url=\(webView.url?.path ?? "-") expected=\(expectedID.suffix(6))")
             return
@@ -4120,12 +3945,11 @@ struct DYForwardOfficialScreen: View {
         guard !fullPage else { return }
         loading = nativeOnly ? !DYPeopleCache.shared.hasContactsSnapshot : true
         loginRequired = false; bridgeFailed = false
-        if !sending { message = nativeOnly && !contacts.isEmpty ? "已显示朋友缓存，后台同步变化" : nativeOnly ? "正在加载分享联系人…" : "正在打开抖音官方分享面板…" }
+        message = nativeOnly && !contacts.isEmpty ? "已显示朋友缓存，后台同步变化" : nativeOnly ? "正在加载分享联系人…" : "正在打开抖音官方分享面板…"
         let generation = navigationGeneration, account = accountScope, work = expectedID
         DYLiveModel.log("DDFORWARD open-start work=\(work.suffix(6)) web=\(web != nil) inWindow=\(web?.window != nil) url=\(web?.url?.path ?? "-") scope=\(account.isEmpty ? "empty" : "ok") cache=\(DYPeopleCache.shared.scope == account)")
         opening = Task { [weak self] in
             var lastState = ""
-            var startedPicker = false
             for round in 0..<80 {
                 guard !Task.isCancelled, let self, let web = self.web,
                       self.navigationGeneration == generation, self.accountScope == account, self.expectedID == work else {
@@ -4163,11 +3987,6 @@ struct DYForwardOfficialScreen: View {
                             self.message = self.contacts.isEmpty ? "登录抖音后显示可转发的朋友" : "已显示朋友缓存，登录抖音后可转发"
                             return
                         }
-                        // 网页直接显示好友行，不需要等待原生缓存扫描或回执组件就绪。
-                        if !startedPicker {
-                            startedPicker = true
-                            self.applyPicker()
-                        }
                         let json = try? await web.callAsyncJavaScript("return JSON.stringify(window.__ddNativeForward.read(expected, true));", arguments: ["expected": work], contentWorld: .page) as? String
                         let parsed = json.flatMap { $0.data(using: .utf8) }.flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
                         if parsed?.state != lastState {
@@ -4177,6 +3996,10 @@ struct DYForwardOfficialScreen: View {
                         if let snapshot = parsed,
                            snapshot.state == "ready" || snapshot.state == "empty" {
                             guard !Task.isCancelled, self.navigationGeneration == generation, self.accountScope == account, self.expectedID == work else { return }
+                            #if DEBUG && targetEnvironment(simulator)
+                            // 合成名单不进真实缓存
+                            if self.layoutFixture { self.loading = false; self.readyForSend = true; return }
+                            #endif
                             let cache = DYPeopleCache.shared
                             guard cache.scope == account else { DYLiveModel.log("DDFORWARD drop scope-mismatch"); return }
                             if snapshot.isDelta == true, let removed = snapshot.removed, !removed.isEmpty {
@@ -4187,13 +4010,12 @@ struct DYForwardOfficialScreen: View {
                             }
                             if self.contacts != cache.contacts { self.contacts = cache.contacts }
                             self.loginRequired = false; self.loading = false; self.readyForSend = true
-                            if !self.sending { self.message = self.contacts.isEmpty ? "官网暂无可读取的分享联系人" : "选择朋友转发当前作品" }
+                            self.message = self.contacts.isEmpty ? "官网暂无可读取的分享联系人" : "选择朋友转发当前作品"
                             if let revision = snapshot.revision {
                                 _ = try? await web.callAsyncJavaScript("return window.__ddNativeForward.ack(revision);", arguments: ["revision": revision], contentWorld: .page)
                             }
                             guard !Task.isCancelled, self.navigationGeneration == generation, self.accountScope == account, self.expectedID == work else { return }
                             self.captchaAsked = false
-                            if !self.pickerReady { self.applyPicker() }
                             DYLiveModel.log("DDFORWARD native-contacts=\(self.contacts.count) groups=\(self.contacts.filter { $0.kind == 2 }.count) changed=\(snapshot.items.count) webGroups=\(snapshot.items.filter { $0.kind == 2 }.count) removed=\(snapshot.removed?.count ?? 0)")
                             return
                         }
@@ -4269,7 +4091,7 @@ struct DYForwardOfficialScreen: View {
     })();
     """#
 
-    /// 原生层只读官网联系人；发送复用官网ShareeList.confirmSharee及其业务回执。
+    /// 只读：官网分享组件里的联系人和它绑定的作品。没有发送能力（发送只能是人点网页按钮，见 DYForwardTapSend）
     static let nativeBridgeJS = officialRuntimeJS + #"""
     (() => {
       const identifier = value => {
@@ -4279,11 +4101,9 @@ struct DYForwardOfficialScreen: View {
       };
       const kind = user => user.type === 2 || user.type === 'group' ? 2 : 1;
       const key = user => { const id = identifier(user.uid); return id ? kind(user) + '|' + id : null; };
-      function inspect(expected) {
-        if (location.hostname !== 'www.douyin.com' || location.pathname.replace(/\/$/, '') !== '/video/' + expected) return {state: 'wrong-work'};
+      function scan() {
         const panel = document.querySelector('[data-e2e="video-share-container"]');
-        if (!panel) return {state: 'not-ready'};
-        if (/登录后分享|扫码登录|登录其他账号/.test(panel.textContent || '')) return {state: 'login'};
+        if (!panel) return {panel: null, store: null, list: null};
         const fiberKey = Object.keys(panel).find(k => k.startsWith('__reactFiber') || k.startsWith('__reactInternalInstance'));
         let root = fiberKey && panel[fiberKey];
         if (root) {
@@ -4292,21 +4112,25 @@ struct DYForwardOfficialScreen: View {
           if (top.stateNode?.current && top.stateNode.current !== top && root.alternate) root = root.alternate;
         }
         const stack = root ? [root] : [], seen = new Set();
-        let store = null, list = null, confirm = null;
+        let store = null, list = null;
         while (stack.length && seen.size < 5000) {
           const node = stack.pop(); if (!node || seen.has(node)) continue; seen.add(node);
           const p = node.memoizedProps || {};
           if (p.shareStore && p.shareStore.awemeInfo) store = p.shareStore;
           if (Array.isArray(p.value?.mixedList)) list = p.value.mixedList;
-          // ShareeList给行组件的同名包装会吞掉第四参；只选拥有业务回执的列表层。
-          if (typeof p.confirmSharee === 'function' && typeof p.closeBoard === 'function' &&
-              typeof p.handleShareSuccess === 'function' && typeof p.handleShareError === 'function') confirm = p.confirmSharee;
           if (node.child) stack.push(node.child);
           if (node !== root && node.sibling) stack.push(node.sibling);
         }
-        if (!store || !list || !confirm) return {state: 'not-ready'};
+        return {panel, store, list};
+      }
+      function inspect(expected) {
+        if (location.hostname !== 'www.douyin.com' || !['/video/' + expected, '/note/' + expected].includes(location.pathname.replace(/\/$/, ''))) return {state: 'wrong-work'};
+        const {panel, store, list} = scan();
+        if (!panel) return {state: 'not-ready'};
+        if (/登录后分享|扫码登录|登录其他账号/.test(panel.textContent || '')) return {state: 'login'};
+        if (!store || !list) return {state: 'not-ready'};
         if (identifier(store.awemeInfo.awemeId) !== expected) return {state: 'wrong-work'};
-        return {state: list.length ? 'ready' : 'empty', store, list, confirm};
+        return {state: list.length ? 'ready' : 'empty', store, list};
       }
       let peopleBaseline = new Map(), peopleHasBaseline = false, peopleSequence = 0, peoplePending = null;
       const peopleNonce = Date.now() + '-' + Math.random();
@@ -4333,242 +4157,17 @@ struct DYForwardOfficialScreen: View {
           peopleBaseline = peoplePending.rows; peopleHasBaseline = true; peoplePending = null;
           return true;
         },
-        async send(expected, recipient, note = '') {
-          let snapshot = inspect(expected), user = null;
-          for (let attempt = 0; attempt < 40; attempt++) {
-            if (snapshot.state === 'ready') user = snapshot.list.find(row => key(row) === recipient) || null;
-            if (user || !['ready', 'not-ready', 'empty'].includes(snapshot.state)) break;
-            await new Promise(resolve => setTimeout(resolve, 200));
-            snapshot = inspect(expected);
-          }
-          if (snapshot.state !== 'ready') return {state: snapshot.state};
-          if (!user) return {state: 'missing-recipient'};
-          if (typeof note !== 'string') return {state: 'note-unavailable'};
-          const hasNote = !!note.trim(), official = hasNote ? window.__ddOfficialIM?.() : null;
-          let textMessage;
-          if (hasNote) {
-            if (!official?.buildText) return {state: 'note-unavailable'};
-            try { textMessage = official.buildText({text: note}); } catch (_) { return {state: 'note-unavailable'}; }
-            try {
-              if (!textMessage || JSON.parse(textMessage.content).text !== note) return {state: 'note-unavailable'};
-            } catch (_) { return {state: 'note-unavailable'}; }
-          }
-          const videoResult = await new Promise(resolve => {
-            let complete = false;
-            const started = Date.now();
-            const finish = (state, source) => {
-              if (complete) return;
-              complete = true; clearTimeout(timer);
-              resolve({state, source, elapsed_ms: String(Date.now() - started)});
-            };
-            const timer = setTimeout(() => finish('unconfirmed', 'timeout'), 20000);
-            try {
-              const pending = snapshot.confirm(user, kind(user) === 2 ? 'group' : 'user', snapshot.list,
-                response => finish(response?.success === true ? 'sent' : response?.success === false ? 'rejected' : 'unconfirmed', 'callback'));
-              // 精确列表层的第四参由官方afterSend/onSendFinished调用，兼容新旧SDK。
-              // Promise完成只代表函数返回，不是发送成功。
-              Promise.resolve(pending).catch(() => finish('unconfirmed', 'exception'));
-            } catch (e) { finish('unconfirmed', 'exception'); }
-          });
-          if (videoResult.state !== 'sent' || !hasNote) return videoResult;
-          // Optional note follows the confirmed video via the same official IM
-          // adapter. Never repeat the video if the note fails or times out.
-          return await new Promise(resolve => {
-            let complete = false;
-            const finish = (state, source) => {
-              if (complete) return;
-              complete = true; clearTimeout(timer); resolve({state, source});
-            };
-            const timer = setTimeout(() => finish('note-unconfirmed', 'timeout'), 20000);
-            try {
-              const target = kind(user) === 2 ? {conversationId: identifier(user.uid)} : {uid: identifier(user.uid)};
-              const pending = official.adapter.sendMessage({...target, conversationType: kind(user), messageInfo: textMessage,
-                options: {enter_method: 'share_board', beforeSend: () => {}, afterSend: result => {
-                  const success = result?.[0]?.[0]?.res?.success;
-                  finish(success === true ? 'sent' : success === false ? 'note-rejected' : 'note-unconfirmed', 'callback');
-                }}});
-              Promise.resolve(pending).catch(() => finish('note-unconfirmed', 'exception'));
-            } catch (_) { finish('note-unconfirmed', 'exception'); }
-          });
-        }
+        /// 分享组件此刻真正会发出去的是哪条作品
+        boundWork() { const {store} = scan(); return store ? identifier(store.awemeInfo.awemeId) : null; }
       };
     })()
-    """#
-
-    static let pickerJS = #"""
-    (() => {
-      if (window.__ddPicker) return;
-      const post = (k, extra) => { try { window.webkit.messageHandlers.ddPick.postMessage(JSON.stringify(Object.assign({k}, extra || {}))); } catch (_) {} };
-      let cfg = null, pending = null, timer = null, query = '', press = null;
-      const css = c => `
-        html, body { background: transparent !important; overflow: hidden !important; }
-        body * { visibility: hidden !important; }
-        [data-dd-panel], [data-dd-panel] * { visibility: visible !important; }
-        [data-dd-panel] [data-dd-hide] { display: none !important; }
-        [data-dd-panel] { position: fixed !important; inset: auto !important; left: 0 !important; top: 0 !important; width: 100vw !important; height: ${c.h}px !important; min-height: 0 !important; background: transparent !important; overflow: hidden !important; z-index: 2147483001 !important; transform: none !important; margin: 0 !important; padding: 0 !important; }
-        [data-dd-panel] [data-dd-anc] { position: static !important; transform: none !important; margin: 0 !important; padding: 0 !important; width: 100% !important; height: auto !important; min-height: 0 !important; max-height: none !important; background: transparent !important; border: 0 !important; box-shadow: none !important; overflow: visible !important; display: block !important; }
-        [data-dd-panel] [data-dd-list] { display: flex !important; flex-direction: row !important; align-items: flex-start !important; gap: ${c.gap}px !important; overflow-x: auto !important; overflow-y: hidden !important; width: 100vw !important; height: 20000px !important; max-height: none !important; margin: 0 !important; padding: 0 ${c.inset}px !important; box-sizing: border-box !important; background: transparent !important; scrollbar-width: none !important; }
-        [data-dd-list]::-webkit-scrollbar { display: none !important; }
-        [data-dd-panel] [data-dd-cell], [data-dd-panel] [data-dd-row], [data-dd-panel] [data-dd-list] { position: relative !important; top: auto !important; left: auto !important; right: auto !important; bottom: auto !important; transform: none !important; }
-        [data-dd-panel] [data-dd-cell][data-dd-off] { display: none !important; }
-        [data-dd-panel] [data-dd-cell] { flex: 0 0 ${c.w}px !important; width: ${c.w}px !important; height: auto !important; margin: 0 !important; padding: 0 !important; display: block !important; background: transparent !important; }
-        [data-dd-panel] [data-dd-row] { position: relative !important; display: flex !important; flex-direction: column !important; align-items: center !important; gap: ${c.gap}px !important; width: ${c.w}px !important; height: auto !important; margin: 0 !important; padding: 0 !important; background: transparent !important; }
-        [data-dd-panel] [data-dd-avw] { width: ${c.av}px !important; height: ${c.av}px !important; flex: none !important; margin: 0 !important; padding: 0 !important; border-radius: 50% !important; overflow: hidden !important; background: ${c.fill} !important; }
-        [data-dd-panel] [data-dd-av] { width: ${c.av}px !important; height: ${c.av}px !important; margin: 0 !important; border-radius: 50% !important; object-fit: cover !important; display: block !important; }
-        [data-dd-panel] [data-dd-namew], [data-dd-panel] [data-dd-namew] * { width: ${c.w}px !important; height: auto !important; margin: 0 !important; padding: 0 !important; display: block !important; text-align: center !important; background: transparent !important; }
-        [data-dd-panel] [data-dd-name] { font: ${c.font}px/1.3 -apple-system, system-ui, "PingFang SC", sans-serif !important; color: ${c.color} !important; white-space: normal !important; word-break: break-all !important; overflow: hidden !important; display: -webkit-box !important; -webkit-line-clamp: 2 !important; -webkit-box-orient: vertical !important; }
-        [data-dd-panel] [data-dd-hit] { position: absolute !important; left: 0 !important; top: 0 !important; width: 100% !important; height: 100% !important; margin: 0 !important; padding: 0 !important; border: 0 !important; border-radius: 0 !important; opacity: 0.011 !important; z-index: 3 !important; }
-      `;
-      const panelSelector = '[data-e2e="video-share-container"]';
-      const position = cell => Math.round(Number(/translateY\((-?[\d.]+)px\)/.exec(cell?.getAttribute('style') || '')?.[1] || 0));
-      let sampledPanel = null, signature = '', firstRowsAt = null, changedAt = 0, revision = 0;
-      const rosterStable = (panel, hits) => {
-        const now = performance.now();
-        if (sampledPanel !== panel || !hits.length) {
-          if (sampledPanel !== panel || signature) revision++;
-          sampledPanel = panel;
-          signature = '';
-          firstRowsAt = null;
-        }
-        if (!hits.length) return false;
-        firstRowsAt ??= now;
-        const next = JSON.stringify(hits.map(h => [h.getAttribute('data-userid'), position(h.parentElement?.parentElement)]));
-        if (next !== signature) { signature = next; changedAt = now; revision++; }
-        // 首批联系人不是完整列表；后续插入或重排时也暂不接收点击。
-        return now - firstRowsAt >= 2000 && now - changedAt >= 700;
-      };
-      const tag = () => {
-        const panel = document.querySelector(panelSelector);
-        const hits = panel ? [...panel.querySelectorAll('[data-userid]')] : [];
-        const stable = rosterStable(panel, hits);
-        if (!panel) return 0;
-        if (!hits.length) { post('count', {text: '0'}); return 0; }
-        for (const a of ['data-dd-list','data-dd-cell','data-dd-hide','data-dd-anc','data-dd-row','data-dd-avw','data-dd-av','data-dd-namew','data-dd-name','data-dd-hit','data-dd-off'])
-          for (const el of panel.querySelectorAll('[' + a + ']')) el.removeAttribute(a);
-        const list = hits[0].parentElement && hits[0].parentElement.parentElement && hits[0].parentElement.parentElement.parentElement;
-        if (!list || !panel.contains(list)) return 0;
-        panel.setAttribute('data-dd-panel', '');
-        list.setAttribute('data-dd-list', '');
-        let shown = 0;
-        for (const c of list.children) {
-          if (!c.querySelector('[data-userid]')) { c.setAttribute('data-dd-hide', ''); continue; }
-          c.setAttribute('data-dd-cell', '');
-          const ord = String(position(c));
-          if (c.style.order !== ord) c.style.order = ord;
-          const nm = (c.textContent || '').replace(/分享$/, '');
-          if (query && !nm.toLowerCase().includes(query.toLowerCase())) c.setAttribute('data-dd-off', ''); else { c.removeAttribute('data-dd-off'); shown++; }
-        }
-        for (let n = list; n && n !== panel; n = n.parentElement) {
-          if (n !== list) n.setAttribute('data-dd-anc', '');
-          const p = n.parentElement; if (!p) break;
-          for (const s of p.children) if (s !== n) s.setAttribute('data-dd-hide', '');
-        }
-        for (const h of hits) {
-          h.setAttribute('data-dd-hit', '');
-          const row = h.parentElement; row.setAttribute('data-dd-row', '');
-          const img = row.querySelector('img');
-          if (img) { img.setAttribute('data-dd-av', ''); img.parentElement.setAttribute('data-dd-avw', ''); }
-          for (const c of row.children) {
-            if (c === h || (img && c.contains(img))) continue;
-            c.setAttribute('data-dd-namew', '');
-            const sp = c.querySelector('span'); if (sp) sp.setAttribute('data-dd-name', '');
-            for (const sub of c.querySelectorAll('div')) if (!sub.querySelector('span')) sub.setAttribute('data-dd-hide', '');
-          }
-        }
-        post('count', {text: String(shown), total: String(hits.length)});
-        return stable ? Math.max(shown, 1) : 0;
-      };
-      const rosterObserver = new MutationObserver(ms => {
-        const panel = document.querySelector(panelSelector);
-        if (panel === sampledPanel && (!panel || !ms.some(m => panel.contains(m.target)))) return;
-        // 即使尚未重新布置面板，也先作废旧布局上的按压。
-        rosterStable(panel, panel ? [...panel.querySelectorAll('[data-userid]')] : []);
-        clearTimeout(timer); timer = setTimeout(tag, 80);
-      });
-      window.__ddPicker = {
-        search(q) {
-          query = String(q || '').trim();
-          const list = document.querySelector('[data-dd-list]');
-          if (list) list.scrollLeft = 0;
-          tag();
-          return true;
-        },
-        apply(c) {
-          if (!cfg) rosterObserver.observe(document.documentElement, {childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'data-userid', 'data-e2e']});
-          cfg = c;
-          let style = document.getElementById('dd-forward-row');
-          if (!style) { style = document.createElement('style'); style.id = 'dd-forward-row'; }
-          style.textContent = css(c);
-          document.head.appendChild(style);
-          lock();
-          if (document.activeElement && document.activeElement !== document.body && document.activeElement.blur) document.activeElement.blur();
-          const n = tag();
-          return n;
-        }
-      };
-      const lock = () => {
-        for (const el of document.querySelectorAll('input, textarea, [contenteditable]')) {
-          if (el.__ddLocked) continue;
-          el.__ddLocked = true;
-          el.setAttribute('tabindex', '-1');
-          el.setAttribute('inputmode', 'none');
-          el.focus = function() {};
-        }
-      };
-      document.addEventListener('focusin', e => {
-        if (!cfg) return;
-        const t = e.target;
-        post('focus', {text: (t && t.tagName ? t.tagName.toLowerCase() : '?') + (t && t.getAttribute && t.getAttribute('placeholder') ? ':' + t.getAttribute('placeholder') : '')});
-        lock();
-        if (t && t.blur) setTimeout(() => t.blur(), 0);
-      }, true);
-      document.addEventListener('pointerdown', e => {
-        if (!cfg || !e.isPrimary) return;
-        const hit = e.target?.closest?.('[data-userid]');
-        const panel = hit?.closest(panelSelector);
-        press = panel ? {
-          stable: rosterStable(panel, [...panel.querySelectorAll('[data-userid]')]),
-          uid: hit.getAttribute('data-userid'), revision
-        } : null;
-      }, true);
-      document.addEventListener('pointercancel', () => { if (press) press.stable = false; }, true);
-      document.addEventListener('click', e => {
-        const hit = e.target?.closest?.('[data-userid]');
-        const panel = cfg && hit?.closest(panelSelector);
-        const activation = press;
-        press = null;
-        if (!panel) return;
-        // 同步检查当前 DOM，连尚未被观察器标记的新按钮也要拦住。
-        const stable = rosterStable(panel, [...panel.querySelectorAll('[data-userid]')]);
-        const uid = hit.getAttribute('data-userid');
-        const samePress = activation?.stable && activation.uid === uid && activation.revision === revision;
-        if (!stable || !uid || hit.getAttribute('data-dd-hit') === null ||
-            ((activation || e.detail > 0) && !samePress)) {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          return;
-        }
-        const row = hit.closest('[data-dd-row]');
-        const name = ((row && row.querySelector('[data-dd-name]')) || {}).textContent || '';
-        pending = Date.now();
-        post('tap', {uid, name: name.trim(), trusted: e.isTrusted});
-      }, true);
-      const seen = t => { if (!pending || Date.now() - pending > 15000) return; t = (t || '').trim(); if (t && t.length <= 30) post('text', {text: t}); };
-      new MutationObserver(ms => {
-        if (!pending || Date.now() - pending > 15000) return;
-        for (const m of ms) {
-          if (m.type === 'characterData') seen(m.target.textContent);
-          for (const n of m.addedNodes) seen(n.nodeType === 3 ? n.textContent : (n.innerText || n.textContent));
-        }
-      }).observe(document.documentElement, {childList: true, subtree: true, characterData: true});
-    })();
     """#
 
     /// 仅触发官网分享入口的 hover，不点击朋友或发送按钮，也不把打开面板当成发送成功。
     static let openPanelJS = #"""
     (() => {
       const result = state => JSON.stringify({state});
-      if (location.hostname !== 'www.douyin.com' || !/^\/video\/\d+\/?$/.test(location.pathname)) return result('wrong-page');
+      if (location.hostname !== 'www.douyin.com' || !/^\/(video|note)\/\d+\/?$/.test(location.pathname)) return result('wrong-page');
       const entry = document.querySelector('[data-e2e="video-share-icon-container"]') || document.querySelector('[data-e2e="video-player-share"]');
       if (!entry) return result('loading');
       let panel = document.querySelector('[data-e2e="video-share-container"]');
@@ -4616,29 +4215,8 @@ struct DYForwardWebContainer: UIViewRepresentable {
     @ObservedObject var model: DYForwardWebModel
     let url: URL
     func makeUIView(context: Context) -> WKWebView {
-        // 复用上次打开时的只读官网上下文：朋友数据与安全SDK都不必重新加载。
-        if let existing = model.retainedWeb {
-            model.web = existing
-            existing.navigationDelegate = model; existing.uiDelegate = model
-            if model.sending { return existing }
-            if existing.url?.lastPathComponent != url.lastPathComponent {
-                model.expectedID = url.lastPathComponent
-                existing.load(URLRequest(url: url))
-            } else {
-                model.warmPanel()
-            }
-            return existing
-        }
         let web = Self.makeWeb(model: model)
         model.expectedID = url.lastPathComponent
-        #if DEBUG && targetEnvironment(simulator)
-        if DYForwardWebModel.pickerFixture, let path = Bundle.main.path(forResource: "dd-picker-fixture", ofType: "html") ?? ProcessInfo.processInfo.environment["DOUDUO_PICKER_FIXTURE_FILE"],
-           let html = try? String(contentsOfFile: path, encoding: .utf8) {
-            web.loadHTMLString(html, baseURL: url)
-            model.retainedWeb = web
-            return web
-        }
-        #endif
         web.load(URLRequest(url: url))
         model.retainedWeb = web
         return web
@@ -4665,7 +4243,7 @@ struct DYForwardWebContainer: UIViewRepresentable {
         """#, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         DYLogoutBlock.install(in: config)
         DYKeyStateProbe.install(in: config, tag: "forward")
-        config.userContentController.addUserScript(WKUserScript(source: DYForwardWebModel.pickerJS,
+        config.userContentController.addUserScript(WKUserScript(source: DYForwardWebModel.aimJS,
                                                                injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         config.userContentController.add(DYForwardPickProxy(model: model), name: "ddPick")
         let web = WKWebView(frame: .zero, configuration: config)
@@ -4681,12 +4259,8 @@ struct DYForwardWebContainer: UIViewRepresentable {
         #endif
         return web
     }
-    /// 面板关了网页别脱离窗口：脱离窗口后官网会当成页面失焦，把分享浮层里的朋友清空，下次打开就是一排空白
-    static func dismantleUIView(_ web: WKWebView, coordinator: ()) {
-        DispatchQueue.main.async { DYForwardWebModel.park(web) }
-    }
     func updateUIView(_ uiView: WKWebView, context: Context) {
-        if !model.sending, uiView.url?.lastPathComponent != url.lastPathComponent, model.expectedID != url.lastPathComponent {
+        if uiView.url?.lastPathComponent != url.lastPathComponent, model.expectedID != url.lastPathComponent {
             model.expectedID = url.lastPathComponent
             uiView.load(URLRequest(url: url))
         }

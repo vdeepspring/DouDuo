@@ -841,15 +841,6 @@ final class DYNativeIM {
         return try await sendContent(content, msgType: 7, text: text, to: conversationID, baseline: baseline, clientID: clientID)
     }
 
-    /// 原生发视频卡片（aweType 800 / 消息类型 8）。字段照网页版官方转发发出的卡片：
-    /// itemId、uid（作者）、cover_url / content_thumb（{uri,url_list}）、content_title、cover_width / cover_height
-    func sendVideoCardReceipt(_ card: [String: Any], to conversationID: String) async throws -> DYIMSendResult {
-        var card = card
-        card["aweType"] = 800
-        let content = try JSONSerialization.data(withJSONObject: card, options: [.sortedKeys, .withoutEscapingSlashes])
-        return try await sendContent(content, msgType: 8, text: "", to: conversationID, baseline: .empty)
-    }
-
     /// 原生发私信总闸：关。发送会被风控随机 KICK 并作废登录，私信一律从网页输入框 / 分享框发
     static let directSendAllowed = false
 

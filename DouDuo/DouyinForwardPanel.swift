@@ -122,7 +122,6 @@ struct DYNativeForwardPanel: View {
     var onMore: (() -> Void)? = nil
     /// 没登录：好友那排换成一个登录按钮
     var onLogin: (() -> Void)? = nil
-    var contactOverride: AnyView? = nil
     /// 直播间没有好友这一排
     var showsContacts = true
 
@@ -181,8 +180,6 @@ struct DYNativeForwardPanel: View {
                 .frame(maxWidth: .infinity, minHeight: circle + inset * 2)
                 .accessibilityHint("登录后可以直接发给抖音好友")
                 .accessibilityIdentifier("douyin.forward.action.login")
-        } else if let contactOverride {
-            contactOverride
         } else if contacts.isEmpty {
             contactStatus
                 .frame(maxWidth: .infinity, minHeight: circle + inset * 2)

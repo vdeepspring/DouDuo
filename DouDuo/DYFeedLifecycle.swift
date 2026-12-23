@@ -24,6 +24,14 @@ struct DYFeedLifecycle<Host: DYRecommendFeedHost>: ViewModifier {
     func body(content: Content) -> some View {
         content
         .task {
+            // 分享网页：启动后等画面稳定再加载一次，停在后台；之后点分享时只在网页内换作品
+            try? await Task.sleep(for: .seconds(12))
+            guard !Task.isCancelled, !DYOfflineDownloads.shared.isOffline, UIApplication.shared.applicationState == .active,
+                  let item = feed.items.first(where: { $0.id == host.currentID && $0.images.isEmpty })
+                    ?? feed.items.first(where: { $0.images.isEmpty }) else { return }
+            await DYForwardWebModel.cachedNative.loadBase(item)
+        }
+        .task {
             guard !host.initialized else { return }
             host.initialized = true
             feed.onPortraitShortage = { [weak feed] in feed?.showToast("暂时没刷到更多竖屏视频，稍后再试") }

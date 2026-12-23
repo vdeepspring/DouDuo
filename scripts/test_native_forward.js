@@ -56,37 +56,6 @@ function fixture(options={}) {
     assert.equal(r.items[0].name,'测试备注');assert.equal(r.items[0].id,'1|'+alice.uid);
     assert.equal(r.items[1].kind,2);assert.equal(f.sends.length,0);
   });
-  await check('explicit individual dispatch uses official function and callback',async()=>{
-    const f=fixture(), r=await f.api.send(work,'1|'+alice.uid);
-    assert.equal(r.state,'sent');assert.equal(f.sends.length,1);
-    assert.equal(f.sends[0][0],alice);assert.equal(f.sends[0][1],'user');
-  });
-  await check('group dispatch preserves canonical group identity',async()=>{
-    const f=fixture();assert.equal((await f.api.send(work,'2|'+group.uid)).state,'sent');
-    assert.equal(f.sends[0][0],group);assert.equal(f.sends[0][1],'group');
-  });
-  await check('business rejection is not success',async()=>{
-    const f=fixture({success:false});assert.equal((await f.api.send(work,'1|'+alice.uid)).state,'rejected');
-  });
-  await check('timeout has no automatic retry or false success',async()=>{
-    const f=fixture({timeout:true}), promise=f.api.send(work,'1|'+alice.uid);
-    f.timers.forEach(fn=>fn());assert.equal((await promise).state,'unconfirmed');assert.equal(f.sends.length,1);
-  });
-  await check('throw after dispatch is unconfirmed, never retried',async()=>{
-    const f=fixture({throw:true});assert.equal((await f.api.send(work,'1|'+alice.uid)).state,'unconfirmed');assert.equal(f.sends.length,1);
-  });
-  await check('reject wrong host, work identity and unknown recipient',async()=>{
-    for(const options of [{hostname:'example.invalid'},{storeWork:'wrong'}]) {
-      const f=fixture(options);assert.equal((await f.api.send(work,'1|'+alice.uid)).state,'wrong-work');assert.equal(f.sends.length,0);
-    }
-    const f=fixture();assert.equal((await f.api.send(work,'1|absent')).state,'missing-recipient');assert.equal(f.sends.length,0);
-  });
-  await check('loading, logged-out and empty source do not invent contacts',async()=>{
-    for(const [options,state] of [[{missing:true},'not-ready'],[{login:true},'login'],[{list:[]},'empty']]) {
-      const f=fixture(options), r=f.api.read(work);assert.equal(r.state,state);assert.equal(r.items.length,0);
-      await f.api.send(work,'1|'+alice.uid);assert.equal(f.sends.length,0);
-    }
-  });
   await check('unsafe numeric IDs, unnamed items and duplicates are omitted',()=>{
     const f=fixture({list:[alice,alice,{uid:9007199254740992,nickname:'unsafe'},{uid:'noname'},group]});
     assert.equal(f.api.read(work).items.length,2);
@@ -96,25 +65,6 @@ function fixture(options={}) {
     const oldTop={stateNode:{current:{}}};stale.return=oldTop;stale.alternate=f.root;
     f.panel.__reactFiber$fixture=stale;
     assert.equal(f.api.read(work).items.length,2);assert.equal(f.sends.length,0);
-  });
-  await check('Promise resolution without business callback never claims success',async()=>{
-    const f=fixture({promiseOnly:true}), pending=f.api.send(work,'1|'+alice.uid);
-    await Promise.resolve();await Promise.resolve();f.timers.forEach(fn=>fn());
-    assert.equal((await pending).state,'unconfirmed');assert.equal(f.sends.length,1);
-  });
-  await check('missing success field is unconfirmed, not a false failure or success',async()=>{
-    const f=fixture({response:{statusCode:0}}), result=await f.api.send(work,'1|'+alice.uid);
-    assert.equal(result.state,'unconfirmed');assert.equal(result.source,'callback');
-  });
-  await check('unrecognised callback owner fails closed without sending through row wrapper',async()=>{
-    const f=fixture({noListOwner:true,rowWrapper:true});
-    assert.equal((await f.api.send(work,'1|'+alice.uid)).state,'not-ready');assert.equal(f.sends.length,0);
-  });
-  await check('official row wrapper cannot overwrite the list callback owner',async()=>{
-    const f=fixture({rowWrapper:true}), pending=f.api.send(work,'1|'+alice.uid);
-    await Promise.resolve();f.timers.forEach(fn=>fn());
-    const result=await pending;assert.equal(result.state,'sent');assert.equal(result.source,'callback');
-    assert.equal(f.sends.length,1);
   });
   await check('contact scan sends only changes after native ACK',()=>{
     const f=fixture(), first=f.api.read(work,true);assert.equal(first.items.length,2);
@@ -129,42 +79,20 @@ function fixture(options={}) {
     assert.equal(second.items.length,2);assert.equal(f.api.ack(first.revision),false);f.api.ack(second.revision);
     list.pop();const removed=f.api.read(work,true);assert.equal(removed.items.length,0);assert.equal(removed.removed[0],'2|'+group.uid);
   });
-  await check('note uses official text builder and the exact individual recipient',async()=>{
-    const f=fixture({noteAdapter:true}), text='一起看看 🙂\n第二行';
-    assert.equal((await f.api.send(work,'1|'+alice.uid,text)).state,'sent');
-    assert.equal(f.sends.length,1);assert.equal(f.notes.length,1);
-    assert.equal(f.notes[0].uid,alice.uid);assert.equal(f.notes[0].conversationType,1);
-    assert.equal(JSON.parse(f.notes[0].messageInfo.content).text,text);
+  await check('bridge has no send capability at all',()=>{
+    const f=fixture();assert.equal(f.api.send,undefined);
+    assert.deepEqual(Object.keys(f.api).sort(),['ack','boundWork','read']);
+    assert.ok(!/confirmSharee|sendMessage|buildText/.test(bridge));
   });
-  await check('new SDK before-send lifecycle does not abort the note',async()=>{
-    const f=fixture({noteAdapter:true});
-    const r=await f.api.send(work,'1|'+alice.uid,'note');
-    assert.equal(r.state,'sent');assert.equal(typeof f.notes[0].options.beforeSend,'function');
+  await check('bound work comes from the share component itself',()=>{
+    assert.equal(fixture().api.boundWork(),work);
+    assert.equal(fixture({storeWork:'999'}).api.boundWork(),'999');
+    assert.equal(fixture({missing:true}).api.boundWork(),null);
   });
-  await check('group note preserves group ID and kind',async()=>{
-    const f=fixture({noteAdapter:true});assert.equal((await f.api.send(work,'2|'+group.uid,'note')).state,'sent');
-    assert.equal(f.notes[0].conversationId,group.uid);assert.equal(f.notes[0].conversationType,2);assert.equal(f.notes[0].uid,undefined);
-  });
-  await check('unsupported note fails before any video is dispatched',async()=>{
-    const f=fixture();assert.equal((await f.api.send(work,'1|'+alice.uid,'note')).state,'note-unavailable');
-    assert.equal(f.sends.length,0);assert.equal(f.notes.length,0);
-  });
-  await check('rejected video never dispatches the note',async()=>{
-    const f=fixture({noteAdapter:true,success:false});assert.equal((await f.api.send(work,'1|'+alice.uid,'note')).state,'rejected');
-    assert.equal(f.notes.length,0);
-  });
-  await check('partial note failure is never full success and never repeats the video',async()=>{
-    const f=fixture({noteAdapter:true,noteSuccess:false});assert.equal((await f.api.send(work,'1|'+alice.uid,'note')).state,'note-rejected');
-    assert.equal(f.sends.length,1);assert.equal(f.notes.length,1);
-  });
-  await check('note timeout is unconfirmed, not a Promise-based false success',async()=>{
-    const f=fixture({noteAdapter:true,noteTimeout:true}),pending=f.api.send(work,'1|'+alice.uid,'note');
-    for(let i=0;i<6;i++)await Promise.resolve();f.timers.forEach(fn=>fn());
-    assert.equal((await pending).state,'note-unconfirmed');assert.equal(f.sends.length,1);assert.equal(f.notes.length,1);
-  });
-  await check('blank optional note sends only the video',async()=>{
-    const f=fixture();assert.equal((await f.api.send(work,'1|'+alice.uid,'  \n')).state,'sent');
-    assert.equal(f.sends.length,1);assert.equal(f.notes.length,0);
+  await check('wrong host, wrong work, loading, login and empty invent nothing',()=>{
+    for(const [options,state] of [[{hostname:'example.invalid'},'wrong-work'],[{storeWork:'wrong'},'wrong-work'],[{missing:true},'not-ready'],[{login:true},'login'],[{list:[]},'empty']]) {
+      const r=fixture(options).api.read(work);assert.equal(r.state,state);assert.equal(r.items.length,0);
+    }
   });
   console.log(`Native forward bridge: ${total} synthetic tests passed; real sends=0`);
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -38,6 +38,12 @@ final class DYChatComposerModel: ObservableObject {
     private var drafts: [String: (text: String, previous: String, uncertain: Bool)] = [:]
     private var deliveryUncertain = false
 
+    /// 别处没发出去、要人自己来发的字（转发时捎的话）。键：账号|会话；进这条聊天时放进输入框
+    static var handoff: [String: String] = [:]
+    private func takeHandoff(_ id: String) -> (text: String, previous: String, uncertain: Bool)? {
+        Self.handoff.removeValue(forKey: accountScope + "|" + id).map { ($0, "", false) }
+    }
+
     func setAccountScope(_ scope: String) {
         guard scope != accountScope else { return }
         disconnect()
@@ -71,7 +77,7 @@ final class DYChatComposerModel: ObservableObject {
             conversationID = id
         }
         guard !ready else { return }
-        let draft = drafts.removeValue(forKey: id)
+        let draft = drafts.removeValue(forKey: id) ?? takeHandoff(id)
         acknowledgedText = draft?.previous ?? ""
         replaceLocalText(draft?.text ?? "")
         deliveryUncertain = draft?.uncertain ?? false
@@ -94,7 +100,7 @@ final class DYChatComposerModel: ObservableObject {
         guard let snapshot = try? await DYChatComposerBridge.read(web, id: id, height: height, bottom: bottomInset),
               !Task.isCancelled, conversationID == id, editRevision == revision, !working, queuedSending == 0 else { return }
         if !ready {
-            let draft = drafts.removeValue(forKey: id)
+            let draft = drafts.removeValue(forKey: id) ?? takeHandoff(id)
             acknowledgedText = draft?.previous ?? snapshot.text
             replaceLocalText(draft?.text ?? snapshot.text)
             deliveryUncertain = draft?.uncertain ?? false

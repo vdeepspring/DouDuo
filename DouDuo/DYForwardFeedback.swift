@@ -4,18 +4,10 @@ private struct DYForwardOpenChatKey: EnvironmentKey {
     static let defaultValue: ((DYForwardReceipt) -> Void)? = nil
 }
 
-private struct DYForwardCompletionKey: EnvironmentKey {
-    static let defaultValue: ((DYForwardReceipt) -> Void)? = nil
-}
-
 extension EnvironmentValues {
     var dyForwardOpenChat: ((DYForwardReceipt) -> Void)? {
         get { self[DYForwardOpenChatKey.self] }
         set { self[DYForwardOpenChatKey.self] = newValue }
-    }
-    var dyForwardCompletion: ((DYForwardReceipt) -> Void)? {
-        get { self[DYForwardCompletionKey.self] }
-        set { self[DYForwardCompletionKey.self] = newValue }
     }
 }
 
@@ -26,40 +18,31 @@ struct DYForwardFeedbackPresentation: ViewModifier {
     var isCurrent = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
-    @State private var pending: DYForwardReceipt?
-    @State private var receipt: DYForwardReceipt?
+    @ObservedObject private var results = DYForwardResults.shared
     @State private var chat: DYForwardReceipt?
+
+    private var entry: DYForwardResults.Entry? { isCurrent ? results.entry : nil }
 
     func body(content: Content) -> some View {
         content
-            .environment(\.dyForwardCompletion, { pending = $0 })
             .overlay(alignment: .bottom) {
-                if let receipt {
-                    DYForwardSuccessBanner(receipt: receipt, onOpen: {
-                        if let openChat { openChat(receipt) } else { chat = receipt }
-                        self.receipt = nil
-                    }, onClose: { self.receipt = nil })
+                if let entry {
+                    DYForwardSuccessBanner(entry: entry, onOpen: {
+                        if let openChat { openChat(entry.receipt) } else { chat = entry.receipt }
+                        results.entry = nil
+                    }, onClose: { results.entry = nil })
                     .frame(maxWidth: 560)
                     .padding(.horizontal, 16)
                     .padding(.bottom, max(16, bottomInset + 12))
                     .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            .animation(reduceMotion ? .easeOut(duration: 0.12) : .snappy(duration: 0.25), value: receipt?.id)
-            .sensoryFeedback(.success, trigger: receipt?.id) { _, next in next != nil }
-            .task(id: pending?.id) {
-                guard let pending else { return }
-                do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
-                guard isCurrent else { return }
-                receipt = pending
-            }
-            .task(id: receipt?.id) {
-                guard receipt != nil, !voiceOverEnabled else { return }
+            .animation(reduceMotion ? .easeOut(duration: 0.12) : .snappy(duration: 0.25), value: entry?.id)
+            .sensoryFeedback(.warning, trigger: entry?.id) { _, next in next != nil }
+            .task(id: entry?.id) {
+                guard let id = entry?.id, !voiceOverEnabled else { return }
                 do { try await Task.sleep(for: .seconds(10)) } catch { return }
-                receipt = nil
-            }
-            .onChange(of: isCurrent) { _, active in
-                if !active { pending = nil; receipt = nil }
+                if results.entry?.id == id { results.entry = nil }
             }
             .fullScreenCover(item: $chat) { receipt in
                 DYForwardChatScreen(receipt: receipt)
@@ -68,7 +51,8 @@ struct DYForwardFeedbackPresentation: ViewModifier {
 }
 
 struct DYForwardSuccessBanner: View {
-    let receipt: DYForwardReceipt
+    let entry: DYForwardResults.Entry
+    private var receipt: DYForwardReceipt { entry.receipt }
     let onOpen: () -> Void
     let onClose: () -> Void
 
@@ -83,9 +67,9 @@ struct DYForwardSuccessBanner: View {
             }
             .frame(width: 36, height: 36).clipShape(.circle).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Label("分享成功", systemImage: "checkmark.circle.fill")
+                Label(entry.title, systemImage: entry.detail == nil ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
                     .font(.headline)
-                Text("已私信给 \(receipt.contact.name)")
+                Text(entry.detail ?? "已私信给 \(receipt.contact.name)")
                     .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -102,7 +86,7 @@ struct DYForwardSuccessBanner: View {
             .accessibilityIdentifier("douyin.forward.success.open")
         }
         .padding(.horizontal, 16).padding(.vertical, 8)
-        .foregroundStyle(.white)
+        .foregroundStyle(.primary)
         .background {
             RoundedRectangle(cornerRadius: 18).fill(Color(uiColor: .secondarySystemBackground))
         }

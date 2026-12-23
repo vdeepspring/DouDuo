@@ -1,0 +1,30 @@
+<!doctype html><html><head><meta charset="utf-8"><title>离线分享页</title></head><body>
+<!-- 合成的抖音网页分享面板：结构照 pickerJS / nativeBridgeJS 依赖的那几层，不联网、不发送 -->
+<div data-e2e="video-share-icon-container" id="entry">分享</div>
+<div id="wrap"></div><div id="toast"></div>
+<script>
+const people=[['fixture-other','别人'],['fixture-user-a','青禾'],['fixture-group','一起去看海']];
+let bound=(location.pathname.match(/\d+/)||[''])[0]; window.__hits=[];
+const store={awemeInfo:{awemeId:bound}};
+const entry=document.getElementById('entry');
+entry.__reactProps$f={onMouseEnter(){ setTimeout(open,150); }};
+function open(){
+  if(document.querySelector('[data-e2e="video-share-container"]')) return;
+  const p=document.createElement('div'); p.setAttribute('data-e2e','video-share-container');
+  p.style.cssText='position:absolute;transform:translateX(20px);width:300px;height:400px';
+  const mid=document.createElement('div'),list=document.createElement('div'); list.style.position='relative';
+  p.append('分享给朋友'); mid.append(list); p.append(mid);
+  const add=([id,name],i)=>{const c=document.createElement('div');c.style.cssText=`position:absolute;transform:translateY(${i*64}px)`;
+    const r=document.createElement('div');const s=document.createElement('span');s.textContent=name;
+    const b=document.createElement('button');b.setAttribute('data-userid',id);b.textContent='分享';
+    b.onclick=e=>{window.__hits.push([id,bound,e.isTrusted]);const d=document.createElement('div');const here=location.pathname.match(/\d+/)[0];
+      d.textContent=bound!==here?'分享失败，视频不对':here.endsWith('4')?'分享失败，请稍后再试':'分享成功';
+      if(!here.endsWith('3')) setTimeout(()=>document.getElementById('toast').append(d),600);};
+    r.append(s,b);c.append(r);list.append(c);};
+  add(people[0],0); setTimeout(()=>{add(people[1],1);add(people[2],2);},500);
+  p.__reactFiber$f={memoizedProps:{shareStore:store},return:null,sibling:null,
+    child:{memoizedProps:{value:{mixedList:people.map(([uid,nickname],i)=>({uid,nickname,type:i===2?2:1}))}},child:null,sibling:null}};
+  document.getElementById('wrap').append(p);
+}
+addEventListener('popstate',()=>setTimeout(()=>{store.awemeInfo.awemeId=bound=(location.pathname.match(/\d+/)||[''])[0];},600));
+</script></body></html>

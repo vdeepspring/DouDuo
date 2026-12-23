@@ -18,6 +18,7 @@ icons = R / "Assets.xcassets/ColumnIcons"
 check(all((icons / f"dy.{n}{s}.imageset/dy.{n}{s}.svg").exists() for n in ("home", "message", "person", "heart", "comment", "star", "share", "people", "eye") for s in ("", ".fill")), "自绘图标描边 / 实心两态齐全")
 check("onContextMenu: sideColumn && onBack == nil" in feed, "没有「更多」键时长按画面中间打开")
 check("if hingeClosed && sideColumn { return DYImmersiveState.shared.on }" in feed, "外屏时间 / 信号不藏，沉浸除外")
+check("!live.clean && !sideColumn" in feed and "columnLiveMoreItems : conceptRailMoreItems" in feed, "直播页没有右侧栏，入口在顶上的更多里")
 check("|| commentRailSettle }" in feed, "评论打开时整列收起")
 
 check(".glassEffect(.regular.interactive(), in: .capsule)" in col and chrome.count("DYSideColumnGlass()") == 1, "按钮列跟系统标签栏同一种玻璃")

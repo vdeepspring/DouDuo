@@ -3050,7 +3050,8 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     /// 概念简洁：右缘上面那根按钮胶囊（当前视频的点赞等；直播频道放直播那一列），坐在导航胶囊正上方
     /// 和概念模式同一套尺寸：列中心对齐屏幕中心；外屏横放等矮屏按可用高度自动收行距、缩图标，绝不压住导航胶囊。
     private func conceptTopRail(_ entry: DYFeedRailEntry?) -> some View {
-        let liveColumn = tab == .live && !live.entered && !live.clean
+        // 单列侧栏：直播页不放右侧那根，关注 / 发现 / 铺满在顶上的「更多」里
+        let liveColumn = tab == .live && !live.entered && !live.clean && !sideColumn
         let actions: AnyView? = entry.map(\.actions) ?? (liveColumn ? AnyView(liveChannelActions) : nil)
         return GeometryReader { screen in
             let h = screen.size.height
@@ -3116,7 +3117,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                                 onMessages: { messagesStartOnMine = false; showMessages = true },
                                 onMine: { openMineFromMenu() },
                                 onImmersive: { withAnimation(.easeOut(duration: 0.2)) { DYImmersiveState.shared.on = false } },
-                                moreItems: conceptRailMoreItems, progressRing: tab != .live && !sideColumn,
+                                moreItems: sideColumn && tab == .live ? columnLiveMoreItems : conceptRailMoreItems, progressRing: tab != .live && !sideColumn,
                                 onLeft: capsuleOnLeft, panelOnly: sideColumn,
                                 panelTop: sideColumn && tab == .live, panelActive: !showMessages)
                 .frame(maxWidth: .infinity, maxHeight: .infinity,
@@ -3255,8 +3256,16 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
         // 默认 / 简洁 / 极简：全屏（铺满）键收进「更多」，更多弹概念同款对话框
         DYRailColumn(slots: liveChannelSlots.filter { $0.id != "douyin.live.rail.fill" },
                      tint: theme.media.onMedia.color(for: scheme), moreID: "douyin.live.rail.more") {
+            [DYConceptMoreItem(id: "douyin.live.more.search", title: "搜索", icon: "magnifyingglass") { openSearch() }] + liveMoreItems
+        }
+    }
+    /// 单列侧栏直播页「更多」：只放直播用得上的
+    private var columnLiveMoreItems: [DYConceptMoreItem] {
+        [DYConceptMoreItem(id: "douyin.live.more.follow", title: "关注的直播", icon: "person.2") { queueLiveModule(.followedLive) },
+         DYConceptMoreItem(id: "douyin.live.more.discover", title: "发现", icon: "square.grid.2x2") { queueLiveModule(.discover) }] + liveMoreItems
+    }
+    private var liveMoreItems: [DYConceptMoreItem] {
             [
-                DYConceptMoreItem(id: "douyin.live.more.search", title: "搜索", icon: "magnifyingglass") { openSearch() },
                 DYConceptMoreItem(id: "douyin.live.more.fill", title: "铺满", icon: "rectangle.expand.vertical",
                                   isOn: live.fillScreen, closes: false) {
                     withAnimation(.easeInOut(duration: 0.2)) { live.fillScreen.toggle() }
@@ -3267,7 +3276,6 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                 DYConceptMoreItem(id: "douyin.live.more.retry", title: "重新连接", icon: "arrow.clockwise") { live.retry() },
                 DYConceptMoreItem(id: "douyin.settings", title: "设置", icon: "gearshape") { showSettings = true },
             ]
-        }
     }
 
     /// 布局 A：同一颗模块圆钮改到下窗格右下。清空层不接点击，只有圆钮自己可点。

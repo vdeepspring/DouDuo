@@ -17,7 +17,7 @@ check("let navHidden = hidesConceptNavForLandscape" in rail and "DYConceptRailLa
 check("navHidden ? max(12, (h - layout.height) / 2)" in rail, "标签栏收起时按钮列上下居中")
 chrome = (R / "DYConceptChrome.swift").read_text()
 live = (R / "DYFeedLivePage.swift").read_text()
-check("func ddConceptRailBackground() -> some View { modifier(DYSideColumnGlass()) }" in chrome, "按钮列用标签栏同一种玻璃")
+check("func ddConceptRailBackground() -> some View { modifier(DYSideColumnGlass()) }" in chrome, "按钮列共用一种玻璃底")
 col = feed[feed.index("    private func conceptColumn("):]
 col = col[:col.index(".modifier(DYHoldBoostArea")]
 check(".ddConceptRailBackground()" in col and ".ddMediaGlassCapsule()" not in col, "视频按钮列有玻璃底")

@@ -163,11 +163,13 @@ struct DYSystemEdgeProbe: ViewModifier {
     }
 }
 
-/// 按钮列的底：跟系统标签栏同一种标准玻璃，明暗由系统按背后画面调，两根看起来才是一套
+/// 按钮列的底：高透玻璃（系统给照片 / 视频上控件用的那种），背后的画面基本看得清。
+/// 高透玻璃自己不压暗，按规范在下面垫一层 35% 的黑，亮画面上白图标才看得清
 struct DYSideColumnGlass: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .glassEffect(.clear.interactive(), in: .capsule)
+            .background(.black.opacity(0.35), in: .capsule)
             .environment(\.colorScheme, .dark)
     }
 }

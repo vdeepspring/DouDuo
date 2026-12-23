@@ -23,7 +23,7 @@ check("guard immersiveOn, DYDuoMetrics.isDuoHardware else { return false }\n    
 check("let actions: AnyView? = entry?.actions" in feed and "more: tab == .live ? liveMoreItems : []" in feed, "直播页没有右侧栏，入口在顶上的更多里")
 check("|| commentRailSettle }" in feed, "评论打开时整列收起")
 
-check(".glassEffect(.regular.interactive(), in: .capsule)" in col and chrome.count("DYSideColumnGlass()") == 1, "按钮列跟系统标签栏同一种玻璃")
+check(".glassEffect(.clear.interactive(), in: .capsule)" in col and ".background(.black.opacity(0.35), in: .capsule)" in col and chrome.count("DYSideColumnGlass()") == 1, "按钮列是高透玻璃，下面垫淡黑保证看得清")
 check(feed.count("DYSideColumn.railBottom(") == 2 and "tabsBesideClock(width: feedHost.width) ? 24" in feed, "内屏竖拿：按钮列在右下角，频道跟时间同一行")
 check('DYSideColumn.icon("heart", "heart", on: liked)' in feed and 'DYSideColumn.icon("star", "star", on: collected)' in feed, "图标描边，点过才实心")
 check("hingeClosed && feedHost.height > feedHost.width ? DYSideColumn.width : 0" in feed, "顶部频道按画面宽度居中")

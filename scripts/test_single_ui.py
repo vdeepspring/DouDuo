@@ -23,7 +23,8 @@ check("guard immersiveOn, DYDuoMetrics.isDuoHardware, !DYImmersiveState.shared.f
 check("let actions: AnyView? = entry?.actions" in feed and "previewMenu: { liveMoreItems }" in feed and "ellipsis" not in col[col.index("struct DYSideColumnTabs"):col.index("struct DYSideColumnSettingsButton")], "直播页没有右侧栏，长按画面弹菜单；频道栏各页一样，没有三个点")
 check("final class Control: UISegmentedControl" in col and "DYChannelPicker(tab: tab, onTab: onTab)" in col, "频道选中态是系统分段控件，重复点当前频道照样刷新")
 check("static var fillsByDefault: Bool { shared.barAtBottom && !shared.closed && !shared.narrow }" in col and "fillWidth: DYSideColumn.fillsByDefault ? !immersed : autoFit && !hingeClosed" in feed and "if DYSideColumn.fillsByDefault { setImmersed(!fill) } else { autoFit = fill }" in feed, "内屏竖拿默认铺满，捏拢看完整画面，不改铺满偏好")
-check(col.count(".modifier(DYSideColumnGlass())") == 1, "顶部频道栏跟按钮列同一种玻璃")
+check(col.count(".modifier(DYSideColumnGlass())") == 2 and "ViewThatFits(in: .horizontal)" in col, "顶部频道和搜索各一块玻璃，跟按钮列同一种，频道居中")
+check("view.selectedSegmentTintColor = .black" in col, "频道选中是压暗的一块，跟底部标签栏一致")
 check("|| commentRailSettle }" in feed, "评论打开时整列收起")
 
 check(".glassEffect(.clear.interactive(), in: .capsule)" in col and ".background(.black.opacity(0.35), in: .capsule)" in col and chrome.count("DYSideColumnGlass()") == 1, "按钮列是高透玻璃，下面垫淡黑保证看得清")

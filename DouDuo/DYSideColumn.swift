@@ -106,27 +106,36 @@ struct DYSideColumnTabs: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let fg = theme.media.onMedia.color(for: scheme)
-        HStack(spacing: 0) {
+        // 频道对准画面正中，搜索挂在右边；放不下时两块一起居中
+        ViewThatFits(in: .horizontal) {
+            row(balanced: true)
+            row(balanced: false)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("douyin.sideColumn.tabs")
+    }
+
+    /// 频道一块玻璃，搜索是单独一颗圆的：它是按钮，不是第四个频道。玻璃跟右侧按钮列同一种
+    private func row(balanced: Bool) -> some View {
+        HStack(spacing: 8) {
+            if balanced { Color.clear.frame(width: 44, height: 44).allowsHitTesting(false).accessibilityHidden(true) }
             DYChannelPicker(tab: tab, onTab: onTab)
                 .fixedSize()
+                .padding(2)
+                .modifier(DYSideColumnGlass())
             Button(action: onSearch) {
                 Image(systemName: "magnifyingglass")
                     .font(.headline)
-                    .foregroundStyle(fg)
+                    .foregroundStyle(theme.media.onMedia.color(for: scheme))
                     .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .modifier(DYSideColumnGlass())
             .accessibilityLabel("搜索")
             .accessibilityIdentifier("douyin.search.top")
         }
         .fixedSize()
-        .padding(.leading, 4)
-        // 跟右侧按钮列同一种玻璃，亮画面上也看得清，不用再压暗整条顶边
-        .modifier(DYSideColumnGlass())
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("douyin.sideColumn.tabs")
     }
 }
 
@@ -140,6 +149,8 @@ private struct DYChannelPicker: UIViewRepresentable {
         let view = Control(items: DYTab.allCases.map(\.title))
         view.overrideUserInterfaceStyle = .dark
         view.backgroundColor = .clear
+        // 选中是压暗的一块，跟底部标签栏一样；系统默认的浅灰在亮画面上看不清白字
+        view.selectedSegmentTintColor = .black.withAlphaComponent(0.4)
         let body = UIFont.preferredFont(forTextStyle: .headline)
         view.setTitleTextAttributes([.font: UIFont.systemFont(ofSize: body.pointSize, weight: .medium), .foregroundColor: UIColor.white], for: .normal)
         view.setTitleTextAttributes([.font: UIFont.systemFont(ofSize: body.pointSize, weight: .bold), .foregroundColor: UIColor.white], for: .selected)
@@ -154,7 +165,7 @@ private struct DYChannelPicker: UIViewRepresentable {
         if view.selectedSegmentIndex != index { view.selectedSegmentIndex = index }
     }
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: Control, context: Context) -> CGSize? {
-        CGSize(width: CGFloat(DYTab.allCases.count) * 60, height: 36)
+        CGSize(width: CGFloat(DYTab.allCases.count) * 64, height: 40)
     }
 
     @MainActor final class Coordinator: NSObject {

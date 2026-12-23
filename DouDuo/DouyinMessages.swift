@@ -730,6 +730,8 @@ struct DYMessagesScreen: View {
     /// 宽度够不够放两栏。内屏竖放（669）不够：名字都被截断，一次只看一栏；横放（951）才分左右
     @State private var fitsTwoColumns = true
     private var singleColumn: Bool { sizeClass == .compact || !fitsTwoColumns }
+    /// 两栏收成一栏、又正开着聊天：先让分栏回到列表再推进聊天，见 refoldChat
+    @State private var refoldingChat = false
     @State private var navigation = DYMessageNavigation()
     @State private var openingChat: String?
     /// 网页 DOM 真的切到这条会话了没有：没切之前用原生遮罩盖住，避免闪一下会话列表
@@ -1073,14 +1075,26 @@ struct DYMessagesScreen: View {
         // 只告诉分栏「按窄屏排」，由系统收成一栏；同一个分栏，转屏时聊天和输入框都不重建
         .environment(\.horizontalSizeClass, singleColumn ? .compact : .regular)
         .onGeometryChange(for: Bool.self) { $0.size.width >= 700 } action: { fitsTwoColumns = $0 }
+        .onChange(of: singleColumn) { _, single in if single { refoldChat() } }
         // 单栏时进了聊天就收起标签栏，返回再出来；内屏列表还在旁边，标签栏留着
         .toolbarVisibility(singleColumn && navigation.isChat ? .hidden : .automatic, for: .tabBar)
     }
 
     /// 单栏时显示哪一栏：开着聊天就是聊天。系统返回键和右滑返回会把它写回列表
     private var compactColumn: Binding<NavigationSplitViewColumn> {
-        Binding(get: { navigation.isChat ? .detail : .sidebar },
-                set: { if $0 != .detail { leaveChat() } })
+        Binding(get: { navigation.isChat && !refoldingChat ? .detail : .sidebar },
+                set: { if $0 != .detail, !refoldingChat { leaveChat() } })
+    }
+
+    /// 两栏时开着聊天再合上：系统直接把右栏铺满，聊天不是从列表推进来的，没有返回键也不能右滑返回。
+    /// 先收到列表再推一次聊天，返回就恢复正常
+    private func refoldChat() {
+        guard navigation.isChat else { return }
+        refoldingChat = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(50))
+            refoldingChat = false
+        }
     }
 
     @ViewBuilder private var detail: some View {

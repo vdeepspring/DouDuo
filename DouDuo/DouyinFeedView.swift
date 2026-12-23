@@ -2326,8 +2326,11 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
         })
     }
     /// 系统标签栏让位：评论 / 作者整页 / 直播间 / 沉浸 / 外屏横放看视频
+    /// 只在停在首页时算：在信息 / 我的页合上手机，首页不重新排版，还记着内屏的宽高，
+    /// 会误判成「外屏横放」，把整个标签栏藏掉
     private var hidesSystemBar: Bool {
-        commentChromeHidden || authorFullTarget != nil || (tab == .live && (live.clean || live.entered))
+        guard !showMessages else { return false }
+        return commentChromeHidden || authorFullTarget != nil || (tab == .live && (live.clean || live.entered))
             || (DYImmersiveState.shared.on && tab != .live) || hidesConceptNavForLandscape
     }
 

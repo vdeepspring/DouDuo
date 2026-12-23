@@ -18,6 +18,8 @@ check(all(x not in every for x in ("messageRail", "DYMessageDivider", "DYEdgeSwi
 bg = screen[screen.index("        splitView\n"):screen.index(".overlay {", screen.index("        splitView\n"))]
 check("DYChatWebSurface(" in bg, "发消息用的网页一直挂在分栏后面")
 check(".navigationBarBackButtonHidden(composer.working)" in screen, "图片发送中不能退出聊天")
+check(".toolbarVisibility(sizeClass == .compact && navigation.isChat ? .hidden : .automatic, for: .tabBar)" in screen, "外屏进聊天收起标签栏，内屏分栏时留着")
+check(".toolbarRole(.editor)\n        .navigationBarTitleDisplayMode(.inline)" in screen, "聊天标题靠左且滚动时不消失")
 streak = screen[screen.index("row.streak != snapshot.streak"):][:700]
 check("conversations.first(where: { $0.id == id })" in streak, "更新火花不把旧未读写回列表")
 check("DDAppearance.key" not in every and "douyin_appearance_v1" not in every, "没有单独的外观设置，跟随系统")

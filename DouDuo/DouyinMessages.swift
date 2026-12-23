@@ -705,6 +705,7 @@ struct DYMessagesScreen: View {
     let onWeb: (URL) -> Void
     var forwardedShare: DYForwardReceipt? = nil
 
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var navigation = DYMessageNavigation()
     @State private var openingChat: String?
     /// 网页 DOM 真的切到这条会话了没有：没切之前用原生遮罩盖住，避免闪一下会话列表
@@ -1041,6 +1042,8 @@ struct DYMessagesScreen: View {
             NavigationStack { detail }
         }
         .navigationSplitViewStyle(.balanced)
+        // 单栏时进了聊天就收起标签栏，返回再出来；内屏列表还在旁边，标签栏留着
+        .toolbarVisibility(sizeClass == .compact && navigation.isChat ? .hidden : .automatic, for: .tabBar)
     }
 
     /// 单栏时显示哪一栏：开着聊天就是聊天。系统返回键和右滑返回会把它写回列表
@@ -1679,6 +1682,8 @@ struct DYMessagesScreen: View {
             }
         }
         .navigationTitle(selectedChat?.name ?? "")
+        // 外屏的返回键在右侧栏，标题居中会悬在半空：靠左，跟「信息」标题对齐
+        .toolbarRole(.editor)
         .navigationBarTitleDisplayMode(.inline)
         // 图片正在发：先别让人退出去，退出会断开输入框
         .navigationBarBackButtonHidden(composer.working)

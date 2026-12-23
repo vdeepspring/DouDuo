@@ -7,7 +7,17 @@ struct DYMessageLayoutProbe: View {
 
     var body: some View {
         Group {
-            DYMessagesScreen(bridge: bridge, onClose: {}, onWeb: { _ in })
+            if ProcessInfo.processInfo.environment["DOUDUO_MESSAGE_TABS"] == "1" {
+                // 跟正式界面一样放在标签栏里，看进聊天后标签栏收没收
+                TabView(selection: .constant(1)) {
+                    Tab("首页", image: "dy.home", value: 0) { Color.black }
+                    Tab("信息", image: "dy.message.fill", value: 1) { DYMessagesScreen(bridge: bridge, onWeb: { _ in }) }
+                    Tab("我的", image: "dy.person", value: 2) { Color.black }
+                }
+                .tint(.primary)
+            } else {
+                DYMessagesScreen(bridge: bridge, onClose: {}, onWeb: { _ in })
+            }
         }
         .overlay(alignment: .bottom) {
             if ProcessInfo.processInfo.environment["DOUDUO_HIDE_FIXTURE"] == "1" {

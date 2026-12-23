@@ -665,7 +665,6 @@ struct PlayerPage: View {
                 DYCoverBackdrop(url: posterURL)
                     // 单列侧栏：模糊底跟画面对齐、两侧镜像接上去，接缝颜色连续
                     .overlay { if softEdges { DYSideColumnBackdrop(url: posterURL, videoAspect: videoAspect) } }
-                    .modifier(DYSideColumnLuma(url: posterURL, active: isActive, blurOn: true))
                     // 侧栏评论时也铺满上下安全区（左右由外层裁剪），底部不留白边 / 黑边
                     .ignoresSafeArea(edges: restrictsPlaybackToPane ? .vertical : .all)
                     .allowsHitTesting(false)
@@ -727,10 +726,6 @@ struct PlayerPage: View {
                     .offset(x: lift.offset.width, y: lift.offset.height)
                     .animation(commentReduceMotion ? nil : .snappy, value: showsVideoAboveComments)
                 }
-            }
-            if softEdges, letterboxBlur {
-                DYSideColumnBackdrop(url: posterURL, videoAspect: videoAspect, seam: true)
-                    .ignoresSafeArea()
             }
             // 弹幕只跟随弹幕开关（danmaku 数组在开关关闭时本来就是空），不跟清屏 / 沉浸走：
             // 沉浸只藏菜单和按钮，弹幕照常显示；弹幕层不吃点击（allowsHitTesting(false)），放开不会挡手势和按钮。

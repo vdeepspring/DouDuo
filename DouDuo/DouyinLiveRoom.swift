@@ -1738,7 +1738,6 @@ struct DYLiveFeed: View {
                 (shown.layout == .existing && model.rooms.isEmpty ? Color.ddBackground : Color.black)
                 if shown.layout == .existing, letterboxBlur {
                     DYCoverBackdrop(url: currentRoom?.cover.flatMap(URL.init(string:)))
-                        .modifier(DYSideColumnLuma(url: currentRoom?.cover.flatMap(URL.init(string:)), active: !model.rooms.isEmpty, blurOn: true))
                         .frame(width: videoFrame.width, height: videoFrame.height)
                         .position(x: videoFrame.midX, y: videoFrame.midY)
                         .allowsHitTesting(false)
@@ -2995,6 +2994,7 @@ private struct DYLiveRoomPage: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.bottom, max(geo.safeAreaInsets.bottom, 12) + 28)
+                    .padding(.bottom, DYSideColumn.liveLift)
                     .overlay(alignment: .topTrailing) {
                         // 预览态这里只留铺满按钮；横屏按钮统一放到画面右侧居中，不再挤进右上角。
                         // 横屏时刘海/灵动岛这一侧的安全区非零，补上才不会被切掉。

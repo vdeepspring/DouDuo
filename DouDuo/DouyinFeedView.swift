@@ -2203,10 +2203,10 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     private var chromeMode: DDChromeMode { DDChromeMode(rawValue: chromeModeRaw) ?? .classic }
     @AppStorage(DYConceptMetrics.capsuleLeftKey) private var capsuleLeftSetting = false
     /// 设置「胶囊靠左」：概念模式的两根胶囊（按钮列 + 导航胶囊）和直播信息块换到左缘
-    private var capsuleOnLeft: Bool { capsuleLeftSetting || DYSideColumn.followsLeft }
+    private var capsuleOnLeft: Bool { DYSideColumn.onLeft(setting: capsuleLeftSetting) }
     /// 单列侧栏（自改，见 DYSideColumn）
     private var sideColumn: Bool { DYSideColumn.isOn }
-    private var navItems: Int { sideColumn ? DYSideColumn.navItems(videoVisible: tab != .live) : 5 }
+    private var navItems: Int { sideColumn ? DYSideColumn.navItems : 5 }
     /// 关注流列表与当前条留在屏幕上：切回关注页直接复用，不再每次重建、重新拉第一页。
     @StateObject private var followList = DYPagedModelHolder()
     @State private var followCurrentID: String?
@@ -2304,12 +2304,13 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
         .overlay {
             if sideColumn, !(tab == .live && (live.clean || live.entered)), !commentChromeHidden, authorFullTarget == nil,
                !DYImmersiveState.shared.on || DYPlaybackVisibility.shared.paused {
-                DYSideColumnTabs(tab: tab, onTab: { tapChannel($0, switchTab: selectTab) }, onSearch: { openSearch() })
-                    .padding(.top, hingeClosed ? 12 : 4)
+                DYSideColumnTabs(tab: tab, onTab: { tapChannel($0, switchTab: selectTab) }, onSearch: { openSearch() },
+                                 onMore: tab == .live ? { DYSideColumn.shared.openMore() } : nil)
+                    .padding(.top, DYSideColumn.tabsBesideClock(width: feedHost.width) ? 24 : hingeClosed ? 12 : 4)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .padding(capsuleOnLeft ? .leading : .trailing,
                              hingeClosed && feedHost.height > feedHost.width ? DYSideColumn.width : 0)
-                    .ignoresSafeArea(.container, edges: .horizontal)
+                    .ignoresSafeArea(.container, edges: DYSideColumn.tabsBesideClock(width: feedHost.width) ? [.horizontal, .top] : .horizontal)
             }
         }
         .overlayPreferenceValue(DYFeedRailPreference.self) { entries in
@@ -2381,8 +2382,77 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
         // 主视图不挂 NavigationStack / toolbar，避免 Duo 系统侧栏再渲染一个重复的返回按钮。
     }
 
+    /// 单列侧栏：首页 / 信息 / 我的 放进系统标签栏，滑块、拖动、图标变形都由系统做；切页只换内容，栏不动。
+    /// 选中哪格沿用 showMessages + messagesStartOnMine，原有的停播、未读、横幅逻辑照旧生效
+    @ViewBuilder private var tabbedChrome: some View {
+        if sideColumn, #available(iOS 27.1, *) {
+            TabView(selection: columnTab) {
+                Tab(value: DYMainTab.home) {
+                    chrome
+                        .tint(nil)
+                        .toolbarVisibility(hidesSystemBar ? .hidden : .visible, for: .tabBar)
+                        .toolbarColorScheme(.dark, for: .tabBar)
+                } label: { columnLabel("首页", "dy.home", .home) }
+                Tab(value: DYMainTab.messages) {
+                    DYMessagesScreen(bridge: bridge,
+                                     conceptNav: { _, _, _ in AnyView(columnPanel(mine: false)) },
+                                     onWeb: { u in
+                        showMessages = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { web = DYWebTarget(url: u) }
+                    })
+                    .tint(nil)
+                } label: { columnLabel("信息", "dy.message", .messages) }
+                .badge(noticeUnread)
+                Tab(value: DYMainTab.mine) {
+                    DYMineScreen(bridge: bridge,
+                                 onLogin: { reloadAfterLogin() },
+                                 onAuthor: { a in showMessages = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { authorTarget = a.author } },
+                                 embedded: true)
+                        .environment(\.dyMineVisible, showMessages && messagesStartOnMine)
+                        .tint(nil)
+                        .overlay { columnPanel(mine: true).ignoresSafeArea() }
+                } label: { columnLabel("我的", "dy.person", .mine) }
+            }
+            // 选中图标用黑 / 白，不用系统蓝；页面内容里再还原
+            .tint(Color.primary)
+        } else {
+            chrome
+        }
+    }
+    /// 信息 / 我的页的「更多」按钮和面板
+    @available(iOS 27.1, *)
+    private func columnPanel(mine: Bool) -> some View {
+        ZStack {
+            DYSideColumnMoreButton(onLeft: capsuleOnLeft)
+            DYConceptNavCapsule(channel: nil, mineSelected: mine, messagesSelected: !mine, unread: noticeUnread, immersive: false,
+                                onChannel: { _ in }, onMessages: {}, onMine: {}, onImmersive: {},
+                                moreItems: conceptRailMoreItems.filter {
+                                    !["douyin.concept.immersive", "douyin.dislike", "douyin.concept.follow", "douyin.concept.search"].contains($0.id)
+                                },
+                                onLeft: capsuleOnLeft, panelOnly: true, panelTop: true,
+                                panelActive: showMessages && messagesStartOnMine == mine)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: capsuleOnLeft ? .topLeading : .topTrailing)
+                .modifier(DYStatusColumnAlign(enabled: alignsConceptToStatusColumn, tag: "panel", onLeft: capsuleOnLeft))
+        }
+    }
+    /// 自己画的图标：当前页实心，其余描边
+    private func columnLabel(_ title: String, _ icon: String, _ t: DYMainTab) -> some View {
+        Label(title, image: columnTab.wrappedValue == t ? icon + ".fill" : icon)
+    }
+    private var columnTab: Binding<DYMainTab> {
+        Binding(get: { !showMessages ? .home : messagesStartOnMine ? .mine : .messages }, set: { t in
+            messagesStartOnMine = t == .mine
+            showMessages = t != .home
+        })
+    }
+    /// 系统标签栏让位：评论 / 作者整页 / 直播间 / 沉浸 / 外屏横放看视频
+    private var hidesSystemBar: Bool {
+        commentChromeHidden || authorFullTarget != nil || (tab == .live && (live.clean || live.entered))
+            || (DYImmersiveState.shared.on && tab != .live) || hidesConceptNavForLandscape
+    }
+
     private var loadedFeed: some View {
-        chrome.background(DouyinBridgeHost(bridge: bridge).frame(width: 1, height: 1).allowsHitTesting(false))
+        tabbedChrome.background(DouyinBridgeHost(bridge: bridge).frame(width: 1, height: 1).allowsHitTesting(false))
         .modifier(DYFeedLifecycle(host: self, feed: feed, live: live, handoffID: handoffID, settingsCoverID: settingsCoverID,
                                   onLaunch: { Task { myUser = try? await bridge.selfProfile() } },
                                   debugOpen: debugOpen))
@@ -2447,7 +2517,8 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
         .sheet(isPresented: $showAppLogin, onDismiss: { reloadAfterLogin() }) { DYAppLoginScreen() }
         // 不在 onDismiss 里复位 messagesStartOnMine：关掉信息页马上点「我的」时，上一次的 onDismiss 晚于新的打开才到，
         // 会把刚设好的 true 改回 false，结果进了信息页。每个入口打开时自己设好这个值。
-        .fullScreenCover(isPresented: $showMessages, onDismiss: { DDPlayback.shared.releaseCover() }) {
+        .fullScreenCover(isPresented: Binding(get: { showMessages && !sideColumn }, set: { showMessages = $0 }),
+                         onDismiss: { DDPlayback.shared.releaseCover() }) {
             // 信息 + 我的融合：点右侧栏「我的」在信息页里原地切换，返回键回到信息（不再跳到另一个全屏页）
             DYMessagesScreen(bridge: bridge, onClose: { showMessages = false },
                              mineContent: AnyView(DYMineScreen(bridge: bridge,
@@ -2491,6 +2562,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                 }
             } else {
                 messagesCovering = false
+                if sideColumn { DDPlayback.shared.releaseCover() }   // 系统标签栏切页没有 onDismiss
                 Task { await refreshNoticeUnread() }
             }
         }
@@ -2994,7 +3066,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             .padding(capsuleOnLeft ? .leading : .trailing,
                      DYConceptMetrics.edge - (DYRailCapsule.columnWidth - DYConceptMetrics.width) / 2)
             .padding(.bottom, navHidden ? max(12, (h - layout.height) / 2)
-                                        : DYConceptMetrics.centeredRailBottom(screenHeight: h, railHeight: layout.height, items: navItems))
+                                        : DYSideColumn.railBottom(DYConceptMetrics.centeredRailBottom(screenHeight: h, railHeight: layout.height, items: navItems)))
             .frame(maxWidth: .infinity, maxHeight: .infinity,
                    alignment: capsuleOnLeft ? .bottomLeading : .bottomTrailing)
             .animation(.easeOut(duration: 0.2), value: layout)
@@ -3045,7 +3117,8 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                                 onMine: { openMineFromMenu() },
                                 onImmersive: { withAnimation(.easeOut(duration: 0.2)) { DYImmersiveState.shared.on = false } },
                                 moreItems: conceptRailMoreItems, progressRing: tab != .live && !sideColumn,
-                                onLeft: capsuleOnLeft)
+                                onLeft: capsuleOnLeft, panelOnly: sideColumn,
+                                panelTop: sideColumn && tab == .live, panelActive: !showMessages)
                 .frame(maxWidth: .infinity, maxHeight: .infinity,
                        alignment: capsuleOnLeft ? .bottomLeading : .bottomTrailing)
                 .modifier(DYStatusColumnAlign(enabled: alignsConceptToStatusColumn, tag: "nav", onLeft: capsuleOnLeft))
@@ -3125,9 +3198,9 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             DYConceptMoreItem(id: "douyin.settings", title: "设置", icon: "gearshape") { showSettings = true },
         ]
         // 「更多」里直接两格胶囊换边
-        out.insert(DYConceptMoreItem(id: "douyin.concept.capsuleLeft", title: "胶囊靠左",
+        if !sideColumn { out.insert(DYConceptMoreItem(id: "douyin.concept.capsuleLeft", title: "胶囊靠左",
                                      icon: "arrow.left.arrow.right",
-                                     isOn: capsuleLeftSetting, closes: false) { capsuleLeftSetting.toggle() }, at: 3)
+                                     isOn: capsuleLeftSetting, closes: false) { capsuleLeftSetting.toggle() }, at: 3) }
         return hidesFill ? out.filter { $0.id != DYVideoFit.moreIdentifier } : out
     }
     /// 概念简洁「更多」里的倍速：点一下换一档（1 → 1.25 → 1.5 → 2 → 0.75 → 1），弹提示
@@ -4757,7 +4830,7 @@ struct DYUpstreamVideoPage: View {
     private var chromeMode: DDChromeMode { DDChromeMode(rawValue: chromeModeRaw) ?? .classic }
     @AppStorage(DYConceptMetrics.capsuleLeftKey) private var capsuleLeftSetting = false
     /// 设置「胶囊靠左」：互动按钮列 / 导航胶囊换到左缘，文案跟着让位
-    private var capsuleOnLeft: Bool { capsuleLeftSetting || DYSideColumn.followsLeft }
+    private var capsuleOnLeft: Bool { DYSideColumn.onLeft(setting: capsuleLeftSetting) }
     /// 单列侧栏（自改，见 DYSideColumn）
     private var sideColumn: Bool { DYSideColumn.isOn }
     @Environment(\.dyHingeClosed) private var hingeClosed
@@ -4769,8 +4842,8 @@ struct DYUpstreamVideoPage: View {
     /// 单列侧栏：进度条只画在画面下面，不伸进侧栏
     private var progressInsets: EdgeInsets {
         guard sideColumn else { return EdgeInsets() }
-        return capsuleOnLeft ? EdgeInsets(top: 0, leading: DYSideColumn.width, bottom: 0, trailing: 0)
-                             : EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: DYSideColumn.width)
+        return capsuleOnLeft ? EdgeInsets(top: 0, leading: DYSideColumn.width, bottom: DYSideColumn.bottomLift, trailing: 0)
+                             : EdgeInsets(top: 0, leading: 0, bottom: DYSideColumn.bottomLift, trailing: DYSideColumn.width)
     }
     /// 单独视频页的按钮列对齐右侧时间 / 电池列：条件与首页 alignsConceptToStatusColumn 相同
     private var alignsToStatusColumn: Bool {
@@ -4898,6 +4971,7 @@ struct DYUpstreamVideoPage: View {
                     // 简洁/极简没有底部进度条（进度画在入口外圈），底部不用再给它留 36pt（issue #4）
                     .padding(.bottom, chromeMode.bottomActions ? DYTikTokBar.bottom(insets.bottom)
                                                                : max(insets.bottom, 18) + (item.images.isEmpty ? (sideColumn ? 32 : 8) : 24))
+                    .padding(.bottom, DYSideColumn.bottomLift)
                 }
                 // 长按加速时淡出按钮和信息，画面干净；不禁用点击区，手指按在按钮上也能继续加速。
                 .opacity(boost.boosting ? 0 : 1)
@@ -5156,7 +5230,7 @@ struct DYUpstreamVideoPage: View {
             .environment(\.dyConceptRailLayout, layout)
             .padding(capsuleOnLeft ? .leading : .trailing,
                      DYConceptMetrics.edge - (DYRailCapsule.columnWidth - DYConceptMetrics.width) / 2)
-            .padding(.bottom, DYConceptMetrics.centeredRailBottom(screenHeight: h, railHeight: layout.height, items: sideColumn ? 3 : 5))
+            .padding(.bottom, DYSideColumn.railBottom(DYConceptMetrics.centeredRailBottom(screenHeight: h, railHeight: layout.height, items: sideColumn ? 3 : 5)))
             .frame(maxWidth: .infinity, maxHeight: .infinity,
                    alignment: capsuleOnLeft ? .bottomLeading : .bottomTrailing)
             .animation(.easeOut(duration: 0.2), value: layout)
@@ -5242,17 +5316,17 @@ struct DYUpstreamVideoPage: View {
     private func conceptColumn(_ fg: Color) -> some View {
         let l = conceptRailLayout
         return VStack(spacing: l.spacing) {
-            DYConceptRailButton(icon: DYSideColumn.icon("heart", on: liked), text: DYFormat.count(item.stats.digg + (liked ? 1 : 0)),
+            DYConceptRailButton(icon: DYSideColumn.icon("heart", "heart", on: liked), text: DYFormat.count(item.stats.digg + (liked ? 1 : 0)),
                                 tint: liked ? theme.status.danger.color(for: scheme) : fg, id: "douyin.like", name: "点赞",
                                 scale: l.glyph, number: l.number, blocksTap: { boost.blocksTap }, action: likeWithHUD)
-            DYConceptRailButton(icon: DYSideColumn.icon("ellipsis.bubble"), text: DYFormat.count(item.stats.comment), tint: fg,
+            DYConceptRailButton(icon: DYSideColumn.icon("ellipsis.bubble", "comment"), text: DYFormat.count(item.stats.comment), tint: fg,
                                 id: "douyin.comments", name: "评论", scale: l.glyph, number: l.number,
                                 blocksTap: { boost.blocksTap }, action: onComments)
-            DYConceptRailButton(icon: DYSideColumn.icon("star", on: collected), text: DYFormat.count(item.stats.collect + (collected ? 1 : 0)),
+            DYConceptRailButton(icon: DYSideColumn.icon("star", "star", on: collected), text: DYFormat.count(item.stats.collect + (collected ? 1 : 0)),
                                 tint: collected ? theme.status.warning.color(for: scheme) : fg, id: "douyin.collect", name: "收藏",
                                 scale: l.glyph, number: l.number, blocksTap: { boost.blocksTap }, action: collectWithHUD)
             // 分享键就是转发：从这里弹出漫画对话框（朋友 / 复制链接 / 下载 / 其他分享）
-            DYConceptRailButton(icon: DYSideColumn.icon("arrowshape.turn.up.right"), text: DYFormat.count(item.stats.share), tint: fg,
+            DYConceptRailButton(icon: DYSideColumn.icon("arrowshape.turn.up.right", "share", on: showForwardBubble), text: DYFormat.count(item.stats.share), tint: fg,
                                 id: "douyin.share", name: "转发", scale: l.glyph, number: l.number,
                                 blocksTap: { boost.blocksTap }) {
                 DYLiveModel.log("DDFORWARD share tap open=\(showForwardBubble)")
@@ -5372,7 +5446,7 @@ struct DYClassicVideoPage: View {
         !capsuleOnLeft && DYDuoMetrics.isDuoHardware && (hingeClosed ? alignOuter : alignInner)
     }
     /// 设置「胶囊靠左」：右边的互动胶囊换到左缘，文案跟着右移
-    private var capsuleOnLeft: Bool { capsuleLeftSetting }
+    private var capsuleOnLeft: Bool { DYSideColumn.onLeft(setting: capsuleLeftSetting) }
     @Environment(\.dyStacksLandscapeComments) private var stacksLandscapeComments
     @Environment(\.dyHingeClosed) private var hingeClosed
     @Environment(\.displayScale) private var displayScale

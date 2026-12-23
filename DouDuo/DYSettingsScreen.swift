@@ -72,11 +72,12 @@ struct DYSettingsScreen: View {
                         .labelsHidden()
                         .accessibilityIdentifier("settings.chrome")
                     }
-                    DDSettingRow(icon: "arrow.left.arrow.right", tint: DDSettingTint.gray, title: "胶囊靠左",
+                    // 单列侧栏跟系统标签栏同侧，左右由系统决定
+                    if !DYSideColumn.isOn { DDSettingRow(icon: "arrow.left.arrow.right", tint: DDSettingTint.gray, title: "胶囊靠左",
                                  subtitle: capsuleLeft ? "按钮列和导航胶囊贴在屏幕左缘" : "按钮列和导航胶囊贴在屏幕右缘") {
                         Toggle("胶囊靠左", isOn: $capsuleLeft).labelsHidden().tint(Color(uiColor: .systemGreen))
                             .accessibilityIdentifier("settings.capsuleLeft")
-                    }
+                    } }
                 } header: { Text("界面") } footer: {
                     if !DDChromeMode.isConceptRail(chromeMode) {
                         Text("界面模式选「概念」或「TikTok 概念版」后，这里会出现胶囊大小、颜色和图标设置。")
@@ -100,14 +101,14 @@ struct DYSettingsScreen: View {
                             }
                         }
                         DYCapsuleSizeRow()
-                        NavigationLink {
+                        // 单列侧栏的导航是系统标签栏，颜色由系统决定
+                        if !DYSideColumn.isOn { NavigationLink {
                             DYNavTintScreen()
                         } label: {
                             DDSettingRow(icon: "paintpalette", tint: DDSettingTint.gray, title: "导航胶囊颜色",
-                                         subtitle: (DYNavTint(rawValue: navTint) ?? .black).title
-                                            + (DYSideColumn.isOn ? "；看视频时固定透明" : "")) { EmptyView() }
+                                         subtitle: (DYNavTint(rawValue: navTint) ?? .black).title) { EmptyView() }
                         }
-                        .accessibilityIdentifier("settings.navTint")
+                        .accessibilityIdentifier("settings.navTint") }
                         // 单列侧栏的导航固定三格，并且总是对齐时间那一列：这几项用不上，收起
                         if !DYSideColumn.isOn { NavigationLink {
                             DYConceptNavSlotsScreen()

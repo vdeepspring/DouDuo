@@ -11,14 +11,18 @@ def check(ok, msg):
     if not ok: fails.append(msg)
 
 check("DDChromeMode.conceptRail.rawValue" in col and "DYDuoMetrics.isDuoHardware" in col, "只在 Duo 的概念模式生效")
-check("videoVisible ? 3 : 4" in col and "44 : 36" in chrome, "看视频时三格，每格 44pt")
+check("static let navItems = 3" in col and "TabView(selection: columnTab)" in feed, "三格导航是系统标签栏")
+check("get: { showMessages && !sideColumn }" in feed and "if sideColumn { DDPlayback.shared.releaseCover() }" in feed, "信息 / 我的同级切换，不再整页弹出；切回来解除停播")
+check("seam: true" not in (R / "ShortVideoPlayer.swift").read_text() and "seamWidth" not in col, "过渡只画在画面外面，不盖视频")
+icons = R / "Assets.xcassets/ColumnIcons"
+check(all((icons / f"dy.{n}{s}.imageset/dy.{n}{s}.svg").exists() for n in ("home", "message", "person", "heart", "comment", "star", "share", "people", "eye") for s in ("", ".fill")), "自绘图标描边 / 实心两态齐全")
 check("onContextMenu: sideColumn && onBack == nil" in feed, "没有「更多」键时长按画面中间打开")
 check("if hingeClosed && sideColumn { return DYImmersiveState.shared.on }" in feed, "外屏时间 / 信号不藏，沉浸除外")
 check("|| commentRailSettle }" in feed, "评论打开时整列收起")
 
-check(".glassEffect(.clear.interactive(), in: .capsule)" in col and chrome.count("DYSideColumnGlass()") == 2, "两根胶囊同一种高透明玻璃")
-check("0.35 * min(1, max(0, (luma - 0.2) / 0.35))" in col, "亮画面才在胶囊背后垫暗，最多 35%")
-check('DYSideColumn.icon("heart", on: liked)' in feed and 'DYSideColumn.icon("star", on: collected)' in feed, "图标描边，点过才实心")
+check(".glassEffect(.regular.interactive(), in: .capsule)" in col and chrome.count("DYSideColumnGlass()") == 1, "按钮列跟系统标签栏同一种玻璃")
+check(feed.count("DYSideColumn.railBottom(") == 2 and "tabsBesideClock(width: feedHost.width) ? 24" in feed, "内屏竖拿：按钮列在右下角，频道跟时间同一行")
+check('DYSideColumn.icon("heart", "heart", on: liked)' in feed and 'DYSideColumn.icon("star", "star", on: collected)' in feed, "图标描边，点过才实心")
 check("hingeClosed && feedHost.height > feedHost.width ? DYSideColumn.width : 0" in feed, "顶部频道按画面宽度居中")
 
 i = col.index("nonisolated static func placement")

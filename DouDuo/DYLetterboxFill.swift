@@ -16,10 +16,8 @@ final class DYCoverArt {
     let blurred: CGImage
     /// 单列侧栏用的亮版：玻璃胶囊压在它上面，太暗就没有东西可折射
     let bright: CGImage
-    /// 封面右侧三分之一的平均亮度 0…1（决定胶囊背后要不要垫暗）
-    let edgeLuma: Double
-    init(blurred: CGImage, bright: CGImage, edgeLuma: Double) {
-        self.blurred = blurred; self.bright = bright; self.edgeLuma = edgeLuma
+    init(blurred: CGImage, bright: CGImage) {
+        self.blurred = blurred; self.bright = bright
     }
 
     private static let cache: NSCache<NSURL, DYCoverArt> = { let c = NSCache<NSURL, DYCoverArt>(); c.countLimit = 120; return c }()
@@ -52,14 +50,7 @@ final class DYCoverArt {
                 "inputBVector": CIVector(x: 0, y: 0, z: b, w: 0)])
         let blurred = ci.createCGImage(out, from: ext)
         guard let blurred, let bright = ci.createCGImage(soft, from: ext) else { return nil }
-        // 右侧三分之一缩成 1 个像素取平均色
-        let strip = CGRect(x: ext.minX + ext.width * 2 / 3, y: ext.minY, width: ext.width / 3, height: ext.height)
-        let avg = soft.cropped(to: strip).applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: strip)])
-        var px = [UInt8](repeating: 0, count: 4)
-        ci.render(avg, toBitmap: &px, rowBytes: 4, bounds: CGRect(x: avg.extent.minX, y: avg.extent.minY, width: 1, height: 1),
-                  format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
-        let luma = (0.2126 * Double(px[0]) + 0.7152 * Double(px[1]) + 0.0722 * Double(px[2])) / 255
-        return DYCoverArt(blurred: blurred, bright: bright, edgeLuma: luma)
+        return DYCoverArt(blurred: blurred, bright: bright)
     }
 }
 

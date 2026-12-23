@@ -706,7 +706,7 @@ struct DYMessagesScreen: View {
     @AppStorage(DDChromeMode.key) private var chromeModeRaw = DDChromeMode.classic.rawValue
     @AppStorage(DYConceptMetrics.capsuleLeftKey) private var capsuleLeftSetting = false
     /// 设置「胶囊靠左」：信息 / 我的页的胶囊和内容留白跟着换边（TikTok 概念版不参与）
-    private var conceptCapsuleLeft: Bool { capsuleLeftSetting && chromeModeRaw == DDChromeMode.conceptRail.rawValue }
+    private var conceptCapsuleLeft: Bool { DYSideColumn.onLeft(setting: capsuleLeftSetting) && chromeModeRaw == DDChromeMode.conceptRail.rawValue }
     /// 设置「胶囊靠左」：简洁 / 极简的侧栏换到左边（概念模式另走 conceptCapsuleLeft）
     private var simpleCapsuleLeft: Bool {
         capsuleLeftSetting && (chromeModeRaw == DDChromeMode.rail.rawValue || chromeModeRaw == DDChromeMode.minimal.rawValue)
@@ -1183,7 +1183,8 @@ struct DYMessagesScreen: View {
                                 .onAppear { mineMounted = true }
                         }
                         messageRail
-                            .padding(.horizontal, outer)
+                            // 标签栏在底部时没有系统竖栏，离边距离由分类栏自己算，跟视频页同一列
+                            .padding(.horizontal, DYSideColumn.isOn && DYSideColumn.shared.barAtBottom ? 0 : outer)
                             .frame(maxWidth: .infinity, alignment: edge == .leading ? .leading : .trailing)
                             .ignoresSafeArea(edges: .horizontal)
                     }
@@ -1396,11 +1397,14 @@ struct DYMessagesScreen: View {
                 }
                 .padding(conceptCapsuleLeft ? .leading : .trailing,
                          DYConceptMetrics.edge - (DYRailCapsule.columnWidth - DYConceptMetrics.width) / 2)
-                .padding(.bottom, DYConceptMetrics.centeredRailBottom(screenHeight: h, railHeight: railHeight))
+                .padding(.bottom, DYSideColumn.railBottom(DYConceptMetrics.centeredRailBottom(screenHeight: h, railHeight: railHeight, items: DYSideColumn.isOn ? DYSideColumn.navItems : 5)))
                 .frame(maxWidth: .infinity, maxHeight: .infinity,
                        alignment: conceptCapsuleLeft ? .bottomLeading : .bottomTrailing)
                 .themeShadow(.mediaLabel)
-                if keyboardFrame == nil, let conceptNav {
+                // 单列侧栏：分类胶囊跟系统标签栏在同一列
+                .modifier(DYStatusColumnAlign(enabled: DYSideColumn.isOn && conceptCapsuleLeft == DYSideColumn.followsLeft,
+                                              tag: "messages", onLeft: conceptCapsuleLeft))
+                if keyboardFrame == nil, !(DYSideColumn.isOn && navigation.hasDetail), let conceptNav {
                     conceptNav(showingMine, liveEntryBadge) { mine in
                         withAnimation(.easeOut(duration: 0.18)) { showingMine = mine }
                     }
@@ -2614,6 +2618,13 @@ struct DYMessagesScreen: View {
         .accessibilityValue(badge > 0 ? "\(badge) 条未读" : "")
     }
 
+    private static var contactFriends: [DYFriend] {
+        DYPeopleCache.shared.contacts
+            .filter { $0.kind == 1 && !($0.secUid ?? "").isEmpty }
+            .prefix(20)
+            .map { DYFriend(name: $0.name, avatar: $0.avatar, secUid: $0.secUid ?? "") }
+    }
+
     private func loadRoot() async {
         guard !loading else { return }
         loading = true
@@ -2625,6 +2636,8 @@ struct DYMessagesScreen: View {
         // 先还原本地数据，不清空列表、不挡着等网络；随后只合并增量。
         counts = cache.snapshot.counts
         friends = DYPeopleCache.shared.hasFriendsSnapshot ? DYPeopleCache.shared.friends : cache.snapshot.friends
+        // 没有朋友快照时先拿最近联系人顶上：晚到再插进来，整张列表会往下跳一截
+        if friends.isEmpty { friends = Self.contactFriends }
         if conversations != cache.snapshot.conversations {
             conversations = cache.snapshot.conversations.sorted(by: DYConversationRow.byTimeDesc)
         }
@@ -2658,11 +2671,7 @@ struct DYMessagesScreen: View {
         }
         if friends.isEmpty {
             // familiar/atlist 有时整份空返回（换号后实测一直 0）：先用分享面板的最近联系人顶上，不落盘成朋友快照
-            let fallback = DYPeopleCache.shared.contacts
-                .filter { $0.kind == 1 && !($0.secUid ?? "").isEmpty }
-                .prefix(20)
-                .map { DYFriend(name: $0.name, avatar: $0.avatar, secUid: $0.secUid ?? "") }
-            if !fallback.isEmpty { friends = Array(fallback) }
+            friends = Self.contactFriends
             DYLiveModel.log("DDMSGFRIENDS atlist=empty fallbackContacts=\(friends.count)")
         }
         cache.save()

@@ -19,6 +19,18 @@ final class DYSideColumn {
     var closed = false
     /// 系统竖栏（摄像头 / 时间那一侧）在左边：外屏横放时可能出现，由根视图写入
     var systemEdgeLeft = false
+    /// 系统把标签栏横放在底部（内屏竖着拿），由根视图写入
+    var barAtBottom = false
+    /// 标签栏在底部时，文案和进度条往上让这么多，不被栏压住
+    nonisolated static var bottomLift: CGFloat { MainActor.assumeIsolated { isOn && shared.barAtBottom ? 32 : 0 } }
+    /// 直播卡没有进度条，文案本来就更低，多抬一点
+    nonisolated static var liveLift: CGFloat { bottomLift > 0 ? bottomLift + 12 : 0 }
+    /// 标签栏在底部时，按钮列落到右下角：底边跟标签栏底边齐平（系统标签栏离屏幕底 20）
+    nonisolated static func railBottom(_ normal: CGFloat) -> CGFloat {
+        MainActor.assumeIsolated { isOn && shared.barAtBottom ? min(normal, 20) : normal }
+    }
+    /// 内屏竖着拿：频道跟右上角的时间同一行。分屏窄窗放不下，照旧排在时间下面
+    static func tabsBesideClock(width: CGFloat) -> Bool { isOn && shared.barAtBottom && !shared.closed && width >= 560 }
     /// 外屏横放时导航胶囊整根收起（由首页写入），「更多」面板没处挂：长按中间也回到 2 倍速
     var navHidden = false
     /// 长按视频中间 → 打开「更多」面板（面板挂在导航胶囊上，用计数通知它）
@@ -36,19 +48,20 @@ final class DYSideColumn {
     /// 控件跟着系统那一侧走：系统竖栏在左，控件也放左
     nonisolated static var followsLeft: Bool { MainActor.assumeIsolated { isOn && shared.systemEdgeLeft } }
 
+    /// 控件放不放左边：单列侧栏只跟系统标签栏同侧，设置「胶囊靠左」不参与
+    nonisolated static func onLeft(setting: Bool) -> Bool { isOn ? followsLeft : setting }
+
     /// 侧栏宽度：系统竖栏的宽度；量不到时按胶囊宽度留
     static var width: CGFloat { max(DYDuoMetrics.windowRightInset, DYConceptMetrics.trailingReserve) }
 
-    /// 当前画面右侧的亮度 0…1，由正在播的那一页写入；没有模糊底（黑边）时为 0
-    var edgeLuma: Double = 0
-    /// 玻璃胶囊背后垫的暗色：画面暗就不垫，越亮垫得越多，最多 35%（苹果给高透明玻璃的建议值）
-    nonisolated static func dim(luma: Double) -> Double { 0.35 * min(1, max(0, (luma - 0.2) / 0.35)) }
+    /// 单列侧栏用自己画的一套图标（Assets/ColumnIcons，名字以 dy. 开头）：平时描边，选中实心。
+    /// 其它模式照旧用系统图标，全实心
+    nonisolated static func icon(_ system: String, _ own: String, on: Bool = false) -> String {
+        isOn ? (on ? "dy.\(own).fill" : "dy.\(own)") : system + ".fill"
+    }
 
-    /// 单列侧栏统一用描边图标；点赞 / 收藏过才实心。其它模式照旧全实心
-    nonisolated static func icon(_ outline: String, on: Bool = false) -> String { isOn && !on ? outline : outline + ".fill" }
-
-    /// 导航胶囊格数：看视频时 首页 / 信息 / 我的；直播频道、信息页没有视频可以长按，多留一格「更多」
-    nonisolated static func navItems(videoVisible: Bool) -> Int { videoVisible ? 3 : 4 }
+    /// 系统标签栏固定三格：首页 / 信息 / 我的
+    nonisolated static let navItems = 3
 
     /// 外屏竖拿：画面完整放进侧栏左边。9:16 正好放满高度；更宽的画面等比缩到不进侧栏。
     /// 返回相对「整页居中完整画面」的缩放和水平位移。
@@ -67,6 +80,8 @@ struct DYSideColumnTabs: View {
     let tab: DYTab
     let onTab: (DYTab) -> Void
     let onSearch: () -> Void
+    /// 直播频道没有视频可以长按，搜索旁边放「更多」
+    var onMore: (() -> Void)? = nil
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
 
@@ -101,18 +116,54 @@ struct DYSideColumnTabs: View {
             .buttonStyle(.plain)
             .accessibilityLabel("搜索")
             .accessibilityIdentifier("douyin.search.top")
+            if let onMore {
+                Button(action: onMore) {
+                    Image(systemName: "ellipsis")
+                        .font(.headline)
+                        .foregroundStyle(fg.opacity(0.85))
+                        .padding(.bottom, 6)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("更多")
+                .accessibilityIdentifier("douyin.more")
+            }
         }
         .themeShadow(.mediaLabel)
         .fixedSize()
         // 画面偏白时也看得清：顶上垫一层往下淡出的暗色，铺满整屏宽，不接触摸
         .background(alignment: .top) {
-            LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .top, endPoint: .bottom)
-                .frame(width: 1400, height: 130)
-                .offset(y: -40)
+            // 往上多铺一截：内屏竖拿时频道离屏幕顶更远，不够高会露出一条切边
+            LinearGradient(stops: [.init(color: .black.opacity(0.45), location: 0), .init(color: .black.opacity(0.45), location: 0.45),
+                                   .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
+                .frame(width: 1400, height: 210)
+                .offset(y: -120)
                 .allowsHitTesting(false)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("douyin.sideColumn.tabs")
+    }
+}
+
+/// 信息 / 我的页顶上右侧的「更多」：这两页没有视频可以长按
+struct DYSideColumnMoreButton: View {
+    var onLeft = false
+    var body: some View {
+        Button { DYSideColumn.shared.openMore() } label: {
+            Image(systemName: "ellipsis")
+                .font(.headline)
+                .foregroundStyle(Color.primary)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("更多")
+        .accessibilityIdentifier("douyin.more")
+        // 内屏竖拿：右上角是时间，按钮放到下面标题那一行
+        .padding(onLeft ? .leading : .trailing, DYSideColumn.shared.barAtBottom ? 8 : DYSideColumn.width)
+        .padding(.top, DYSideColumn.shared.barAtBottom ? 90 : 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: onLeft ? .topLeading : .topTrailing)
     }
 }
 
@@ -124,37 +175,32 @@ struct DYSystemEdgeProbe: ViewModifier {
         content.onChange(of: edge, initial: true) { _, e in
             DYLiveModel.log("DDCOLUMN systemEdge=\(e.map { "\($0)" } ?? "nil")")
             DYSideColumn.shared.systemEdgeLeft = e == .leading
+            DYSideColumn.shared.barAtBottom = e == nil
             DYWindowInsets.shared.refresh()
         }
     }
 }
 
-/// 两根胶囊共用的底：同一种高透明玻璃，背后按画面亮度局部垫暗
+/// 按钮列的底：跟系统标签栏同一种标准玻璃，明暗由系统按背后画面调，两根看起来才是一套
 struct DYSideColumnGlass: ViewModifier {
     func body(content: Content) -> some View {
-        let dim = DYSideColumn.dim(luma: DYSideColumn.shared.edgeLuma)
         content
-            .glassEffect(.clear.interactive(), in: .capsule)
-            .background(Capsule().fill(Color.black.opacity(dim)))
+            .glassEffect(.regular.interactive(), in: .capsule)
             .environment(\.colorScheme, .dark)
-            .animation(.easeOut(duration: 0.25), value: dim)
     }
 }
 
-/// 单列侧栏的画面底和软边。竖视频：封面模糊图跟画面同位置同大小，两侧接镜像，接缝处颜色连续；
-/// 再在画面边缘叠一条渐隐，看不出一刀切的硬边。横视频上下留边：封面模糊铺满。
+/// 单列侧栏的画面底。竖视频：封面模糊图跟画面同位置同大小，两侧接镜像，从画面边缘往外颜色连续；
+/// 只画在画面外面，不盖视频。横视频上下留边：封面模糊铺满。
 /// 封面只处理一次（DYCoverArt 缓存），播放中不取帧。
 struct DYSideColumnBackdrop: View {
     let url: URL?
     let videoAspect: Double
-    /// true = 只画盖在画面边缘的渐隐；false = 画面下面的底
-    var seam = false
     @Environment(\.dyHingeClosed) private var closed
     @State private var art: DYCoverArt?
-    static let seamWidth: CGFloat = 26
 
-    init(url: URL?, videoAspect: Double, seam: Bool = false) {
-        self.url = url; self.videoAspect = videoAspect; self.seam = seam
+    init(url: URL?, videoAspect: Double) {
+        self.url = url; self.videoAspect = videoAspect
         _art = State(initialValue: DYCoverArt.cached(url))
     }
 
@@ -164,24 +210,13 @@ struct DYSideColumnBackdrop: View {
                 let rect = Self.videoRect(g.size, aspect: videoAspect, closed: closed)
                 let tall = videoAspect > 0 && rect.height >= g.size.height - 1 && rect.width < g.size.width - 1
                 if tall {
-                    if seam {
-                        tile(cg, rect.size).mask {
-                            HStack(spacing: 0) {
-                                if rect.minX > 1 { fade(.trailing) }
-                                Spacer(minLength: 0)
-                                if rect.maxX < g.size.width - 1 { fade(.leading) }
-                            }
-                        }
-                        .position(x: rect.midX, y: g.size.height / 2)
-                    } else {
-                        ZStack {
-                            tile(cg, rect.size).position(x: rect.midX, y: rect.midY)
-                            tile(cg, rect.size).scaleEffect(x: -1).position(x: rect.midX + rect.width, y: rect.midY)
-                            tile(cg, rect.size).scaleEffect(x: -1).position(x: rect.midX - rect.width, y: rect.midY)
-                        }
-                        .frame(width: g.size.width, height: g.size.height).clipped()
+                    ZStack {
+                        tile(cg, rect.size).position(x: rect.midX, y: rect.midY)
+                        tile(cg, rect.size).scaleEffect(x: -1).position(x: rect.midX + rect.width, y: rect.midY)
+                        tile(cg, rect.size).scaleEffect(x: -1).position(x: rect.midX - rect.width, y: rect.midY)
                     }
-                } else if !seam {
+                    .frame(width: g.size.width, height: g.size.height).clipped()
+                } else {
                     tile(cg, g.size)
                 }
             }
@@ -194,12 +229,6 @@ struct DYSideColumnBackdrop: View {
         }
     }
 
-    /// 渐隐条：clearSide 那一头完全透明（朝画面里面），另一头完全盖住
-    private func fade(_ clearSide: HorizontalEdge) -> some View {
-        LinearGradient(colors: [.clear, .black], startPoint: clearSide == .leading ? .leading : .trailing,
-                       endPoint: clearSide == .leading ? .trailing : .leading)
-            .frame(width: Self.seamWidth)
-    }
     private func tile(_ cg: CGImage, _ size: CGSize) -> some View {
         Image(decorative: cg, scale: 1).resizable().interpolation(.high).scaledToFill()
             .frame(width: size.width, height: size.height).clipped()
@@ -212,19 +241,5 @@ struct DYSideColumnBackdrop: View {
         let place = closed ? DYSideColumn.placement(viewport: size, videoAspect: aspect, column: DYSideColumn.width) : (scale: 1, x: 0)
         let s = CGSize(width: w * place.scale, height: h * place.scale)
         return CGRect(x: size.width / 2 + place.x - s.width / 2, y: (size.height - s.height) / 2, width: s.width, height: s.height)
-    }
-}
-
-/// 正在播的那一页把画面亮度报给侧栏
-struct DYSideColumnLuma: ViewModifier {
-    let url: URL?
-    let active: Bool
-    let blurOn: Bool
-    func body(content: Content) -> some View {
-        content.task(id: "\(url?.absoluteString ?? "")|\(active)|\(blurOn)|\(DYSideColumn.isOn)") {
-            guard active, DYSideColumn.isOn else { return }
-            let luma = blurOn ? await DYCoverArt.load(url)?.edgeLuma ?? 0 : 0
-            if !Task.isCancelled { DYSideColumn.shared.edgeLuma = luma }
-        }
     }
 }

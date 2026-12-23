@@ -64,7 +64,7 @@ struct DYFeedLivePage: View {
     @AppStorage(DDChromeMode.key) private var chromeModeRaw = DDChromeMode.classic.rawValue
     @AppStorage(DYConceptMetrics.capsuleLeftKey) private var capsuleLeftSetting = false
     /// 胶囊靠左：直播间的信息块给左边的胶囊让位
-    private var conceptCapsuleLeft: Bool { capsuleLeftSetting || DYSideColumn.followsLeft }
+    private var conceptCapsuleLeft: Bool { DYSideColumn.onLeft(setting: capsuleLeftSetting) }
     /// 概念简洁：转发键位置（全局坐标）和对话框开关
     @State private var shareAnchor: CGRect = .zero
     @State private var shareOpen = false
@@ -89,7 +89,6 @@ struct DYFeedLivePage: View {
             // 黑边填充：画面没铺满（横屏直播 / 竖屏直播在折叠屏外屏）时用直播封面模糊铺底，只处理一次、不截画面
             if letterboxBlur {
                 DYCoverBackdrop(url: live.cover.flatMap(URL.init(string:)))
-                    .modifier(DYSideColumnLuma(url: live.cover.flatMap(URL.init(string:)), active: isCurrent, blurOn: true))
                     .allowsHitTesting(false)
                     .accessibilityIdentifier("douyin.feed.live.letterbox.cover")
             }
@@ -140,6 +139,7 @@ struct DYFeedLivePage: View {
                 .accessibilityHidden(immersed)
             }
             .padding(.bottom, tiktokBar ? DYTikTokBar.bottom(insets.bottom) : max(insets.bottom, 12) + 28)
+            .padding(.bottom, DYSideColumn.liveLift)
             // 侧栏模式由根视图的侧栏放退出键（railEntry），这里只管没有侧栏的界面：
             // 按视频页按钮列的同一套定位放，退出键落在视频页「更多」的位置
             if menuImmersive, rootRailTab == nil {
@@ -157,6 +157,7 @@ struct DYFeedLivePage: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, max(insets.bottom, 18) + 36)
+                .padding(.bottom, DYSideColumn.liveLift)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }
         }
@@ -615,13 +616,13 @@ struct DYConceptLiveColumn: View {
     @Environment(\.dyConceptRailLayout) private var l
     var body: some View {
         VStack(spacing: l.spacing) {
-            DYConceptRailButton(icon: DYSideColumn.icon("heart"), text: likes, tint: tint, id: "douyin.like", name: "本场点赞",
+            DYConceptRailButton(icon: DYSideColumn.icon("heart", "heart"), text: likes, tint: tint, id: "douyin.like", name: "本场点赞",
                                 scale: l.glyph, number: l.number, action: enter)
-            DYConceptRailButton(icon: DYSideColumn.icon("person.2"), text: viewers, tint: tint, id: "douyin.comments", name: "在看人数",
+            DYConceptRailButton(icon: DYSideColumn.icon("person.2", "people"), text: viewers, tint: tint, id: "douyin.comments", name: "在看人数",
                                 scale: l.glyph, number: l.number, iconScale: 122.0 / 159.0, action: enter)
-            DYConceptRailButton(icon: DYSideColumn.icon("eye"), text: total, tint: tint, id: "douyin.collect", name: "本场看过",
+            DYConceptRailButton(icon: DYSideColumn.icon("eye", "eye"), text: total, tint: tint, id: "douyin.collect", name: "本场看过",
                                 scale: l.glyph, number: l.number, iconScale: 122.0 / 153.0, action: enter)
-            DYConceptRailButton(icon: DYSideColumn.icon("arrowshape.turn.up.right"), text: "转发", tint: tint, id: "douyin.feed.live.share",
+            DYConceptRailButton(icon: DYSideColumn.icon("arrowshape.turn.up.right", "share"), text: "转发", tint: tint, id: "douyin.feed.live.share",
                                 name: "转发直播间", scale: l.glyph, number: l.number, action: share)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { anchor($0) }
         }

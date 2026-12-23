@@ -55,8 +55,8 @@ class StorageScanTests(unittest.TestCase):
                 ("data/Library/Caches/ImageCache/image", 16_384),
                 ("data/Documents/ddlog.txt", 8_192),
                 ("data/Library/Application Support/dd-offline-videos/movie/video.mp4", 16_384),
-                ("data/Library/Caches/me.rrmm.douduo/dd-url-cache/entry", 24_576),
-                ("data/Library/Caches/me.rrmm.douduo/com.apple.metal/file", 4096),
+                ("data/Library/Caches/io.github.vdeepspring.douduoduo/dd-url-cache/entry", 24_576),
+                ("data/Library/Caches/io.github.vdeepspring.douduoduo/com.apple.metal/file", 4096),
                 ("data/SystemData/private", 131_072),
                 ("data/Library/WebKit/inaccessible/hidden", 65_536),
             ]:

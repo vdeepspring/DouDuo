@@ -161,10 +161,6 @@ struct DouDuoApp: App {
         // 发热浮窗只留给调试：设置里没有开关，存过的开启状态每次启动清掉，只认启动参数 -douduo_heat_hud_v1 YES
         UserDefaults.standard.removeObject(forKey: DDHeatMonitor.key)
         DispatchQueue.main.async { DYDebugSeed.applyIfPresent() }
-        // 关于页「去关注」：在抖多自己的作者页里打开，不跳抖音官方 App
-        ODDouyinAccount.openInApp = { DYClipboardLinkWatcher.shared.openUser(sec: $0) }
-        // 通知里的抖音视频 / 主页链接也在抖多里打开
-        ODNoticeStore.openInApp = { DYClipboardLinkWatcher.shared.openLink($0) }
         // 信息里的图片/封面都走网页：默认的 URLCache 又小又是内存为主，进聊天每次都要重新下载。
         // 放大到 128MB 磁盘（跨启动复用）：聊天图够用，再大只是堆着占空间。
         URLCache.shared = URLCache(memoryCapacity: 32 << 20,
@@ -234,17 +230,9 @@ struct DouDuoApp: App {
             #endif
             .modifier(DYHingeStateRoot())
             .modifier(DYCollectPromptHost(owner: .feed))
-            // 统一通知：新通知打开 App 弹一次
-            .modifier(ODNoticeHost())
             .task(id: scenePhase) {
                 if scenePhase == .active { await DYOfflineDownloads.shared.refreshRetention() }
                 if scenePhase == .background { await DYCacheLimit.trimOnBackground() }
-            }
-            // 我的反馈：回到前台拉一次处理进度（有进行中的反馈才请求）
-            .task(id: scenePhase) {
-                guard scenePhase == .active else { return }
-                try? await Task.sleep(for: .seconds(8))
-                await FCFeedbackStore.shared.refresh()
             }
             // 冷启动补做续火花：SwiftUI 的 scenePhase 初值就是 .active 时不会触发 onChange，
             // 只挂 onChange 等于没有「启动补发」——2.2.0 真机就是不发的这个现象。bootstrap 内部只跑一次。

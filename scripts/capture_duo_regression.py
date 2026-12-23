@@ -38,9 +38,9 @@ def main():
 
     def audit(payload):
         container = Path(subprocess.check_output(
-            ["xcrun", "simctl", "get_app_container", args.udid, "me.rrmm.douduo", "data"], text=True).strip())
+            ["xcrun", "simctl", "get_app_container", args.udid, "io.github.vdeepspring.douduoduo", "data"], text=True).strip())
         session = json.loads((container / "Library/Application Support/feed-session.json").read_text())
-        with (container / "Library/Preferences/me.rrmm.douduo.plist").open("rb") as source:
+        with (container / "Library/Preferences/io.github.vdeepspring.douduoduo.plist").open("rb") as source:
             preferences = plistlib.load(source)
         blocked = json.loads(preferences.get("douyin_blocked_hashtags_v1") or "[]")
         normalize = lambda value: unicodedata.normalize("NFKC", value).casefold()

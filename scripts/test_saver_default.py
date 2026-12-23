@@ -13,5 +13,5 @@ st = (root / "DYSettingsScreen.swift").read_text()
 for gone in ("Wi-Fi 省流量", "蜂窝数据省流量", "预缓存数量", "countKey", "边看边缓存"):
     assert gone not in st, gone
 u = (root / "UpdateChecker.swift").read_text()
-assert 'gitee' not in u.lower() and 'static let repo = "81199000/DouDuo"' in u, "更新检查源与开源仓库地址不对（Gitee 镜像已停用）"
+assert 'gitee' not in u.lower() and 'static let repo = "vdeepspring/DouDuo"' in u and "oneduo" not in u, "更新检查要指向自己的仓库"
 print("ok saver default + update source")

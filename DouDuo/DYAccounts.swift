@@ -25,7 +25,7 @@ final class DYAccountStore: ObservableObject {
 
     private static let listKey = "douduo_accounts_v1"
     private static let currentKey = "douduo_account_current_v1"
-    private static let service = "me.rrmm.douduo.accounts"
+    private static let service = "io.github.vdeepspring.douduoduo.accounts"
     /// 自动恢复的冷却时间。抖音真的把凭据作废时别反复灌旧 cookie，越试越像机器人。
     private static let autoRestoreCooldown: TimeInterval = 60 * 60
     private static var lastAutoRestore = Date.distantPast

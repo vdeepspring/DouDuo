@@ -1,5 +1,9 @@
-DouDuo
-Copyright (C) DouDuo contributors
+抖多多 (DouDuoDuo)
+A modified version of DouDuo 3.1.2 — https://github.com/81199000/DouDuo
+Original work: Copyright (C) DouDuo contributors (original author: 81199000)
+Modifications: Copyright (C) 2026 vdeepspring, made since December 2026.
+This version is not released or endorsed by the original author.
+See README.md and the commit history for what was changed.
 Licensed under the GNU General Public License v3.0 (see LICENSE).
 
 Third-party code and protocol references

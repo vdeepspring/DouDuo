@@ -96,7 +96,7 @@ struct DDReleaseNotesSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if case .update = mode {
-                        Text("新版本 \(version)（当前 \(DDUpdateChecker.currentVersion)）。打开电脑上的一键签就会自动装上新版，登录态会保留。还没装一键签的点「去一键签更新」到 oneduo.app 下载。")
+                        Text("新版本 \(version)（当前 \(DDUpdateChecker.currentVersion)）。点「去下载」打开发行版页面，下载新的安装包，签名后覆盖安装。")
                             .font(.subheadline).foregroundStyle(.secondary)
                             .padding(.bottom, 4)
                     }
@@ -124,12 +124,12 @@ struct DDReleaseNotesSheet: View {
                 }
                 if case .update = mode {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("去一键签更新") { onUpdate?(); dismiss() }.accessibilityIdentifier("whatsnew.update")
+                        Button("去下载") { onUpdate?(); dismiss() }.accessibilityIdentifier("whatsnew.update")
                     }
                 }
             }
         }
-        // 说明里的抖音链接（演示视频、主页）在抖多里直接打开，不跳官方抖音
+        // 说明里的抖音链接（演示视频、主页）在抖多多里直接打开，不跳官方抖音
         .environment(\.openURL, OpenURLAction { url in
             guard DYShareLink.target(for: url) != nil else { return .systemAction }
             dismiss()

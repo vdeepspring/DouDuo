@@ -18,8 +18,7 @@ struct DYSettingsScreen: View {
     @AppStorage(DYFeedExtras.portraitOnlyKey) private var portraitOnly = false
     @AppStorage(DYDMNotificationSettings.notifyKey) private var dmNotifications = true
     @State private var cacheBytes: Int64?
-    @State private var feedback = FCFeedbackStore.shared
-    @ObservedObject private var notices = ODNoticeStore.shared
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         NavigationStack {
@@ -81,12 +80,14 @@ struct DYSettingsScreen: View {
                 } header: { Text("储存") }
 
                 Section {
-                    NavigationLink { FCFeedbackScreen() } label: { Text("问题反馈").badge(feedback.unreadCount) }
-                        .accessibilityIdentifier("settings.feedback")
-                    NavigationLink { ODNoticesScreen(accent: .accentColor) } label: { Text("使用教程与公告").badge(notices.unread) }
-                        .accessibilityIdentifier("settings.notices")
+                    Button { openURL(DDUpdateChecker.issuesURL) } label: {
+                        LabeledContent {
+                            Image(systemName: "arrow.up.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                        } label: { Text("问题反馈").foregroundStyle(Color.primary) }
+                    }
+                    .accessibilityIdentifier("settings.feedback")
                     NavigationLink { DDAboutScreen() } label: {
-                        LabeledContent("关于抖多", value: DDUpdateChecker.currentVersion)
+                        LabeledContent("关于抖多多", value: DDUpdateChecker.currentVersion)
                     }
                     .accessibilityIdentifier("douyin.about.entry")
                 } header: { Text("帮助") }
@@ -229,7 +230,7 @@ struct DDAboutScreen: View {
                     Image("FamilyDouDuo").resizable().scaledToFill()
                         .frame(width: 72, height: 72)
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    Text("抖多").font(.title2.weight(.bold))
+                    Text("抖多多").font(.title2.weight(.bold))
                     Text("版本 \(DDAppVersion.display)")
                         .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
                         .accessibilityIdentifier("douyin.about.version")
@@ -237,19 +238,30 @@ struct DDAboutScreen: View {
                 .frame(maxWidth: .infinity).padding(.vertical, 8)
                 .listRowBackground(Color.clear)
             }
-            // 关注我们 / 我们的其他 App 等：内容从官网 oneduo.app/about/about.json 拉
-            ODAboutSections(app: "douduo")
             Section {
                 Button { showNotes = true } label: {
                     DDSettingRow(icon: "sparkles", tint: DDSettingTint.blue, title: "本版更新内容") { link }
                 }
                 .accessibilityIdentifier("douyin.about.notes")
                 Button { openURL(DDUpdateChecker.repoURL) } label: {
-                    DDSettingRow(icon: "chevron.left.forwardslash.chevron.right", tint: DDSettingTint.gray, title: "抖多开源仓库",
+                    DDSettingRow(icon: "chevron.left.forwardslash.chevron.right", tint: DDSettingTint.gray, title: "抖多多开源仓库",
                                  subtitle: DDUpdateChecker.repo) { link }
                 }
                 .accessibilityIdentifier("douyin.about")
             } header: { Text("版本") }
+            Section {
+                Button { openURL(DDUpdateChecker.upstreamURL) } label: {
+                    DDSettingRow(icon: "person.fill", tint: DDSettingTint.gray, title: "原作者 81199000",
+                                 subtitle: "抖多 DouDuo") { link }
+                }
+                .accessibilityIdentifier("douyin.about.upstream")
+                Button { openURL(DDUpdateChecker.licenseURL) } label: {
+                    DDSettingRow(icon: "doc.text.fill", tint: DDSettingTint.gray, title: "开源许可", subtitle: "GPL-3.0") { link }
+                }
+                .accessibilityIdentifier("douyin.about.license")
+            } header: { Text("出处") } footer: {
+                Text("抖多多是在抖多 DouDuo \(DDUpdateChecker.upstreamVersion) 基础上修改的版本，不是原作者发布的，也与抖音官方无关。")
+            }
         }
         .scrollContentBackground(.hidden)
         .background(Color(uiColor: .systemGroupedBackground))

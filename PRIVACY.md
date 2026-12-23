@@ -1,23 +1,17 @@
-# 抖多隐私说明 / Privacy Policy
+# 抖多多隐私说明 / Privacy Policy
 
-更新日期：2026-11-28
+更新日期：2026-12-23
 
-抖多是一个开源的第三方视频客户端，**与抖音、北京字节跳动科技有限公司没有任何关联**，仅供个人学习使用。
+抖多多是[抖多 DouDuo](https://github.com/81199000/DouDuo) 的修改版，是一个开源的第三方视频客户端，**与抖音、北京字节跳动科技有限公司没有任何关联**，仅供个人学习使用。
 
-## 平时不收集任何数据
+## 不收集任何数据
 
-- 平时抖多不收集、不上传、不出售你的任何个人信息、使用记录或设备信息。
+- 抖多多不收集、不上传、不出售你的任何个人信息、使用记录或设备信息。
 - App 内没有广告 SDK、统计 SDK 或第三方追踪。
 
-## 只有你主动提交问题时才发送
+## 问题反馈
 
-在「设置 → 问题反馈」里点「提交」时，下面这些内容会发到开发者的反馈服务（oneduo.app，内容只有开发者能看到，不公开）：
-
-- 你写的问题描述，和你选的截图 / 视频（视频超过 10MB 先在手机上压缩，压缩时去掉拍摄地点等元数据）；
-- 机型、系统版本、抖多版本（页面上已填好、可以改）；
-- 打开「附带操作日志」时：App 最近的操作和播放记录（约 1MB），其中的抖音昵称会先在手机上换成代号；不包含账号密码和登录 Cookie。不想发可以关掉这个开关。
-
-提交后手机本机会保存一个编号和查询码，用来在「我的反馈」里查看处理进度。录屏在开发者处理完后 90 天内删除。
+「设置 → 问题反馈」只会打开 GitHub 的 Issues 页面，应用不会自动上传日志、截图或设备信息。你在 GitHub 上写的内容是公开的。
 
 ## 数据去了哪里
 
@@ -38,10 +32,10 @@
 
 ## 联系
 
-问题或建议请在 GitHub 提 Issue：https://github.com/81199000/DouDuo/issues
+问题或建议请在 GitHub 提 Issue：https://github.com/vdeepspring/DouDuo/issues
 
 ---
 
-DouDuo does not collect, store or share personal data in normal use. Only when you tap Submit in Settings → Report a Problem are your description, chosen screenshots/video (location metadata removed), device model, OS and app version, and optionally a recent activity log (Douyin nicknames replaced with placeholders, no credentials) sent to the developer's private feedback service at oneduo.app. Account sign-in and all content requests go directly from your device to Douyin and are governed by Douyin's own privacy policy. Saved-to-Photos is used only when you tap Save.
+DouDuoDuo, a modified version of DouDuo, does not collect, store or share personal data. Settings → Report a Problem only opens the public GitHub Issues page; nothing is uploaded automatically. Account sign-in and all content requests go directly from your device to Douyin and are governed by Douyin's own privacy policy. Saved-to-Photos is used only when you tap Save.
 
 Domestic publication regions are displayed by default. Missing metadata for displayed works, lazily mounted neighbours and the next two recommendations is fetched directly from aweme.snssdk.com using the work ID, without login cookies or credentials. Only a bounded local region cache is retained. The service receives the normal network source IP. These work fields are not verified IP attribution or real-time location.

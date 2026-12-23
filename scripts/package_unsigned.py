@@ -24,7 +24,7 @@ def main():
         info = plistlib.load(stream)
     if info.get('DTPlatformName') != 'iphoneos':
         parser.error('Only an iPhoneOS device build can be packaged, not a simulator build.')
-    name = f"DouDuo-{info['CFBundleShortVersionString']}-build{info['CFBundleVersion']}-unsigned.ipa"
+    name = f"DouDuoDuo-{info['CFBundleShortVersionString']}-build{info['CFBundleVersion']}-unsigned.ipa"
     args.output.mkdir(parents=True, exist_ok=True)
     output = args.output.resolve() / name
     if output.exists() or output.with_suffix('.ipa.sha256').exists():
@@ -50,6 +50,14 @@ def main():
             signed = subprocess.run(['codesign', '-d', str(path)], capture_output=True).returncode == 0
             if signed:
                 subprocess.run(['codesign', '--remove-signature', str(path)], check=True)
+            if path == staged / info['CFBundleExecutable']:
+                # 调试符号里带着本机目录，发布前去掉
+                subprocess.run(['xcrun', 'strip', '-S', str(path)], check=True)
+                data = path.read_bytes()
+                for leak in (b'/Users/', b'/Volumes/'):
+                    if leak in data:
+                        at = data.index(leak)
+                        raise RuntimeError(f'Local path left in executable: {data[at:at + 80]!r}')
             assert run('xcrun', 'lipo', '-archs', str(path)) == 'arm64'
             print(f"arm64: {path.relative_to(staged)}")
         for signature in staged.rglob('_CodeSignature'):

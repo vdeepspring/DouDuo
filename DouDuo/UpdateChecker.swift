@@ -1,8 +1,6 @@
 // 启动时检查有没有新版本。
 // 读发行版页 releases/latest 的跳转，最终 URL 就是 .../releases/tag/vX.Y.Z，从中取版本号（不走 API，免限流）。
-// GitHub 仓库 81199000/DouDuo（公开）。更新统一指向自家 oneduo.app：
-// 版本号先读 dl.oneduo.app 上的软件源（Cloudflare R2，发版时同步，不限流），读不到再看 GitHub 的 releases/latest 跳转；
-// 更新方式：打开电脑上的一键签自动装新版（登录态保留）；「去一键签更新」打开 oneduo.app（没装一键签的从这里下载）。
+// 抖多多是 81199000/DouDuo 的修改版，只查自己仓库的发行版，不会提示原版的更新。
 import Foundation
 import UIKit
 
@@ -13,12 +11,17 @@ struct DDUpdate: Equatable {
 }
 
 enum DDUpdateChecker {
-    static let repo = "81199000/DouDuo"
+    static let repo = "vdeepspring/DouDuo"
+    /// 原作者的仓库（关于页注明出处）
+    static let upstreamRepo = "81199000/DouDuo"
+    /// 改自原版的哪个版本
+    static let upstreamVersion = "3.1.2"
     /// 用户点过「关闭 / 去更新」的版本，记下来就不再提示这个版本
     static let dismissedKey = "douduo_dismissed_update_v1"
-    /// 自家分发：软件源（R2）与更新页
-    static let sourceURL = URL(string: "https://dl.oneduo.app/douduo/douduo.json")!
-    static let updatePage = URL(string: "https://oneduo.app/")!
+    static var updatePage: URL { URL(string: "https://github.com/\(repo)/releases/latest")! }
+    static var issuesURL: URL { URL(string: "https://github.com/\(repo)/issues")! }
+    static var upstreamURL: URL { URL(string: "https://github.com/\(upstreamRepo)")! }
+    static var licenseURL: URL { URL(string: "https://github.com/\(repo)/blob/main/LICENSE")! }
     /// 「关于」跳转的开源仓库（GitHub，公开）
     static var repoURL: URL { URL(string: "https://github.com/\(repo)")! }
 
@@ -43,16 +46,7 @@ enum DDUpdateChecker {
         cfg.timeoutIntervalForRequest = 12
         cfg.httpShouldSetCookies = false
         let session = URLSession(configuration: cfg)
-        // 1. 自家软件源：apps[0].version 就是最新版
-        var src = URLRequest(url: sourceURL, timeoutInterval: 12)
-        src.setValue("DouDuo-iOS", forHTTPHeaderField: "User-Agent")
-        src.cachePolicy = .reloadIgnoringLocalCacheData
-        if let (data, resp) = try? await session.data(for: src),
-           (resp as? HTTPURLResponse)?.statusCode == 200,
-           let update = parseSource(data) {
-            return update
-        }
-        // 2. 兜底：GitHub 发行版 releases/latest 跳转
+        // GitHub 发行版 releases/latest 跳转
         for page in ["https://github.com/\(repo)/releases/latest"] {
             guard let url = URL(string: page) else { continue }
             var req = URLRequest(url: url, timeoutInterval: 12)
@@ -64,15 +58,6 @@ enum DDUpdateChecker {
             return update
         }
         return nil
-    }
-
-    /// 软件源 JSON（全能签格式）→ 最新版本
-    static func parseSource(_ data: Data) -> DDUpdate? {
-        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let apps = obj["apps"] as? [[String: Any]],
-              let ver = apps.first?["version"] as? String,
-              ver.first?.isNumber == true else { return nil }
-        return DDUpdate(version: ver, tag: "v" + ver)
     }
 
     /// 跟随跳转后的地址形如 /releases/tag/v1.3.1 → 版本信息；没发过 release 会停在 /releases，返回 nil

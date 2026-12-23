@@ -24,6 +24,7 @@ chat, comp, head = ((R / f).read_text() for f in ("DYNativeChatView.swift", "DYC
 check(".scrollEdgeEffectStyle(.soft, for: .vertical)" in chat, "消息滑到标题和输入框附近柔和渐隐")
 check("bubbleRow(m).padding(.leading, 20).padding(.trailing, 12)" in chat and "width: 36, height: 36" in chat and "width: 36, height: 36" in head, "标题头像和消息头像左边对齐、一样大")
 check("GlassEffectContainer(" in comp and comp.count(".glassEffect(.regular.interactive()") == 2, "输入框是系统玻璃，图片单独一颗，按下有反馈")
+check("ignoresSafeAreaEdges: [.top, .horizontal])" in screen, "标题后面只剩背景，消息不跟标题头像重叠")
 bar = screen[screen.index("private var composerBar"):][:3200]
 check(".frame(height: 36)" in bar and ".ignoresSafeArea(edges: [.bottom, .horizontal])" in bar, "输入框下面只剩背景，不透出消息")
 streak = screen[screen.index("row.streak != snapshot.streak"):][:700]

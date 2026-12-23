@@ -1659,7 +1659,7 @@ struct DYMessagesScreen: View {
                     }
                 }
             } else if let row = selectedChat {
-                DYNativeChatView(model: nativeChat, row: row, topInset: 8, bottomInset: 12,
+                DYNativeChatView(model: nativeChat, row: row, topInset: 24, bottomInset: 12,
                     onVideo: { id in openSharedVideo(id) },
                     onPhoto: { urls, i in photo = DYPhotoViewerTarget(urls: urls, start: i) },
                     onPhotoData: { img in
@@ -1670,6 +1670,16 @@ struct DYMessagesScreen: View {
                     onProfile: chatProfile(row),
                     onDelete: DYNativeSwitch.deleteMessage.on ? { m in Task { await deleteNativeMessage(m) } } : nil)
                     .task { await DYEmojiStore.shared.load(bridge: bridge) }
+                    // 标题后面只剩背景，消息在标题下沿淡出，头像不会叠在一起
+                    .overlay(alignment: .top) {
+                        VStack(spacing: 0) {
+                            Color.clear.frame(height: 1)
+                                .background(Color.ddMessageChatBackground, ignoresSafeAreaEdges: [.top, .horizontal])
+                            LinearGradient(colors: [.ddMessageChatBackground, Color.ddMessageChatBackground.opacity(0)], startPoint: .top, endPoint: .bottom)
+                                .frame(height: 24)
+                        }
+                        .allowsHitTesting(false)
+                    }
             }
         }
         .safeAreaBar(edge: .bottom) { composerBar }

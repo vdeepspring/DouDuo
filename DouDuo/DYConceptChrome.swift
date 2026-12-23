@@ -8,7 +8,7 @@ enum DYConceptMetrics {
     /// 概念简洁转发对话框的显示比例：原尺寸的 0.9
     static let forwardBubbleScale: CGFloat = 0.9
     /// 两根胶囊同宽，与简洁模式的按钮胶囊一致
-    static var width: CGFloat { (DYRailCapsule.width * DYCapsuleSize.scale).rounded() }
+    static var width: CGFloat { ((DYSideColumn.isOn ? 48 : DYRailCapsule.width) * DYCapsuleSize.scale).rounded() }
     /// 离屏幕右缘、底缘：底边要高过屏幕右下角圆弧，否则胶囊下端被圆角切掉
     static let edge: CGFloat = 6
     static let bottom: CGFloat = 34
@@ -234,7 +234,8 @@ struct DYConceptNavCapsule: View {
               selected: messagesSelected, action: onMessages)
     }
     private var mineEntry: Entry {
-        Entry(id: "mine", title: "我的", icon: mineSelected ? "person.crop.circle.fill" : "person.crop.circle",
+        Entry(id: "mine", title: "我的", icon: DYSideColumn.isOn ? (mineSelected ? "person.fill" : "person")
+                : mineSelected ? "person.crop.circle.fill" : "person.crop.circle",
               selected: mineSelected, action: onMine)
     }
     /// 再点一下「更多」收回去
@@ -402,6 +403,9 @@ struct DYConceptNavCapsule: View {
         .accessibilityIdentifier(item.id)
     }
 
+    /// 单列侧栏且背后是视频 / 直播画面：和按钮列同一种高透明玻璃。信息 / 我的页背后没有画面，仍按设置着色
+    private var clearColumn: Bool { DYSideColumn.isOn && channel != nil }
+
     private var capsule: some View {
         let list = entries
         return VStack(spacing: 0) {
@@ -410,7 +414,7 @@ struct DYConceptNavCapsule: View {
         .padding(.vertical, DYConceptMetrics.navPadding)
         .frame(width: DYConceptMetrics.width)
         // 玻璃底颜色跟设置走（默认浅黑，和上面的按钮列区分开）
-        .modifier(DYNavTintGlass())
+        .modifier(DYNavCapsuleGlass(overMedia: clearColumn))
         .environment(\.colorScheme, .dark)
         .overlay {
             if progressRing { DYConceptProgressRing().padding(-DYConceptProgressRing.outset) }
@@ -440,8 +444,8 @@ struct DYConceptNavCapsule: View {
     @ViewBuilder
     private func cell(_ e: Entry, index i: Int) -> some View {
         let glyph = Image(systemName: e.icon)
-            .font(.system(size: 19 * DYCapsuleSize.scale, weight: e.selected ? .semibold : .regular, design: .rounded))
-            .foregroundStyle(navGlyph.opacity(e.selected ? 1 : 0.62))
+            .font(.system(size: (DYSideColumn.isOn ? 21 : 19) * DYCapsuleSize.scale, weight: e.selected && !DYSideColumn.isOn ? .semibold : .regular, design: .rounded))
+            .foregroundStyle(clearColumn ? Color.white : navGlyph.opacity(e.selected ? 1 : 0.62))
             // 彩虹 / 透明底颜色不定（黄色段、浅色画面）：图标垫一层淡阴影，任何底色都看得清
             .shadow(color: Color.black.opacity(navGlyphShadow ? 0.5 : 0), radius: 1.5, y: 0.5)
             .overlay(alignment: .topTrailing) {
@@ -573,7 +577,7 @@ struct DYConceptRailLabel: View {
                 .foregroundStyle(tint)
                 .frame(width: 34 * k, height: 34 * k)
             Text(text).font(.system(size: number, weight: .medium)).monospacedDigit()
-                .foregroundStyle(theme.media.onMediaSecondary.color(for: scheme))
+                .foregroundStyle(DYSideColumn.isOn ? theme.media.onMedia.color(for: scheme) : theme.media.onMediaSecondary.color(for: scheme))
                 .lineLimit(1).minimumScaleFactor(0.7)
         }
         .frame(width: DYConceptMetrics.width, height: 50 * k, alignment: .top)
@@ -791,7 +795,8 @@ struct DYConceptRailLayout: Equatable {
     /// 满尺寸跟设置「胶囊大小」走（折叠屏展开默认放大）
     static var full: DYConceptRailLayout {
         let s = DYCapsuleSize.scale
-        return DYConceptRailLayout(glyph: 0.95 * s, spacing: 8 * s, avatar: DYConceptMetrics.avatarDiameter, number: (11 * s).rounded())
+        return DYConceptRailLayout(glyph: 0.95 * s, spacing: (DYSideColumn.isOn ? 12 : 8) * s, avatar: DYConceptMetrics.avatarDiameter,
+                                   number: ((DYSideColumn.isOn ? 12 : 11) * s).rounded())
     }
     /// 再小就点不准了：图标 60%（约 16pt 字形、30pt 行高），头像 26pt
     static let minimum = DYConceptRailLayout(glyph: 0.6, spacing: 0, avatar: 26, number: 11)
@@ -800,7 +805,7 @@ struct DYConceptRailLayout: Equatable {
     var rowHeight: CGFloat { 50 * glyph }
     /// 头像下沿给关注加号留的位置
     var avatarGap: CGFloat { max(5, 8 * avatar / DYConceptMetrics.avatarDiameter) }
-    static let verticalPadding: CGFloat = 6
+    static var verticalPadding: CGFloat { DYSideColumn.isOn ? 12 : 6 }
     /// 整列高度（与 conceptRail / conceptColumn 的 VStack 一一对应：[头像 + 加号位 + 缝] + 4 格 + 3 道缝 + 上下边距）
     var height: CGFloat {
         Self.verticalPadding * 2 + rowHeight * 4 + spacing * 3 + (showsAvatar ? avatar + avatarGap + spacing : 0)
@@ -904,11 +909,20 @@ struct DYConceptShareBubble: View {
 }
 
 
+/// 导航胶囊的底：单列侧栏压在画面上时跟按钮列同一种玻璃，其余按设置「导航胶囊颜色」
+struct DYNavCapsuleGlass: ViewModifier {
+    let overMedia: Bool
+    func body(content: Content) -> some View {
+        if overMedia { content.modifier(DYSideColumnGlass()) } else { content.modifier(DYNavTintGlass()) }
+    }
+}
+
 /// 概念模式右侧按钮列的底：开 = 玻璃胶囊；关 = 只有图标（靠阴影在亮画面上压出轮廓）
 struct DYConceptRailBackground: ViewModifier {
     @AppStorage(DYConceptMetrics.railGlassKey) private var glass = true
     func body(content: Content) -> some View {
-        if glass { content.ddMediaGlassCapsule() } else { content.themeShadow(.mediaLabel) }
+        if glass, DYSideColumn.isOn { content.modifier(DYSideColumnGlass()) }
+        else if glass { content.ddMediaGlassCapsule() } else { content.themeShadow(.mediaLabel) }
     }
 }
 

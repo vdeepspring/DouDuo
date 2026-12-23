@@ -14,7 +14,13 @@ enum DYLetterboxFill {
 /// 封面一次性处理出来的模糊小图
 final class DYCoverArt {
     let blurred: CGImage
-    init(blurred: CGImage) { self.blurred = blurred }
+    /// 单列侧栏用的亮版：玻璃胶囊压在它上面，太暗就没有东西可折射
+    let bright: CGImage
+    /// 封面右侧三分之一的平均亮度 0…1（决定胶囊背后要不要垫暗）
+    let edgeLuma: Double
+    init(blurred: CGImage, bright: CGImage, edgeLuma: Double) {
+        self.blurred = blurred; self.bright = bright; self.edgeLuma = edgeLuma
+    }
 
     private static let cache: NSCache<NSURL, DYCoverArt> = { let c = NSCache<NSURL, DYCoverArt>(); c.countLimit = 120; return c }()
     private static let ci = CIContext(options: [.cacheIntermediates: false])
@@ -39,13 +45,21 @@ final class DYCoverArt {
         let small = src.transformed(by: CGAffineTransform(scaleX: k, y: k))
         let ext = small.extent
         let b = blurBrightness
-        let out = small.clampedToExtent().applyingGaussianBlur(sigma: 6).cropped(to: ext)
-            .applyingFilter("CIColorMatrix", parameters: [
+        let soft = small.clampedToExtent().applyingGaussianBlur(sigma: 6).cropped(to: ext)
+        let out = soft.applyingFilter("CIColorMatrix", parameters: [
                 "inputRVector": CIVector(x: b, y: 0, z: 0, w: 0),
                 "inputGVector": CIVector(x: 0, y: b, z: 0, w: 0),
                 "inputBVector": CIVector(x: 0, y: 0, z: b, w: 0)])
         let blurred = ci.createCGImage(out, from: ext)
-        return blurred.map { DYCoverArt(blurred: $0) }
+        guard let blurred, let bright = ci.createCGImage(soft, from: ext) else { return nil }
+        // 右侧三分之一缩成 1 个像素取平均色
+        let strip = CGRect(x: ext.minX + ext.width * 2 / 3, y: ext.minY, width: ext.width / 3, height: ext.height)
+        let avg = soft.cropped(to: strip).applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: strip)])
+        var px = [UInt8](repeating: 0, count: 4)
+        ci.render(avg, toBitmap: &px, rowBytes: 4, bounds: CGRect(x: avg.extent.minX, y: avg.extent.minY, width: 1, height: 1),
+                  format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        let luma = (0.2126 * Double(px[0]) + 0.7152 * Double(px[1]) + 0.0722 * Double(px[2])) / 255
+        return DYCoverArt(blurred: blurred, bright: bright, edgeLuma: luma)
     }
 }
 
@@ -63,7 +77,7 @@ struct DYCoverBackdrop: View {
         GeometryReader { g in
             ZStack {
                 Color.black
-                if let cg = art?.blurred {
+                if let cg = DYSideColumn.isOn ? art?.bright : art?.blurred {
                     Image(decorative: cg, scale: 1).resizable().interpolation(.medium).scaledToFill()
                         .frame(width: g.size.width, height: g.size.height).clipped()
                 }

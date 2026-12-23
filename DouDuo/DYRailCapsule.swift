@@ -41,7 +41,7 @@ struct DYRailCapsule: View {
     static let width: CGFloat = 44
     static func width(_ hSize: UserInterfaceSizeClass?) -> CGFloat { width }
 
-    private var railWidth: CGFloat { Self.width(hSize) }
+    private var railWidth: CGFloat { concept && DYSideColumn.isOn ? DYConceptMetrics.width : Self.width(hSize) }
     /// 横屏矮屏（外屏横放等）：收紧行距和带数字的行高，整列不顶出屏幕上沿
     private var short: Bool { vSize == .compact }
 
@@ -74,7 +74,7 @@ struct DYRailCapsule: View {
                 .frame(width: 34, height: 34)
                 if !slot.text.isEmpty {
                     Text(slot.text).font(.caption2.weight(.medium)).monospacedDigit()
-                        .foregroundStyle(theme.media.onMediaSecondary.color(for: scheme))
+                        .foregroundStyle(concept && DYSideColumn.isOn ? theme.media.onMedia.color(for: scheme) : theme.media.onMediaSecondary.color(for: scheme))
                         .lineLimit(1).minimumScaleFactor(0.7)
                 }
             }

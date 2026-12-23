@@ -89,7 +89,7 @@ struct DYFeedLivePage: View {
             // 黑边填充：画面没铺满（横屏直播 / 竖屏直播在折叠屏外屏）时用直播封面模糊铺底，只处理一次、不截画面
             if letterboxBlur {
                 DYCoverBackdrop(url: live.cover.flatMap(URL.init(string:)))
-                    .overlay { if DYSideColumn.isOn { Color.black.opacity(DYSideColumn.backdropDim) } }
+                    .modifier(DYSideColumnLuma(url: live.cover.flatMap(URL.init(string:)), active: isCurrent, blurOn: true))
                     .allowsHitTesting(false)
                     .accessibilityIdentifier("douyin.feed.live.letterbox.cover")
             }
@@ -615,13 +615,13 @@ struct DYConceptLiveColumn: View {
     @Environment(\.dyConceptRailLayout) private var l
     var body: some View {
         VStack(spacing: l.spacing) {
-            DYConceptRailButton(icon: "heart.fill", text: likes, tint: tint, id: "douyin.like", name: "本场点赞",
+            DYConceptRailButton(icon: DYSideColumn.icon("heart"), text: likes, tint: tint, id: "douyin.like", name: "本场点赞",
                                 scale: l.glyph, number: l.number, action: enter)
-            DYConceptRailButton(icon: "person.2.fill", text: viewers, tint: tint, id: "douyin.comments", name: "在看人数",
+            DYConceptRailButton(icon: DYSideColumn.icon("person.2"), text: viewers, tint: tint, id: "douyin.comments", name: "在看人数",
                                 scale: l.glyph, number: l.number, iconScale: 122.0 / 159.0, action: enter)
-            DYConceptRailButton(icon: "eye.fill", text: total, tint: tint, id: "douyin.collect", name: "本场看过",
+            DYConceptRailButton(icon: DYSideColumn.icon("eye"), text: total, tint: tint, id: "douyin.collect", name: "本场看过",
                                 scale: l.glyph, number: l.number, iconScale: 122.0 / 153.0, action: enter)
-            DYConceptRailButton(icon: "arrowshape.turn.up.right.fill", text: "转发", tint: tint, id: "douyin.feed.live.share",
+            DYConceptRailButton(icon: DYSideColumn.icon("arrowshape.turn.up.right"), text: "转发", tint: tint, id: "douyin.feed.live.share",
                                 name: "转发直播间", scale: l.glyph, number: l.number, action: share)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { anchor($0) }
         }

@@ -594,6 +594,10 @@ struct PlayerPage: View {
     /// 评论打开且外屏要把横屏视频移到评论上方：四种界面都一样
     private var showsVideoAboveComments: Bool { isActive && commentVideoFrame != nil }
 
+    /// 单列侧栏的软边：画面没被放大、没给评论让位时才画
+    private var softEdges: Bool {
+        DYSideColumn.isOn && !fillsVideoPlane && videoScale == 1 && !showsVideoAboveComments && !restrictsPlaybackToPane
+    }
     private var fillsVideoPlane: Bool { fillWidth && !showsVideoAboveComments }
     /// 实际播放速度（含按住的临时 2 倍）：播放器、音频引擎、弹幕时钟和倍速角标都认这一个值
     private var actualRate: Double { rateBoost ? 2 : effectiveRate }
@@ -659,8 +663,9 @@ struct PlayerPage: View {
             // 不等当前条：相邻条挂上就画好（预热池已提前算好），划过来即有填充
             if letterboxBlur {
                 DYCoverBackdrop(url: posterURL)
-                    // 单列侧栏的白色图标和数字直接压在这层上：封面偏白时先压暗，数字才看得清
-                    .overlay { if DYSideColumn.isOn { Color.black.opacity(DYSideColumn.backdropDim) } }
+                    // 单列侧栏：模糊底跟画面对齐、两侧镜像接上去，接缝颜色连续
+                    .overlay { if softEdges { DYSideColumnBackdrop(url: posterURL, videoAspect: videoAspect) } }
+                    .modifier(DYSideColumnLuma(url: posterURL, active: isActive, blurOn: true))
                     // 侧栏评论时也铺满上下安全区（左右由外层裁剪），底部不留白边 / 黑边
                     .ignoresSafeArea(edges: restrictsPlaybackToPane ? .vertical : .all)
                     .allowsHitTesting(false)
@@ -722,6 +727,10 @@ struct PlayerPage: View {
                     .offset(x: lift.offset.width, y: lift.offset.height)
                     .animation(commentReduceMotion ? nil : .snappy, value: showsVideoAboveComments)
                 }
+            }
+            if softEdges, letterboxBlur {
+                DYSideColumnBackdrop(url: posterURL, videoAspect: videoAspect, seam: true)
+                    .ignoresSafeArea()
             }
             // 弹幕只跟随弹幕开关（danmaku 数组在开关关闭时本来就是空），不跟清屏 / 沉浸走：
             // 沉浸只藏菜单和按钮，弹幕照常显示；弹幕层不吃点击（allowsHitTesting(false)），放开不会挡手势和按钮。

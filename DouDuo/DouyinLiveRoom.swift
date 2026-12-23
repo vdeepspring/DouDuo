@@ -1738,7 +1738,7 @@ struct DYLiveFeed: View {
                 (shown.layout == .existing && model.rooms.isEmpty ? Color.ddBackground : Color.black)
                 if shown.layout == .existing, letterboxBlur {
                     DYCoverBackdrop(url: currentRoom?.cover.flatMap(URL.init(string:)))
-                        .overlay { if DYSideColumn.isOn { Color.black.opacity(DYSideColumn.backdropDim) } }
+                        .modifier(DYSideColumnLuma(url: currentRoom?.cover.flatMap(URL.init(string:)), active: !model.rooms.isEmpty, blurOn: true))
                         .frame(width: videoFrame.width, height: videoFrame.height)
                         .position(x: videoFrame.midX, y: videoFrame.midY)
                         .allowsHitTesting(false)

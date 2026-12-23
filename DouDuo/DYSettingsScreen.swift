@@ -104,7 +104,8 @@ struct DYSettingsScreen: View {
                             DYNavTintScreen()
                         } label: {
                             DDSettingRow(icon: "paintpalette", tint: DDSettingTint.gray, title: "导航胶囊颜色",
-                                         subtitle: (DYNavTint(rawValue: navTint) ?? .black).title) { EmptyView() }
+                                         subtitle: (DYNavTint(rawValue: navTint) ?? .black).title
+                                            + (DYSideColumn.isOn ? "；看视频时固定透明" : "")) { EmptyView() }
                         }
                         .accessibilityIdentifier("settings.navTint")
                         // 单列侧栏的导航固定三格，并且总是对齐时间那一列：这几项用不上，收起

@@ -2300,13 +2300,16 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                 }
             }
         }
-        // 单列侧栏：频道和搜索放在画面左上角，按钮列不再压画面
-        .overlay(alignment: capsuleOnLeft ? .topTrailing : .topLeading) {
+        // 单列侧栏：频道和搜索在画面顶上，按画面宽度居中（外屏竖拿画面靠左，要扣掉侧栏那一条）
+        .overlay {
             if sideColumn, !(tab == .live && (live.clean || live.entered)), !commentChromeHidden, authorFullTarget == nil,
                !DYImmersiveState.shared.on || DYPlaybackVisibility.shared.paused {
                 DYSideColumnTabs(tab: tab, onTab: { tapChannel($0, switchTab: selectTab) }, onSearch: { openSearch() })
-                    .padding(.horizontal, 6)
                     .padding(.top, hingeClosed ? 12 : 4)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .padding(capsuleOnLeft ? .leading : .trailing,
+                             hingeClosed && feedHost.height > feedHost.width ? DYSideColumn.width : 0)
+                    .ignoresSafeArea(.container, edges: .horizontal)
             }
         }
         .overlayPreferenceValue(DYFeedRailPreference.self) { entries in
@@ -5239,17 +5242,17 @@ struct DYUpstreamVideoPage: View {
     private func conceptColumn(_ fg: Color) -> some View {
         let l = conceptRailLayout
         return VStack(spacing: l.spacing) {
-            DYConceptRailButton(icon: "heart.fill", text: DYFormat.count(item.stats.digg + (liked ? 1 : 0)),
+            DYConceptRailButton(icon: DYSideColumn.icon("heart", on: liked), text: DYFormat.count(item.stats.digg + (liked ? 1 : 0)),
                                 tint: liked ? theme.status.danger.color(for: scheme) : fg, id: "douyin.like", name: "点赞",
                                 scale: l.glyph, number: l.number, blocksTap: { boost.blocksTap }, action: likeWithHUD)
-            DYConceptRailButton(icon: "ellipsis.bubble.fill", text: DYFormat.count(item.stats.comment), tint: fg,
+            DYConceptRailButton(icon: DYSideColumn.icon("ellipsis.bubble"), text: DYFormat.count(item.stats.comment), tint: fg,
                                 id: "douyin.comments", name: "评论", scale: l.glyph, number: l.number,
                                 blocksTap: { boost.blocksTap }, action: onComments)
-            DYConceptRailButton(icon: "star.fill", text: DYFormat.count(item.stats.collect + (collected ? 1 : 0)),
+            DYConceptRailButton(icon: DYSideColumn.icon("star", on: collected), text: DYFormat.count(item.stats.collect + (collected ? 1 : 0)),
                                 tint: collected ? theme.status.warning.color(for: scheme) : fg, id: "douyin.collect", name: "收藏",
                                 scale: l.glyph, number: l.number, blocksTap: { boost.blocksTap }, action: collectWithHUD)
             // 分享键就是转发：从这里弹出漫画对话框（朋友 / 复制链接 / 下载 / 其他分享）
-            DYConceptRailButton(icon: "arrowshape.turn.up.right.fill", text: DYFormat.count(item.stats.share), tint: fg,
+            DYConceptRailButton(icon: DYSideColumn.icon("arrowshape.turn.up.right"), text: DYFormat.count(item.stats.share), tint: fg,
                                 id: "douyin.share", name: "转发", scale: l.glyph, number: l.number,
                                 blocksTap: { boost.blocksTap }) {
                 DYLiveModel.log("DDFORWARD share tap open=\(showForwardBubble)")

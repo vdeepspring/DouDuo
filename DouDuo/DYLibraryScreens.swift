@@ -70,6 +70,19 @@ final class DYSimplePager<T: Identifiable & Equatable>: ObservableObject {
     }
 }
 
+/// 「我的 · 收藏」里的一行：左右跟标题对齐，行间一条细线
+private struct DYLibraryRow: ViewModifier {
+    var line = true
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 8)
+            .overlay(alignment: .bottom) { if line { Divider() } }
+            .padding(.horizontal, DYMineScreen.titleInset)
+            .contentShape(Rectangle())
+    }
+}
+
 private struct DYPagerFooter: View {
     let loading: Bool
     let error: String?
@@ -94,51 +107,34 @@ private struct DYPagerFooter: View {
 struct DYCollectsFoldersScreen: View {
     let bridge: DouyinBridge
     let onAuthor: (DYAweme) -> Void
-    @Environment(\.dismiss) private var dismiss
     @StateObject private var pager: DYSimplePager<DYCollectsFolder>
     @State private var editing: DYFolderEdit?
     @State private var deleting: DYCollectsFolder?
     @State private var message: String?
     @State private var open: DYCollectsFolder?
 
-    /// 嵌在「我的 · 收藏」里（官方同款分类行），不套导航栏
-    let embedded: Bool
+    /// 「我的」下拉刷新时加一
+    let reload: Int
 
-    init(bridge: DouyinBridge, onAuthor: @escaping (DYAweme) -> Void, embedded: Bool = false) {
+    init(bridge: DouyinBridge, reload: Int, onAuthor: @escaping (DYAweme) -> Void) {
         self.bridge = bridge
         self.onAuthor = onAuthor
-        self.embedded = embedded
+        self.reload = reload
         _pager = StateObject(wrappedValue: DYSimplePager { cur in try await bridge.collectsFolders(cursor: cur) })
     }
 
     var body: some View {
-        if embedded { content } else {
-            NavigationStack {
-                content.toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
-                    ToolbarItem(placement: .primaryAction) {
-                        Button("新建", systemImage: "plus") { editing = DYFolderEdit(folder: nil) }
-                            .accessibilityIdentifier("douyin.folders.new")
-                    }
+            LazyVStack(spacing: 0) {
+                if let message { Text(message).font(.dyNote).foregroundStyle(.orange).modifier(DYLibraryRow(line: false)) }
+                Button { editing = DYFolderEdit(folder: nil) } label: {
+                    Label("创建收藏夹", systemImage: "plus").font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 28)
                 }
-            }
-        }
-    }
-
-    private var content: some View {
-            List {
-                if let message { Text(message).font(.dyNote).foregroundStyle(.orange) }
-                if embedded {
-                    Button { editing = DYFolderEdit(folder: nil) } label: {
-                        Label("创建收藏夹", systemImage: "plus").font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity).padding(.vertical, 8)
-                    }
-                    .buttonStyle(.bordered)
-                    .accessibilityIdentifier("douyin.folders.new")
-                    .listRowSeparator(.hidden)
-                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("douyin.folders.new")
+                .modifier(DYLibraryRow(line: false))
                 ForEach(pager.items) { f in
-                    Button { open = f } label: { folderRow(f) }
+                    Button { open = f } label: { folderRow(f).modifier(DYLibraryRow()) }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("douyin.folders.row")
                         .swipeActions {
@@ -153,10 +149,7 @@ struct DYCollectsFoldersScreen: View {
                 DYPagerFooter(loading: pager.loading, error: pager.error, empty: pager.items.isEmpty, emptyText: "还没有收藏夹",
                               hasMore: pager.hasMore) { Task { await pager.more() } }
             }
-            .listStyle(.plain)
-            .refreshable { await pager.reload() }
-            .navigationTitle("收藏夹")
-            .navigationBarTitleDisplayMode(.inline)
+            .onChange(of: reload) { Task { await pager.reload() } }
             .task { if pager.items.isEmpty { await pager.more() } }
             .sheet(item: $editing) { e in
                 DYFolderEditor(edit: e) { name, secret in
@@ -326,8 +319,8 @@ struct DYCollectedMixesScreen: View {
     let onAuthor: (DYAweme) -> Void
     /// true = 收藏的短剧（series/*），false = 收藏的合集（mix/*）；两者网页版字段同形
     let series: Bool
-    let embedded: Bool
-    @Environment(\.dismiss) private var dismiss
+    /// 「我的」下拉刷新时加一
+    let reload: Int
     @StateObject private var pager: DYSimplePager<DYMixInfo>
     @State private var open: DYMixInfo?
     @State private var managing = false
@@ -335,11 +328,11 @@ struct DYCollectedMixesScreen: View {
     @State private var message: String?
     @State private var confirm = false
 
-    init(bridge: DouyinBridge, onAuthor: @escaping (DYAweme) -> Void, series: Bool = false, embedded: Bool = false) {
+    init(bridge: DouyinBridge, reload: Int, onAuthor: @escaping (DYAweme) -> Void, series: Bool = false) {
         self.bridge = bridge
         self.onAuthor = onAuthor
         self.series = series
-        self.embedded = embedded
+        self.reload = reload
         _pager = StateObject(wrappedValue: DYSimplePager { cur in
             series ? try await bridge.collectedSeries(cursor: cur) : try await bridge.collectedMixes(cursor: cur)
         })
@@ -348,29 +341,17 @@ struct DYCollectedMixesScreen: View {
     private var noun: String { series ? "短剧" : "合集" }
 
     var body: some View {
-        if embedded { content } else {
-            NavigationStack {
-                content.toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
-                    ToolbarItem(placement: .primaryAction) {
-                        Button(managing ? "完成" : "管理") { managing.toggle(); picked = [] }
-                            .accessibilityIdentifier("douyin.mixes.manage")
-                    }
-                }
-            }
-        }
-    }
-
-    private var content: some View {
-            List {
-                if let message { Text(message).font(.dyNote).foregroundStyle(.orange) }
-                if embedded, !pager.items.isEmpty {
+            LazyVStack(spacing: 0) {
+                if let message { Text(message).font(.dyNote).foregroundStyle(.orange).modifier(DYLibraryRow(line: false)) }
+                if managing {
                     HStack {
+                        Text("已选 \(picked.count)").font(.footnote).foregroundStyle(.secondary)
                         Spacer()
-                        Button(managing ? "完成" : "管理") { managing.toggle(); picked = [] }
-                            .font(.caption).accessibilityIdentifier("douyin.mixes.manage")
+                        Button("取消收藏", systemImage: "star.slash", role: .destructive) { confirm = true }
+                            .font(.subheadline.weight(.semibold))
+                            .buttonStyle(.bordered).disabled(picked.isEmpty)
                     }
-                    .listRowSeparator(.hidden)
+                    .modifier(DYLibraryRow(line: false))
                 }
                 ForEach(pager.items) { m in
                     Button {
@@ -392,7 +373,7 @@ struct DYCollectedMixesScreen: View {
                             }
                             Spacer()
                         }
-                        .contentShape(Rectangle())
+                        .modifier(DYLibraryRow())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("douyin.mixes.row")
@@ -400,15 +381,13 @@ struct DYCollectedMixesScreen: View {
                 DYPagerFooter(loading: pager.loading, error: pager.error, empty: pager.items.isEmpty, emptyText: "还没有收藏\(noun)",
                               hasMore: pager.hasMore) { Task { await pager.more() } }
             }
-            .listStyle(.plain)
-            .refreshable { await pager.reload() }
-            .navigationTitle("收藏的\(noun)")
-            .navigationBarTitleDisplayMode(.inline)
-            .safeAreaInset(edge: .bottom) {
-                if managing {
-                    Button("取消收藏（\(picked.count)）", role: .destructive) { confirm = true }
-                        .buttonStyle(.bordered).disabled(picked.isEmpty)
-                        .frame(maxWidth: .infinity).padding(.vertical, 8).background(.bar)
+            .onChange(of: reload) { Task { await pager.reload() } }
+            .toolbar {
+                if !pager.items.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(managing ? "完成" : "管理", systemImage: managing ? "checkmark" : "checklist") { managing.toggle(); picked = [] }
+                            .accessibilityIdentifier("douyin.mixes.manage")
+                    }
                 }
             }
             .alert("取消收藏 \(picked.count) 个\(noun)？", isPresented: $confirm) {
@@ -443,29 +422,21 @@ struct DYCollectedMixesScreen: View {
 
 struct DYCollectedMusicScreen: View {
     let bridge: DouyinBridge
-    @Environment(\.dismiss) private var dismiss
     @StateObject private var pager: DYSimplePager<DYMusicInfo>
     @State private var message: String?
 
-    let embedded: Bool
+    /// 「我的」下拉刷新时加一
+    let reload: Int
 
-    init(bridge: DouyinBridge, embedded: Bool = false) {
+    init(bridge: DouyinBridge, reload: Int) {
         self.bridge = bridge
-        self.embedded = embedded
+        self.reload = reload
         _pager = StateObject(wrappedValue: DYSimplePager { cur in try await bridge.collectedMusic(cursor: cur) })
     }
 
     var body: some View {
-        if embedded { content } else {
-            NavigationStack {
-                content.toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
-            }
-        }
-    }
-
-    private var content: some View {
-            List {
-                if let message { Text(message).font(.dyNote).foregroundStyle(.orange) }
+            LazyVStack(spacing: 0) {
+                if let message { Text(message).font(.dyNote).foregroundStyle(.orange).modifier(DYLibraryRow(line: false)) }
                 ForEach(pager.items) { m in
                     HStack(spacing: 12) {
                         CachedAsyncImage(url: m.cover.flatMap(URL.init(string:))) { $0.resizable().scaledToFill() }
@@ -479,6 +450,7 @@ struct DYCollectedMusicScreen: View {
                         }
                         Spacer()
                     }
+                    .modifier(DYLibraryRow())
                     .accessibilityIdentifier("douyin.music.row")
                     .swipeActions {
                         Button("取消收藏", role: .destructive) { Task { await uncollect(m) } }
@@ -490,10 +462,7 @@ struct DYCollectedMusicScreen: View {
                 DYPagerFooter(loading: pager.loading, error: pager.error, empty: pager.items.isEmpty, emptyText: "还没有收藏音乐",
                               hasMore: pager.hasMore) { Task { await pager.more() } }
             }
-            .listStyle(.plain)
-            .refreshable { await pager.reload() }
-            .navigationTitle("收藏的音乐")
-            .navigationBarTitleDisplayMode(.inline)
+            .onChange(of: reload) { Task { await pager.reload() } }
             .task { if pager.items.isEmpty { await pager.more() } }
     }
 

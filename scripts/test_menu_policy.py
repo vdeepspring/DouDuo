@@ -138,7 +138,7 @@ class MenuPolicyTests(unittest.TestCase):
         for token in ("conceptMuted.toggle()", "conceptBgPlay.toggle()", "conceptAutoNext.toggle()"):
             self.assertIn(token, more)
         screen = (ROOT / "DouDuo/DYSettingsScreen.swift").read_text()
-        order = ['Text("界面")', 'Text("播放")', 'Text("推荐")', 'Text("存储")', 'Text("关于")']
+        order = ['Text("播放")', 'Text("推荐")', 'Text("存储")', 'Text("关于")']
         self.assertNotIn("刷新推荐", screen)
         for section in order:
             self.assertIn(section, screen)

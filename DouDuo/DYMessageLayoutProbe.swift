@@ -7,7 +7,7 @@ struct DYMessageLayoutProbe: View {
 
     var body: some View {
         Group {
-            DYMessagesScreen(bridge: bridge, onClose: {}, onMine: {}, onWeb: { _ in })
+            DYMessagesScreen(bridge: bridge, onClose: {}, onWeb: { _ in })
         }
         .overlay(alignment: .bottom) {
             if ProcessInfo.processInfo.environment["DOUDUO_HIDE_FIXTURE"] == "1" {

@@ -1729,7 +1729,7 @@ struct DYLiveFeed: View {
                     safeTop: inset(geo.safeAreaInsets.top, screenInsets.top))
                 : shown.video
             ZStack {
-                (shown.layout == .existing && model.rooms.isEmpty ? Color.ddBackground : Color.black)
+                Color.black
                 if shown.layout == .existing, letterboxBlur {
                     DYCoverBackdrop(url: currentRoom?.cover.flatMap(URL.init(string:)))
                         .frame(width: videoFrame.width, height: videoFrame.height)

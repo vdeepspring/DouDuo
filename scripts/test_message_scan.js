@@ -50,7 +50,7 @@ async function run(s,f){return vm.runInNewContext('(async()=>{'+s+'})()',f.conte
   const coldRows=JSON.parse(await run(script('collectStrangerJS'),cold));
   assert.equal(coldRows.length,89,'cold panel must not be cached as a one-row result');
   assert.ok(!source.includes('DDSTRANGER preload'));
-  assert.ok(source.includes('if !navigation.isChat && openingChat == nil'));
+  assert.ok(source.includes('if openingChat == nil && changingConversation == nil { await readConversations() }'));
   assert.ok(!source.includes('window.__wuweiMinWidth=760'));
   console.log(`PASS 89-row pagination, immediate mounted-panel open, scan cancelled in ${elapsed} ms, no post-cancel DOM writes, capture timestamps; real sends=0`);
 })().catch(e=>{console.error(e);process.exit(1)});

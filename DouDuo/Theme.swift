@@ -58,11 +58,6 @@ struct DDTheme {
     let typography = Typography()
     /// Shared native/web IM canvas; CSS values stay in the theme, not business scripts.
     struct Messages {
-        let sidebarTint = Color.ddMessageListBackground
-        let pinnedRow = Color.ddMessagePinnedRow
-        let selectedRow = Color.ddMessagePinnedRow
-        let splitDivider = Color.ddMessageSplitDivider
-        let splitDividerWidth: CGFloat = 1
         let headerHeight: CGFloat = 60
     }
     let messages = Messages()

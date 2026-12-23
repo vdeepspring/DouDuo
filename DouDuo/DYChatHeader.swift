@@ -1,8 +1,8 @@
 import SwiftUI
 
+/// 聊天页标题：头像 + 名字，点了看对方主页。放在系统导航栏正中
 struct DYChatHeader: View {
     let row: DYConversationRow
-    var maximumWidth: CGFloat = 340
     let onProfile: (() -> Void)?
 
     var body: some View {
@@ -14,9 +14,6 @@ struct DYChatHeader: View {
                 label.accessibilityElement(children: .combine)
             }
         }
-        .frame(maxWidth: maximumWidth, alignment: .leading)
-        .fixedSize(horizontal: true, vertical: true)
-        .glassEffect(onProfile == nil ? .regular : .regular.interactive(), in: .capsule)
         .accessibilityIdentifier("douyin.messages.chat.header")
     }
 
@@ -27,15 +24,11 @@ struct DYChatHeader: View {
             } placeholder: {
                 Image(systemName: "person.crop.circle.fill").resizable().scaledToFit()
             }
-            .frame(width: 36, height: 36).clipShape(.circle)
+            .frame(width: 32, height: 32).clipShape(.circle)
             .accessibilityHidden(true)
             Text(row.name).font(.headline).lineLimit(1)
             if let streak = row.streak { DYStreakBadge(streak: streak) }
-            if onProfile != nil {
-                Image(systemName: "chevron.forward").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            }
         }
-        .padding(.leading, 6).padding(.trailing, 12).padding(.vertical, 6)
-        .contentShape(.capsule)
+        .contentShape(.rect)
     }
 }

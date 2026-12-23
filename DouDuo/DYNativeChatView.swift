@@ -68,6 +68,9 @@ final class DYNativeChatModel: ObservableObject {
 
     /// 拉最新一页并与已有消息合并（新消息追加在底部）
     func refreshLatest() async {
+        #if DEBUG
+        if DYMessageFixture.enabled { hasMore = false; return }
+        #endif
         let id = conversationID
         do {
             guard let c = try await resolve() else { error = "找不到这个会话"; return }
@@ -194,6 +197,9 @@ enum DYNativeChatStore {
         return dir.appendingPathComponent(safe + ".json")
     }
     static func load(_ id: String) -> [DYIMMessage] {
+        #if DEBUG
+        if DYMessageFixture.enabled { return DYMessageFixture.messages(id) }
+        #endif
         guard let d = try? Data(contentsOf: url(id)), let items = try? JSONDecoder().decode([Item].self, from: d) else { return [] }
         return items.map {
             var m = DYIMMessage(serverID: $0.s, type: $0.t, sender: $0.u, createdMS: $0.c, content: $0.b)

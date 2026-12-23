@@ -268,6 +268,7 @@ final class DYMessageCache: ObservableObject {
                 selectedChat = nil; strangerRows = []; strangerUnread = nil; unfollowedRows = []
                 follow = [:]; follower = [:]; followChecked = []; hiddenConversations = [:]
                 deletedConversations = [:]
+                DYMessageFixture.seed(self)
             }
             return
         }
@@ -642,16 +643,15 @@ enum DYNoticeGroupMap {
     }
 }
 
-/// 消息二级页
-enum DYMsgRoute: Hashable {
-    case interactive, fans, system, stranger
+/// 「通知」页的三个分段
+enum DYMsgRoute: Hashable, CaseIterable {
+    case interactive, fans, system
 
     var title: String {
         switch self {
-        case .interactive: "互动消息"
-        case .fans: "粉丝消息"
-        case .system: "系统通知"
-        case .stranger: "陌生人消息"
+        case .interactive: "互动"
+        case .fans: "粉丝"
+        case .system: "系统"
         }
     }
 
@@ -661,18 +661,16 @@ enum DYMsgRoute: Hashable {
         case .interactive: [2, 3]
         case .fans: [401]
         case .system: [961]
-        case .stranger: []
         }
     }
 
-    /// 标题下拉可切的接口分组（互动页 = 全部/评论/赞）
+    /// 筛选菜单可切的接口分组
     var filters: [DYNoticeGroup] {
         switch self {
         // 对齐网页版「互动消息」下拉：全部 / 粉丝 / @我的 / 评论 / 赞 / 推荐（网页版本身也不显示「弹幕」）
         case .interactive: [.all, .fans, .at, .comment, .digg, .recommend]
         case .fans: [.fans]
         case .system: [.system]
-        case .stranger: []
         }
     }
 
@@ -699,36 +697,15 @@ enum DYNoticeKind {
 // MARK: - 根页
 
 struct DYMessagesScreen: View {
-    @Environment(\.dismiss) private var dismissRoot
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.layoutDirection) private var layoutDirection
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// 控件跟着系统竖栏那一侧
-    private var conceptCapsuleLeft: Bool { DYSideColumn.followsLeft }
     let bridge: DouyinBridge
+    /// 从转发成功页打开时是整页弹出，要有关闭键；放在标签栏里时没有
     var onClose: (() -> Void)? = nil
-    /// 右侧栏底部「我的」：给了 mineContent 就在信息页里原地切换（不跳页）；只给 onMine 则交外层处理
-    var onMine: (() -> Void)? = nil
-    /// 「我的」页内容（简洁/极简模式：跟信息页融合，共用右侧栏，点返回回到信息）
-    var mineContent: AnyView? = nil
-    /// 打开时先显示哪一页：点「我的」进来就是「我的」，点「信息」进来就是信息
-    var startsOnMine = false
-    /// 概念简洁：右下角换成首页那根导航胶囊（推荐 / 直播 / 信息 / 我的 / 更多），参数 = 当前是否在「我的」、切信息/我的
-    var conceptNav: ((Bool, Int, @escaping (Bool) -> Void) -> AnyView)? = nil
-    /// 用户在页内切过就以它为准；没切过时按 startsOnMine 决定。不用 onAppear 再改：
-    /// 有的系统版本上那一下没生效，点「我的」进来停在了信息页
-    @State private var mineChoice: Bool?
-    private var showingMine: Bool {
-        get { mineChoice ?? (startsOnMine && mineContent != nil) }
-        nonmutating set { mineChoice = newValue }
-    }
-    /// 「我的」第一次切过去后就常驻（隐藏而不销毁），之后信息 ⇄ 我的来回切不再重建、不重拉资料和作品
-    @State private var mineMounted = false
+    /// 标签栏角标：停在信息页时用手上最新的列表实时算
+    var onUnread: (Int) -> Void = { _ in }
     let onWeb: (URL) -> Void
     var forwardedShare: DYForwardReceipt? = nil
 
     @State private var navigation = DYMessageNavigation()
-    @State private var visitedRoutes: Set<DYMsgRoute> = []
     @State private var openingChat: String?
     /// 网页 DOM 真的切到这条会话了没有：没切之前用原生遮罩盖住，避免闪一下会话列表
     @State private var chatDOMReady = true
@@ -737,50 +714,14 @@ struct DYMessagesScreen: View {
     /// 最近一次打开会话有没有用上快照（给 UI 测试读；转场很快，测试抓不到那一下的遮罩）
     @State private var lastOpenUsedSnapshot = false
     @State private var chatSurfaceActive = false
-    @State private var sidebarVisible = false
-    @AppStorage("douyin_message_sidebar_fraction_v1") private var sidebarFraction = 0.36
-    @State private var sidebarWidth: CGFloat = 320
-    @State private var messageSize: CGSize = .zero
-    @State private var messageTopInset: CGFloat = 0
-    @State private var isHalfFolded = false
+    @State private var query = ""
     @StateObject private var composer = DYChatComposerModel()
     /// 原生聊天记录（DYNativeChat.enabled 时代替网页显示）
     @StateObject private var nativeChat = DYNativeChatModel()
-    /// 原生输入框实际高度（多行时会长高）：原生消息列表底部留白跟着它
-    @State private var composerBarHeight: CGFloat = 56
     /// 原生聊天：后台接输入框的任务（离开会话即取消，不挡界面）
     @State private var composerAttach: Task<Void, Never>?
     /// 后台私信网页没接上输入框（会话 id）：显示「重试」而不是一直转圈
     @State private var composerAttachFailed: String?
-    /// 键盘在屏幕上的位置（没弹出时为 nil）与聊天窗格的位置：算键盘盖住聊天窗格多少。
-    /// 系统自带的键盘避让在这里只让出一小截（真机 / 模拟器都是输入框和最后几条消息被键盘盖住），
-    /// 所以按键盘的真实位置把没让够的部分补上。
-    @State private var keyboardFrame: CGRect?
-    @State private var chatPaneFrame = CGRect.zero
-    /// 右侧栏所在容器的高度：键盘弹出会被缩掉一截，贴底排的栏就跟着上移。
-    /// 记下没键盘时的高度，缩掉多少补回多少，栏就待在原地。
-    /// 底部安全区高度（home 条那段）
-    private var keyboardBottomInset: CGFloat {
-        chatModel.web?.window?.safeAreaInsets.bottom ?? 0
-    }
-
-    private var chatKeyboardOverlap: CGFloat {
-        guard navigation.isChat, let keyboardFrame else { return 0 }
-        return DYLiveKeyboardLayout.overlap(viewportMinY: chatPaneFrame.minY, viewportMaxY: chatPaneFrame.maxY,
-                                            keyboardMinY: keyboardFrame.minY, keyboardMaxY: keyboardFrame.maxY)
-    }
-    private func noteKeyboard(_ note: Notification, hidden: Bool = false) {
-        var frame = hidden ? nil : (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect)
-        // 通知里是屏幕坐标，聊天窗格量的是窗口坐标：iPad 分屏 / 台前调度时窗口不在屏幕原点，要换算
-        if let screenFrame = frame, let window = chatModel.web?.window {
-            frame = window.convert(screenFrame, from: window.screen.coordinateSpace)
-        }
-        let next = frame.flatMap { $0.height > 1 ? $0 : nil }
-        guard next != keyboardFrame else { return }
-        let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
-        withAnimation(.easeOut(duration: min(max(duration, 0.12), 0.35))) { keyboardFrame = next }
-        DYLiveModel.log("DDCHATKB keyboard=\(next.map { "\(Int($0.minY))-\(Int($0.maxY))" } ?? "none") pane=\(Int(chatPaneFrame.minY))-\(Int(chatPaneFrame.maxY)) lift=\(Int(chatKeyboardOverlap))")
-    }
     @State private var chatAuthor: DYAweme.Author?
     @State private var showChatOptions = false
     @State private var changingConversation: String?
@@ -788,30 +729,24 @@ struct DYMessagesScreen: View {
     /// 长按聊天里某条消息后，网页脚本给它打的记号
     @State private var deletingMessageToken: String?
     @State private var actionError: String?
-    @State private var openedFromShare = false
     @State private var shareOpenFailed = false
     @State private var shareOpenAttempt = 0
     @State private var handledShareRequest = ""
-    private var compactSidebar: Bool { sidebarVisible && sidebarWidth < 250 }
-    @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
     @StateObject private var chatModel = DYMessageCache.shared.chatModel
-    @State private var viewedGroups: [DYMsgRoute: Set<Int>] = [:]
+    /// 这次进「通知」看过的服务端分组，退出时一起标已读
+    @State private var viewedGroups: Set<Int> = []
     @State private var conversations: [DYConversationRow] = []
     @ObservedObject private var cache = DYMessageCache.shared
     private var selectedChat: DYConversationRow? { cache.selectedChat }
     @State private var chatStatus = "正在加载私信…"
-    /// 「加载更多会话」进行中 / 网页列表已翻到底
-    @State private var loadingMoreConversations = false
-    @State private var conversationsExhausted = false
-    @State private var autoLoadedMore = false
     /// 聊天里点朋友分享的视频 → 原生播放器（网页 ddMsg 通道触发）
     @State private var videoPlay: DYMessagePlay?
     /// 点分享视频打不开时的短提示
     @State private var videoTip: String?
     /// 私信里点开的图片（原生看大图）
     @State private var photo: DYPhotoViewerTarget?
-    /// 顶部头像栏 = 朋友（互相关注），来自 familiar/atlist，不是粉丝
+    /// 朋友（互相关注），来自 familiar/atlist，不是粉丝；搜索时用
     @State private var friends: [DYFriend] = []
     @State private var counts: [Int: Int] = [:]
     @State private var recent: [DYNotice] = []
@@ -820,63 +755,65 @@ struct DYMessagesScreen: View {
 
     var body: some View {
         let _ = DYMessageOpenProbe.built()
-        NavigationStack {
-            GeometryReader { safeGeometry in
-                messageContent
-                    .onChange(of: safeGeometry.safeAreaInsets.top, initial: true) { _, value in messageTopInset = value }
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("douyin.messages.root")
-                    .ignoresSafeArea(.container, edges: [.top, .bottom])
-                    .navigationTitle("")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .backgroundPreferenceValue(DYMessageRowBoundsKey.self) { bounds in
-                        GeometryReader { geo in
-                            if !sidebarVisible && !navigation.hasDetail, let viewport = bounds["viewport"] {
-                                let visible = geo[viewport]
-                                ForEach(friendConversations.filter { $0.isPinned == true }) { row in
-                                    if let anchor = bounds[row.id] {
-                                        let rect = geo[anchor].intersection(visible)
-                                        if !rect.isNull, rect.height > 0 {
-                                            theme.messages.pinnedRow
-                                                .frame(width: geo.size.width, height: rect.height)
-                                                .position(x: geo.size.width / 2, y: rect.midY)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        .ignoresSafeArea(.container, edges: .horizontal)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                    }
-                    .background {
-                        GeometryReader { _ in
-                            if sidebarVisible {
-                                Rectangle().fill(.regularMaterial).overlay(theme.messages.sidebarTint)
-                                    .frame(width: sidebarWidth)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .ignoresSafeArea(.all, edges: [.top, .bottom])
-                            } else if !navigation.hasDetail {
-                                theme.messages.sidebarTint.ignoresSafeArea()
-                            } else {
-                                // 进了分类 / 聊天也要自己铺满底色：右侧栏那一列原来没人画，靠系统给全屏页垫的底，
-                                // 切后台再回来那层底会丢，露出下面的视频
-                                (navigation.isChat ? Color.ddMessageChatBackground : Color.ddBackground).ignoresSafeArea()
-                            }
-                        }
-                    }
-                    .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
-                    .scrollEdgeEffectHidden(true, for: .all)
-                    .toolbar {
-                        // iOS 27.1+ 简洁/极简：返回 / 分类 / 更多 / 我的 全在自绘右侧栏（messageRail），样式和位置跟视频页右侧栏一致。
-                        // 经典模式：系统竖栏本身有 我的/消息/首页 Tab，再画一根栏会叠在同一列 →
-                        // 返回、分类、更多改成系统竖栏里的项，由系统跟 Tab 一起排（同视频页经典模式），「我的」用系统 Tab 那个。
-                        if navigation.isChat {
-                        }
-                    }
+        connected
+        .dyPhotoViewer($photo)
+        .fullScreenCover(item: $videoPlay) { p in
+            // 信息里点开的分享视频：一关掉就把它的声音彻底收掉（见 DYListPlayer.hardStopOnDismiss）
+            if p.items.isEmpty {
+                DYListPlayer(bridge: bridge, title: p.item.desc.isEmpty ? "视频" : p.item.desc,
+                             items: [p.item], start: 0, onAuthor: { _ in }, hardStopOnDismiss: true,
+                             presentsAuthor: true)
+            } else {
+                DYChatWorkPlayer(bridge: bridge, play: p, chat: nativeChat)
             }
-            .ignoresSafeArea(.keyboard)   // 键盘不给这一层减高度：右侧栏是贴底排的，减高度就整列上移
+        }
+        .sheet(item: $chatAuthor) { author in
+            NavigationStack {
+                DYAuthorScreen(bridge: bridge, author: author, onWeb: onWeb)
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                if openingChat == nil && changingConversation == nil { await readConversations() }
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            }
+        }
+        .onChange(of: liveEntryBadge) { _, value in onUnread(value) }
+        .onChange(of: navigation.path) { old, current in
+            // 只有真正退出「通知」才标已读；打开视频 / 作者弹层不算
+            guard old.contains(.notices), !current.contains(.notices) else { return }
+            let seen = viewedGroups
+            viewedGroups = []
+            // 返回时角标立即清零，不等网络
+            DYMessageCache.shared.clearCountsLocally(seen)
+            counts = DYMessageCache.shared.snapshot.counts
+            Task {
+                await DYMessageCache.shared.markReadAfterExit(seen, bridge: bridge)
+                counts = DYMessageCache.shared.snapshot.counts
+                recent = DYMessageCache.shared.page(700)?.items ?? recent
+            }
+        }
+        .onAppear { chatSurfaceActive = true }
+        .onDisappear {
+            chatSurfaceActive = false
+            // 聊天网页关掉后还常驻（下次秒开）：里面正在放的视频/语音必须停，否则退出信息页还在出声
+            DYChatMedia.silence(chatModel.web, reason: "messages-close")
+            DYMessageCache.shared.retainChat()
+        }
+    }
 
+    /// 分栏 + 弹窗
+    private var surface: some View {
+        splitView
+        // 发消息靠这张网页：一直挂在分栏后面，切页、折叠都不拆
+        .background {
+            if !showsWebChat {
+                DYChatWebSurface(model: chatModel, active: chatSurfaceActive)
+                    .ignoresSafeArea()
+                    .opacity(0.001)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
         .overlay {
             if openingChat == "forwarded-share", let forwardedShare {
@@ -915,10 +852,15 @@ struct DYMessagesScreen: View {
             }
             Button("取消", role: .cancel) { deletingMessageToken = nil }
         }
+    }
+
+    /// 输入框和当前会话的状态同步
+    private var tracked: some View {
+        surface
         .task(id: navigation.chatID) {
             guard let id = navigation.chatID else { return }
             while !Task.isCancelled, navigation.chatID == id {
-                if let web = chatModel.web, let snapshot = await DYChatWebBridge.snapshot(web, headerInset: messageTopInset + 72),
+                if let web = chatModel.web, let snapshot = await DYChatWebBridge.snapshot(web, headerInset: 0),
                    !Task.isCancelled, snapshot.id == id, navigation.chatID == id {
                     composer.setAccountScope(cache.accountScope)
                     await composer.refresh(web: web, id: id)
@@ -926,7 +868,11 @@ struct DYMessagesScreen: View {
                     if var row = cache.selectedChat, row.id == id, row.streak != snapshot.streak {
                         row.streak = snapshot.streak
                         cache.selectedChat = row
-                        updateConversation(row)
+                        // 只改火花：整行写回会把打开前的未读数也带回来
+                        if var current = conversations.first(where: { $0.id == id }) {
+                            current.streak = snapshot.streak
+                            updateConversation(current)
+                        }
                     }
                 }
                 do { try await Task.sleep(for: .seconds(composer.isEditing ? 2 : 1)) } catch { return }
@@ -971,16 +917,20 @@ struct DYMessagesScreen: View {
         }
         .onChange(of: cache.accountScope) { _, scope in composer.setAccountScope(scope) }
         .onAppear {
-            if let row = selectedChat { navigation.openChat(row.id, from: navigation.category) }
-            else if navigation.isChat { _ = navigation.back() }
+            if let row = selectedChat { navigation.openChat(row.id) } else { navigation.closeChat() }
         }
         .onChange(of: cache.directRouteID) { _, id in
             if let id {
-                navigation.openChat(id, from: nil)
-            } else if navigation.isChat, cache.selectedChat == nil {
-                _ = navigation.back()
+                navigation.openChat(id)
+            } else if cache.selectedChat == nil {
+                navigation.closeChat()
             }
         }
+    }
+
+    /// 网页聊天页 → App 的回调
+    private var connected: some View {
+        tracked
         .onAppear { DYMessageOpenProbe.appeared() }
         .task { await loadRoot() }
         .task {
@@ -1050,500 +1000,77 @@ struct DYMessagesScreen: View {
                 }
             }
         }
-        .dyPhotoViewer($photo)
-        .fullScreenCover(item: $videoPlay) { p in
-            // 信息里点开的分享视频：一关掉就把它的声音彻底收掉（见 DYListPlayer.hardStopOnDismiss）
-            if p.items.isEmpty {
-                DYListPlayer(bridge: bridge, title: p.item.desc.isEmpty ? "视频" : p.item.desc,
-                             items: [p.item], start: 0, onAuthor: { _ in }, hardStopOnDismiss: true,
-                             presentsAuthor: true)
-            } else {
-                DYChatWorkPlayer(bridge: bridge, play: p, chat: nativeChat)
-            }
-        }
-        .sheet(item: $chatAuthor) { author in
-            NavigationStack {
-                DYAuthorScreen(bridge: bridge, author: author, onWeb: onWeb)
-            }
-        }
-        .task {
-            while !Task.isCancelled {
-                if !navigation.isChat && openingChat == nil && changingConversation == nil && !loadingMoreConversations {
-                    await readConversations()
-                    // 主列表被陌生人挤空（粉丝私信多时前几十条全归陌生人）：进页自动往下翻一次，把好友会话翻出来
-                    if !autoLoadedMore, !conversations.isEmpty, friendConversations.count < 8, !conversationsExhausted {
-                        autoLoadedMore = true
-                        await loadMoreConversations(minNewFriends: 8)
-                    }
-                }
-                do { try await Task.sleep(for: .seconds(2)) } catch { return }
-            }
-        }
-        .onChange(of: navigation.detail) { old, current in
-            // 只有真正退出分类才标已读；打开视频/作者弹层不算退出分类。
-            guard old != current, case .category(let route) = old else { return }
-            let seen = viewedGroups.removeValue(forKey: route) ?? []
-            // 返回时角标立即清零，不等网络
-            DYMessageCache.shared.clearCountsLocally(seen)
-            counts = DYMessageCache.shared.snapshot.counts
-            Task {
-                await DYMessageCache.shared.markReadAfterExit(seen, bridge: bridge)
-                counts = DYMessageCache.shared.snapshot.counts
-                recent = DYMessageCache.shared.page(700)?.items ?? recent
-            }
-        }
-        .onAppear { chatSurfaceActive = true }
-        .onDisappear {
-            chatSurfaceActive = false
-            // 聊天网页关掉后还常驻（下次秒开）：里面正在放的视频/语音必须停，否则退出信息页还在出声
-            DYChatMedia.silence(chatModel.web, reason: "messages-close")
-            DYMessageCache.shared.retainChat()
-        }
     }
 
-    /// Both panes keep their identity while resizing. Explicit widths make the
-    /// divider authoritative; ArrangementView treats layout ratios as preferences.
-    @ContentBuilder
-    private var messageContent: some View {
-        // 右侧栏跟视频页一样用 DYAdaptiveActionRail：读系统竖栏那一列的宽度，伸进去居中对齐，
-        // 内容区只让出栏本身占的宽度（不再被安全区 + 栏宽挤两次）。
-        // 横屏时系统竖栏会被放到左边（toolbarVerticalEdge =.leading）
-    DYAdaptiveActionRail { systemEdge in
-        GeometryReader { safe in
-            // 全屏时一律放右边。分屏且系统竖栏在左（抖多在左半屏）时跟视频页一样进左边那一列
-            // 否则左边那一列空着成黑边、侧栏挤在中间
-            let edge: HorizontalEdge = systemEdge == .leading && DYWindowSplit.isSplit ? .leading : .trailing
-            // 系统竖栏和侧栏同一边时，栏居中到那一列；不同边时离边 12
-            let column = systemEdge == edge ? (edge == .leading ? safe.safeAreaInsets.leading : safe.safeAreaInsets.trailing) : 0
-            // 跟视频页同一公式：有系统竖栏时栏居中在那一列（+光学微调）；没有时离边 12
-            let outer = column > 0 ? max(0, (column - Self.railWidth) / 2 + theme.media.expandedRailOpticalInset) : 12
-            // 内容区右侧要让出：栏宽 + 栏外留白 − 系统竖栏本身（那一列内容区本来就不占）
-            let reserve = max(0, Self.railWidth + outer * 2 - column)
-            // 概念：胶囊贴边（离边 6），内容区从屏幕物理右边算，只让出胶囊 + 边距，
-            // 系统竖栏那一列也拿来用；摄像头挖孔 / 横屏刘海另算，取大的
-            let concept = conceptNav != nil && edge == .trailing
-            let conceptReserve = conceptCapsuleLeft ? DYConceptMetrics.trailingReserve
-                                                    : Self.conceptTrailingReserve(safe, column: column)
-            ZStack(alignment: edge == .leading ? .leading : .trailing) {
-                messagePanes
-                    .padding(concept ? (conceptCapsuleLeft ? .leading : .trailing)
-                                     : (edge == .leading ? .leading : .trailing),
-                             concept ? conceptReserve : reserve)
-                    .ignoresSafeArea(.container, edges: concept ? (conceptCapsuleLeft ? .leading : .trailing) : [])
-                    .opacity(showingMine ? 0 : 1)
-                    .allowsHitTesting(!showingMine)
-                if showingMine || mineMounted, let mineContent {
-                    // 外层整页忽略了顶部安全区；「我的」自带导航栏，内容要让开状态栏 + 导航栏，
-                    // 否则页头（含「去登录」）被导航栏盖住、点不到。
-                    mineContent
-                        .environment(\.dyMineVisible, showingMine)
-                        .environment(\.dyTrailingColumnClaimed, concept)
-                        .safeAreaPadding(.top, messageTopInset)
-                        // 概念：「我的」整页铺满到屏幕右边，导航胶囊直接浮在上面
-                        .padding(edge == .leading ? .leading : .trailing, concept ? 0 : reserve)
-                        .ignoresSafeArea(.container, edges: concept ? .trailing : [])
-                        .opacity(showingMine ? 1 : 0)
-                        .allowsHitTesting(showingMine)
-                        .accessibilityHidden(!showingMine)
-                        .onAppear { mineMounted = true }
-                }
-                messageRail
-                    // 标签栏在底部时没有系统竖栏，离边距离由分类栏自己算，跟视频页同一列
-                    .padding(.horizontal, DYSideColumn.shared.barAtBottom ? 0 : outer)
-                    .frame(maxWidth: .infinity, alignment: edge == .leading ? .leading : .trailing)
-                    .ignoresSafeArea(edges: .horizontal)
-            }
-        }
-    }
-    }
+    // MARK: 布局
 
-    private var messagePanes: some View {
-        Group {
-            GeometryReader { geo in
-                let split = horizontalSizeClass == .regular && DYMessageSidebarLayout.showsSplit(in: geo.size, window: chatModel.windowSize)
-                let folded = isHalfFolded || DYDuoMetrics.foldIsActive(geo)
-                let hinge = DYDuoMetrics.hingeSplit(geo)
-                let foldCenter = hinge.flatMap { $0.book ? ($0.video.maxX + $0.panel.minX) / 2 : nil }
-                    ?? (geo.size.width + geo.safeAreaInsets.trailing - geo.safeAreaInsets.leading) / 2
-                let listWidth = split ? (folded ? foldCenter : DYMessageSidebarLayout.listWidth(fraction: sidebarFraction, in: geo.size.width)) : geo.size.width
-                let detailWidth = split ? geo.size.width - listWidth : geo.size.width
-                let rtl = layoutDirection == .rightToLeft
-                let direction: CGFloat = rtl ? -1 : 1
-                let routeAnimation: Animation? = split ? nil : .easeInOut(duration: reduceMotion ? 0.12 : 0.26)
-                ZStack(alignment: .topLeading) {
-                    root
-                        .frame(width: listWidth, height: geo.size.height)
-                        .clipped()
-                        // 分栏时联系人和聊天之间画一条明显的竖线
-                        .overlay(alignment: rtl ? .leading : .trailing) {
-                            if split {
-                                theme.messages.splitDivider
-                                    .frame(width: theme.messages.splitDividerWidth)
-                                    .ignoresSafeArea()
-                                    .allowsHitTesting(false)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        .padding(.trailing, split ? detailWidth : 0)
-                        .offset(x: !split && navigation.hasDetail && !reduceMotion ? -direction * geo.size.width * 0.18 : 0)
-                        .opacity(!navigation.hasDetail || split ? 1 : 0)
-                        .animation(routeAnimation, value: navigation.hasDetail)
-                        .allowsHitTesting(!navigation.hasDetail || split)
-                        .accessibilityHidden(navigation.hasDetail && !split)
-                    if split && !navigation.hasDetail {
-                        ContentUnavailableView("选择一条消息", systemImage: "bubble.left.and.bubble.right",
-                            description: Text("在左侧选择会话，继续聊天。"))
-                            .frame(width: detailWidth, height: geo.size.height)
-                            .padding(.leading, listWidth)
-                    }
-                    detailPane
-                        .frame(width: detailWidth, height: geo.size.height)
-                        .clipped()
-                        // Place the pane in layout coordinates. A visual offset
-                        // leaves Duo's half-fold clipping on the original pane.
-                        .padding(.leading, split ? listWidth : 0)
-                        .offset(x: !split && !navigation.hasDetail && !reduceMotion ? direction * geo.size.width : 0)
-                        .opacity(navigation.hasDetail ? 1 : 0.001)
-                        .animation(routeAnimation, value: navigation.hasDetail)
-                        .allowsHitTesting(navigation.hasDetail)
-                        .accessibilityHidden(!navigation.hasDetail)
-                    if split && !folded {
-                        let dragTop = messageTopInset + 72
-                        let dragHeight = max(44, geo.size.height - dragTop - 88)
-                        DYMessageDivider(fraction: $sidebarFraction, width: geo.size.width)
-                            .frame(height: dragHeight)
-                            // Keep the hit target on the chat side so swiping a
-                            // conversation works. Leave the avatar and composer
-                            // clear so the transparent target never swallows taps.
-                            .position(x: rtl ? detailWidth - 22 : listWidth + 22, y: dragTop + dragHeight / 2)
-                    }
-                }
-                .clipped()
-                .onChange(of: split, initial: true) { _, value in sidebarVisible = value }
-                .onChange(of: listWidth, initial: true) { _, value in sidebarWidth = value }
-                .onChange(of: geo.size, initial: true) { _, size in
-                    messageSize = size
-                }
-                .onHingeChange { _, context in isHalfFolded = context.hinge?.status == .partiallyOpen }
-            }
-            .modifier(DYEdgeSwipeBack(action: backFromMessage))
-        }
-    }
-
-    // MARK: 右侧栏（样式、宽度、底部位置照搬视频页右侧栏：54pt 玻璃胶囊、27pt 线框图标、下方小字）
-
-    private static let railWidth: CGFloat = 54
-
-    /// 概念模式内容区离屏幕物理右边的距离：胶囊宽 + 离边 + 8 的间隙；
-    /// 硬件右侧安全区（横屏刘海）、压到右边的摄像头遮挡区比这个大就让到它们外面
-    private static func conceptTrailingReserve(_ geo: GeometryProxy, column: CGFloat) -> CGFloat {
-        let physicalWidth = geo.size.width + column
-        var r = max(DYConceptMetrics.trailingReserve, DYDuoMetrics.windowRightInset)
-        for region in geo.reservedRegions(kind: .occlusion) where region.isActive {
-            let f = region.frame
-            // 只认挖孔大小的遮挡（状态栏那种宽条不算），且在右半边
-            guard f.width > 1, f.height > 1, f.width <= 80, f.midX > physicalWidth / 2 else { continue }
-            r = max(r, physicalWidth - f.minX + 4)
-        }
-        let v = min(r, 140)
-        if v != lastConceptReserve {
-            lastConceptReserve = v
-            DYLiveModel.log("DDMSG concept-reserve=\(Int(v)) column=\(Int(column)) width=\(Int(physicalWidth))")
-        }
-        return v
-    }
-    @MainActor private static var lastConceptReserve: CGFloat = -1
-
-    /// 右缘按钮列所在那一条里，系统遮挡区（状态栏时间 / 信号圈 / 摄像头）的下沿；没有就 0。
-    /// 遮挡区只报一部分时，Duo 右侧有系统状态列就至少按屏高 1/4 算（时间 + 信号圈约占到那里）
-    private static func trailingStatusBottom(_ geo: GeometryProxy) -> CGFloat {
-        let w = geo.size.width, h = geo.size.height
-        let strip = CGRect(x: w - 80, y: 0, width: 80, height: h)
-        var bottom: CGFloat = 0
-        for region in geo.reservedRegions(kind: .occlusion) where region.isActive {
-            let f = region.frame
-            guard f.width > 1, f.height > 1, f.minY < h / 2, f.intersects(strip) else { continue }
-            bottom = max(bottom, f.maxY)
-        }
-        if DYDuoMetrics.isDuoHardware, DYDuoMetrics.windowRightInset > 20 { bottom = max(bottom, h * 0.25) }
-        return min(bottom, h * 0.45)
-    }
-
-    /// 取放得下的最大尺寸：整列（返回键 + 分类胶囊）顶边要落在状态列下沿 + 8 以下
-    private static func conceptRailLayout(height h: CGFloat, rows: Int, hasBack: Bool,
-                                          statusBottom: CGFloat, backGap: CGFloat) -> DYConceptRailLayout {
-        let base = DYConceptRailLayout.forScreen(height: h, avatar: false)
-        guard hasBack, statusBottom > 0 else { return base }
-        let backExtra = DYConceptMetrics.width + backGap
-        let limit = max(12, statusBottom + 8)
-        func fits(_ l: DYConceptRailLayout) -> Bool {
-            let capsule = DYConceptRailLayout.verticalPadding * 2 + l.rowHeight * CGFloat(rows) + l.spacing * CGFloat(max(0, rows - 1))
-            let bottom = DYConceptMetrics.centeredRailBottom(screenHeight: h, railHeight: capsule)
-            return h - bottom - capsule - backExtra >= limit
-        }
-        if fits(base) { return base }
-        for i in 1...20 {
-            let l = DYConceptRailLayout.at(CGFloat(i) / 20, avatar: false)
-            if fits(l) { return l }
-        }
-        return DYConceptRailLayout.at(1, avatar: false)
-    }
-
-    @ViewBuilder private var messageRail: some View {
-        if conceptNav != nil {
-            conceptMessageRail
-        } else {
-            classicMessageRail
-        }
-    }
-
-    /// 概念简洁：上面一根分类胶囊（跟视频页互动胶囊同尺寸、同位置：列中心对齐屏幕中心），下面是首页导航胶囊。
-    /// 信息首页不要返回（点导航胶囊的推荐就回去）；进了聊天 / 分类详情才在分类胶囊上面放一颗返回，退回信息列表
-    private var conceptMessageRail: some View {
-        GeometryReader { screen in
-            let h = screen.size.height
-            let rows = showingMine ? 0 : (navigation.isChat ? 5 : 4)
-            let hasBack = !showingMine && navigation.hasDetail
-            // 返回键在分类胶囊上面：整列不能伸进右侧系统状态列（时间 / 信号圈），否则返回键被盖住点不到
-            let statusBottom: CGFloat = conceptCapsuleLeft ? 0 : Self.trailingStatusBottom(screen)
-            let l = Self.conceptRailLayout(height: h, rows: rows, hasBack: hasBack, statusBottom: statusBottom,
-                                           backGap: theme.media.actionGroupSpacing)
-            let railHeight = DYConceptRailLayout.verticalPadding * 2 + l.rowHeight * CGFloat(rows) + l.spacing * CGFloat(max(0, rows - 1))
-            ZStack(alignment: conceptCapsuleLeft ? .bottomLeading : .bottomTrailing) {
-                VStack(spacing: theme.media.actionGroupSpacing) {
-                    if !showingMine && navigation.hasDetail {
-                        Button { backFromMessage() } label: {
-                            Image(systemName: "chevron.backward")
-                                .font(.title2.weight(.medium))
-                                .foregroundStyle(Color.primary)
-                                .frame(width: DYConceptMetrics.width, height: DYConceptMetrics.width)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .glassEffect(.regular.interactive(), in: .circle)
-                        .disabled(openingChat != nil)
-                        .accessibilityLabel("返回")
-                        .accessibilityIdentifier("douyin.messages.back")
-                    }
-                    // 「我的」不放分类胶囊：账号入口在名字旁的倒三角
-                    if !showingMine {
-                    VStack(spacing: l.spacing) {
-                        do {
-                            conceptCategory(.interactive, "heart", "互动",
-                                            (counts[DYNoticeGroup.comment.rawValue] ?? 0) + (counts[DYNoticeGroup.digg.rawValue] ?? 0), l)
-                            conceptCategory(.fans, "person", "粉丝", counts[DYNoticeGroup.fans.rawValue] ?? 0, l)
-                            conceptCategory(.system, "bell", "系统", counts[DYNoticeGroup.system.rawValue] ?? 0, l)
-                            conceptCategory(.stranger, "person.crop.circle.badge.questionmark", "陌生人", strangerBadge, l)
-                            if navigation.isChat {
-                                conceptRailItem("ellipsis", "更多", showChatOptions, 0, id: "douyin.messages.more", l) { showChatOptions = true }
-                                    .popover(isPresented: $showChatOptions) {
-                                        if let web = chatModel.web, let id = navigation.chatID {
-                                            DYChatOptionsPopover(web: web, conversationID: id) { Task { await readConversations() } }
-                                                .presentationCompactAdaptation(.popover)
-                                        }
+    /// 系统分栏：外屏收成一栏，内屏左列表右聊天，半折叠时系统按折痕对半分
+    private var splitView: some View {
+        NavigationSplitView(columnVisibility: .constant(.all), preferredCompactColumn: compactColumn) {
+            NavigationStack(path: $navigation.path) {
+                conversationList
+                    .navigationDestination(for: DYMessagePage.self) { page in
+                        switch page {
+                        case .notices:
+                            DYNoticeCenterScreen(bridge: bridge, counts: counts, onWeb: onWeb,
+                                                 onViewedGroup: { viewedGroups.insert($0) })
+                        case .strangers:
+                            DYStrangerListScreen(
+                                onOpen: { row in
+                                    // 我没关注的普通单聊：和主列表同一条路，输入框也接上
+                                    if !row.stranger, row.id.hasPrefix("conversation:") {
+                                        Task { await openConversation(row) }
+                                        return
                                     }
-                            }
+                                    navigation.openChat(row.id)
+                                    if row.id.hasPrefix("conversation:") {
+                                        Task {
+                                            await nativeChat.open(row.id)
+                                            markChatRead(row.id, fallbackLast: row.lastMessageID)
+                                        }
+                                    } else {
+                                        cache.markConversationReadLocally(row.id, lastMessageID: row.lastMessageID)
+                                    }
+                                },
+                                onOpeningChanged: { openingChat = $0 ? "stranger" : nil })
                         }
                     }
-                    .padding(.vertical, DYConceptRailLayout.verticalPadding)
-                    .frame(width: DYConceptMetrics.width)
-                    .ddMediaGlassCapsule()
-                    .frame(width: DYRailCapsule.columnWidth)
-                    }
-                }
-                .padding(conceptCapsuleLeft ? .leading : .trailing,
-                         DYConceptMetrics.edge - (DYRailCapsule.columnWidth - DYConceptMetrics.width) / 2)
-                .padding(.bottom, DYSideColumn.railBottom(DYConceptMetrics.centeredRailBottom(screenHeight: h, railHeight: railHeight, items: DYSideColumn.navItems)))
-                .frame(maxWidth: .infinity, maxHeight: .infinity,
-                       alignment: conceptCapsuleLeft ? .bottomLeading : .bottomTrailing)
-                .themeShadow(.mediaLabel)
-                // 单列侧栏：分类胶囊跟系统标签栏在同一列
-                .modifier(DYStatusColumnAlign(enabled: conceptCapsuleLeft == DYSideColumn.followsLeft,
-                                              tag: "messages", onLeft: conceptCapsuleLeft))
-                if keyboardFrame == nil, !navigation.hasDetail, let conceptNav {
-                    conceptNav(showingMine, liveEntryBadge) { mine in
-                        withAnimation(.easeOut(duration: 0.18)) { showingMine = mine }
-                    }
-                }
             }
+            .toolbar(removing: .sidebarToggle)
+        } detail: {
+            NavigationStack { detail }
         }
-        .ignoresSafeArea()
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("douyin.messages.rail")
+        .navigationSplitViewStyle(.balanced)
     }
 
-    private func conceptCategory(_ route: DYMsgRoute, _ icon: String, _ title: String, _ badge: Int, _ l: DYConceptRailLayout) -> some View {
-        conceptRailItem(icon, title, navigation.category == route, badge, id: "douyin.messages.rail.\(route)", l) {
-            selectCategory(route)
-        }
+    /// 单栏时显示哪一栏：开着聊天就是聊天。系统返回键和右滑返回会把它写回列表
+    private var compactColumn: Binding<NavigationSplitViewColumn> {
+        Binding(get: { navigation.isChat ? .detail : .sidebar },
+                set: { if $0 != .detail { leaveChat() } })
     }
 
-    /// 和视频页 DYConceptRailButton 同一套：实心图标、跟屏高缩放；选中用主题强调色，未读数角标
-    private func conceptRailItem(_ icon: String, _ title: String, _ selected: Bool, _ badge: Int, id: String,
-                                 _ l: DYConceptRailLayout, action: @escaping () -> Void) -> some View {
-        let tint = selected ? theme.accent.color(for: scheme) : theme.media.onMedia.color(for: scheme)
-        return Button(action: action) {
-            DYConceptRailLabel(icon: icon.hasSuffix(".fill") || icon == "ellipsis" ? icon : icon + ".fill", text: title, tint: tint,
-                               scale: l.glyph, number: l.number)
-                .overlay(alignment: .topTrailing) {
-                    if badge > 0 {
-                        Text(badge > 99 ? "99+" : String(badge))
-                            .font(.system(size: 9, weight: .bold)).monospacedDigit()
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 4).padding(.vertical, 1.5)
-                            .background(theme.status.danger.color(for: scheme), in: .capsule)
-                            .offset(x: -2, y: -2)
-                    }
-                }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .accessibilityValue(badge > 0 ? "\(badge) 条未读" : "")
-        .accessibilityIdentifier(id)
-    }
-
-    private var classicMessageRail: some View {
-        VStack(spacing: theme.media.actionGroupSpacing) {
-            // 返回：单独一颗圆（跟视频页从搜索进入时的返回圆钮一致）
-            Button {
-                // 信息、我的是并列两页：返回只退当前页里的上一层，到顶就关掉整页回视频（不再「我的 → 返回 → 信息」）
-                if !showingMine && navigation.hasDetail { backFromMessage() }
-                else if let onClose { onClose() } else { dismissRoot() }
-            } label: {
-                Image(systemName: "chevron.backward")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(Color.primary)
-                    .frame(width: 50, height: 50)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .circle)
-            .disabled(openingChat != nil)
-            .accessibilityLabel("返回")
-            .accessibilityIdentifier(!showingMine && navigation.hasDetail ? "douyin.messages.back" : "douyin.messages.close")
-            // 四个分类 + 聊天时的「更多」只属于信息页；「我的」页把这组隐藏着占位、「账号」放在同一位置，
-            // 两页栏高一样，返回键不会上下跳
-            if !showingMine {
-                VStack(spacing: theme.media.actionItemSpacing) {
-                    railItem(.interactive, icon: "heart", title: "互动",
-                             badge: (counts[DYNoticeGroup.comment.rawValue] ?? 0) + (counts[DYNoticeGroup.digg.rawValue] ?? 0))
-                    railItem(.fans, icon: "person", title: "粉丝", badge: counts[DYNoticeGroup.fans.rawValue] ?? 0)
-                    railItem(.system, icon: "bell", title: "系统", badge: counts[DYNoticeGroup.system.rawValue] ?? 0)
-                    railItem(.stranger, icon: "person.crop.circle.badge.questionmark", title: "陌生人", badge: strangerBadge)
-                    if navigation.isChat { chatMoreRailButton }
-                }
-                .padding(.vertical, 8)
-                .frame(width: Self.railWidth)
-                .glassEffect(.regular, in: .capsule)
-            } else {
-                // 「我的」页：「账号」放在分类组的位置，整组高度跟信息页四个分类一样（空着占位），
-                // 两页栏高一致，返回键不上下跳
-                VStack(spacing: theme.media.actionItemSpacing) {
-                    railButton(icon: "person.2.circle", title: "账号", selected: false, badge: 0,
-                               id: "douyin.mine.accounts.rail") { NotificationCenter.default.post(name: .dyOpenAccounts, object: nil) }
-                    .glassEffect(.regular, in: .capsule)
-                    Spacer(minLength: 0)
-                }
-                .padding(.vertical, 8)
-                .frame(width: Self.railWidth, height: 48 * 4 + theme.media.actionItemSpacing * 3 + 16)
-            }
-            // 我的：直接进「我的」
-            if mineContent != nil || onMine != nil {
-                VStack(spacing: theme.media.actionItemSpacing) {
-                    railButton(icon: "bubble.left.and.bubble.right", title: "信息", selected: !showingMine, badge: 0,
-                               dot: showingMine && unreadTotal > 0,
-                               id: "douyin.messages.tab.messages") {
-                        if showingMine { withAnimation(.easeOut(duration: 0.18)) { showingMine = false } }
-                    }
-                    railButton(icon: "person.crop.circle", title: "我的", selected: showingMine, badge: 0,
-                               id: "douyin.messages.mine") {
-                        if mineContent != nil {
-                            if !showingMine { withAnimation(.easeOut(duration: 0.18)) { showingMine = true } }
-                        } else { onMine?() }
-                    }
-                }
-                    .padding(.vertical, 6)
-                    .frame(width: Self.railWidth)
-                    .glassEffect(.regular, in: .capsule)
-            }
-        }
-        // 跟视频页右侧栏同一套避让：状态栏（时间/信号环）显示时是系统遮挡区，
-        // 聊天页多一颗「更多」栏变高，返回键会顶进去被盖住。只量栏本身（不含 Spacer），
-        // 被挡住就整列往下让，最多让进底部 92pt 留白；状态栏隐藏时不动。
-        .modifier(DYRailReservedNudge(railEdge: DYWindowSplit.isSplit ? .leading : .trailing, verticalSpace: 0...92, disabled: keyboardFrame != nil))
-        // 底部位置跟视频页一致：离底 92pt。
-        // 键盘弹出时底部安全区（home 条那一段）消失，贴底排的栏会被顶上去一截 —— 补回来，栏就不动。
-        .padding(.bottom, keyboardFrame == nil ? 92 : 92 - keyboardBottomInset)
-        .frame(maxHeight: .infinity, alignment: .bottom)
-        .themeShadow(.floatingPanel)
-        .ignoresSafeArea(.keyboard)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("douyin.messages.rail")
-    }
-
-    private func railItem(_ route: DYMsgRoute, icon: String, title: String, badge: Int) -> some View {
-        railButton(icon: icon, title: title, selected: !showingMine && navigation.category == route, badge: badge,
-                   id: "douyin.messages.rail.\(route)") {
-            if showingMine { showingMine = false }
-            selectCategory(route)
+    @ViewBuilder private var detail: some View {
+        if navigation.isChat {
+            chatPane
+        } else {
+            ContentUnavailableView("选择一条消息", systemImage: "bubble.left.and.bubble.right",
+                                   description: Text("在左侧选择会话，继续聊天。"))
         }
     }
 
-    /// 导航胶囊「信息」角标：跟首页入口同一口径（免打扰、隐藏、陌生人、我没关注的都不算），但用信息页手上最新的列表实时算，
-    /// 看完消息回到列表就跟着变，不用退回视频页才刷新
+    /// 「通知」入口的未读：互动 + 粉丝 + 系统
+    private var noticeBadge: Int {
+        [DYNoticeGroup.comment, .digg, .fans, .system].reduce(0) { $0 + (counts[$1.rawValue] ?? 0) }
+    }
+
+    /// 标签栏「信息」角标：免打扰、隐藏、陌生人、我没关注的都不算
     private var liveEntryBadge: Int {
         func n(_ r: DYConversationRow) -> Int { Int(r.badge) ?? (r.badge.isEmpty ? 0 : 1) }
-        let notices = [DYNoticeGroup.comment, .digg, .fans, .system].reduce(0) { $0 + (counts[$1.rawValue] ?? 0) }
         let chats = conversations
             .filter { cache.hiddenConversations[$0.id] == nil && $0.muted != true && !$0.stranger && !cache.isUnfollowed($0) }
             .reduce(0) { $0 + n($1) }
-        return notices + chats
+        return noticeBadge + chats
     }
-
-    /// 信息页所有未读：互动 + 粉丝 + 系统 + 陌生人 + 聊天会话
-    private var unreadTotal: Int {
-        let notices = [DYNoticeGroup.comment, .digg, .fans, .system].reduce(0) { $0 + (counts[$1.rawValue] ?? 0) }
-        let chats = conversations.reduce(0) { $0 + (Int($1.badge) ?? ($1.badge.isEmpty ? 0 : 1)) }
-        return notices + chats + strangerBadge
-    }
-
-    private func railButton(icon: String, title: String, selected: Bool, badge: Int, dot: Bool = false, id: String,
-                            action: @escaping () -> Void) -> some View {
-        let tint = selected ? theme.accent.color(for: scheme) : Color.primary
-        return Button(action: action) {
-            VStack(spacing: 2) {
-                Image(systemName: selected ? icon + ".fill" : icon)
-                    .font(.system(size: 23, weight: .regular, design: .rounded))
-                    .foregroundStyle(tint)
-                    .frame(width: 34, height: 30)
-                    .overlay(alignment: .topTrailing) {
-                        if badge > 0 {
-                            Text(badge > 99 ? "99+" : String(badge))
-                                .font(.system(size: 9, weight: .bold)).monospacedDigit()
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 4).padding(.vertical, 1.5)
-                                .background(theme.status.danger.color(for: scheme), in: .capsule)
-                                .offset(x: 8, y: -3)
-                        } else if dot {
-                            Circle().fill(theme.status.danger.color(for: scheme))
-                                .frame(width: 8, height: 8)
-                                .offset(x: 2, y: 1)
-                                .accessibilityIdentifier(id + ".dot")
-                        }
-                    }
-                Text(title).font(.caption2.weight(.medium))
-                    .foregroundStyle(selected ? tint : Color.secondary)
-                    .lineLimit(1).minimumScaleFactor(0.7)
-            }
-            .frame(width: Self.railWidth, height: 48)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .accessibilityValue(badge > 0 ? "\(badge) 条未读" : (dot ? "有未读" : ""))
-        .accessibilityIdentifier(id)
-    }
-
 
     private var strangerBadge: Int {
         let panel = cache.strangerUnread ?? strangerConversations.reduce(0) { $0 + (Int($1.badge) ?? 0) }
@@ -1553,55 +1080,139 @@ struct DYMessagesScreen: View {
     private var unfollowedConversations: [DYConversationRow] { conversations.filter { cache.isUnfollowed($0) } }
     private var strangerConversations: [DYConversationRow] { conversations.filter(\.stranger) }
 
-    private var conversationRows: some View {
-        Group {
-            if conversations.isEmpty {
-                Text(chatStatus).font(.footnote).foregroundStyle(.secondary).padding(20)
-            }
-            ForEach(friendConversations) { row in
-                Button { Task { await openConversation(row) } } label: {
-                    DYConversationCell(row: row, compact: compactSidebar, relation: cache.relationLabel(row), followsMe: cache.followsMe(row))
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("douyin.conversation.row")
-                .listRowBackground(navigation.chatID == row.id ? theme.messages.selectedRow : row.isPinned == true ? theme.messages.pinnedRow : .clear)
-                .accessibilityAddTraits(navigation.chatID == row.id ? .isSelected : [])
-                // 不再.disabled：点会话时整列表变「禁用」→ 所有行一起变暗，打开完再变亮。
-                // 防连点由 openConversation / 改会话流程开头的 guard 负责，视觉上不动列表。
-                .accessibilityValue(row.isPinned == true ? "已置顶" : "")
-                .anchorPreference(key: DYMessageRowBoundsKey.self, value: .bounds) {
-                    row.isPinned == true ? [row.id: $0] : [:]
-                }
-                // 只保留左滑：右滑会跟左缘右滑返回上一层冲突，置顶并入左滑菜单
-                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    Button("删除", systemImage: "trash", role: .destructive) { deletingConversation = row }
-                    Button("不显示", systemImage: "eye.slash") {
-                        Task { await hideConversation(row) }
-                    }
-                    .tint(.gray)
-                    .accessibilityHint("仅从此账号的本机列表隐藏，收到新消息时恢复，聊天记录保留")
-                    Button(row.isPinned == true ? "取消置顶" : "置顶", systemImage: row.isPinned == true ? "pin.slash" : "pin.fill") {
-                        Task { await changeConversation(row, action: row.isPinned == true ? .unpin : .pin) }
-                    }
-                    .tint(.orange)
-                }
-            }
-            // Hidden rows still belong to the official list; keep pagination available
-            // even when every loaded friend conversation is hidden locally.
-            if !conversations.isEmpty, !DYNativeChat.enabled {
-                Group {
-                    if loadingMoreConversations {
-                        HStack(spacing: 8) { ProgressView(); Text("正在加载更早的会话…") }
-                    } else if conversationsExhausted {
-                        Text("没有更多会话了").foregroundStyle(.secondary)
-                    } else {
-                        Button("加载更多会话") { Task { await loadMoreConversations(minNewFriends: 10) } }
-                    }
-                }
-                .font(.footnote).padding(16)
-                .accessibilityIdentifier("douyin.conversation.more")
+    // MARK: 会话列表
+
+    private enum ListItem: Identifiable {
+        case chat(DYConversationRow)
+        case strangers(DYConversationRow?)
+        var id: String {
+            switch self {
+            case .chat(let row): row.id
+            case .strangers: "strangers"
             }
         }
+    }
+
+    /// 会话按置顶、时间排；「陌生人消息」收成一行，按里面最新一条的时间插进去
+    private var listItems: [ListItem] {
+        var items = friendConversations.map(ListItem.chat)
+        let latest = (cache.strangerRows + unfollowedConversations + strangerConversations).max { $0.sortTime < $1.sortTime }
+        // 还没查过：排在置顶下面，入口别丢；查过确实没有：沉到最后
+        let time = latest?.sortTime ?? (cache.strangerUnread == nil ? .infinity : -1)
+        let at = friendConversations.firstIndex { $0.isPinned != true && $0.sortTime < time } ?? items.count
+        items.insert(.strangers(latest), at: at)
+        return items
+    }
+
+    private var matchedConversations: [DYConversationRow] {
+        friendConversations.filter { $0.name.localizedStandardContains(trimmedQuery) || $0.preview.localizedStandardContains(trimmedQuery) }
+    }
+    private var matchedFriends: [DYFriend] { friends.filter { $0.name.localizedStandardContains(trimmedQuery) } }
+    private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// 选中 = 打开这条聊天；内屏由系统画选中底色
+    private var selection: Binding<String?> {
+        Binding(get: { navigation.chatID }, set: { id in
+            guard let id, id != navigation.chatID, let row = conversations.first(where: { $0.id == id }) else { return }
+            Task { await openConversation(row) }
+        })
+    }
+
+    private var conversationList: some View {
+        List(selection: selection) {
+            if trimmedQuery.isEmpty {
+                ForEach(listItems) { item in
+                    switch item {
+                    case .chat(let row): conversationRow(row)
+                    case .strangers(let latest): strangersRow(latest)
+                    }
+                }
+                .listSectionSeparator(.hidden, edges: .top)
+            } else {
+                if !matchedConversations.isEmpty {
+                    Section("会话") { ForEach(matchedConversations) { conversationRow($0) } }
+                }
+                if !matchedFriends.isEmpty {
+                    Section("朋友") {
+                        ForEach(matchedFriends) { friend in
+                            Button { openFriend(friend) } label: { DYConversationFriendLabel(friend: friend) }
+                                .foregroundStyle(.primary)
+                        }
+                    }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .overlay {
+            if !trimmedQuery.isEmpty {
+                if matchedConversations.isEmpty && matchedFriends.isEmpty { ContentUnavailableView.search(text: trimmedQuery) }
+            } else if conversations.isEmpty {
+                if let error {
+                    ContentUnavailableView {
+                        Label("消息加载失败", systemImage: "exclamationmark.bubble")
+                    } description: { Text(error) } actions: {
+                        Button("重试") { Task { await loadRoot() } }
+                    }
+                } else {
+                    ContentUnavailableView(chatStatus, systemImage: "bubble.left.and.bubble.right")
+                }
+            }
+        }
+        .accessibilityIdentifier("douyin.messages.list")
+        .refreshable { await loadRoot() }
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索")
+        .navigationTitle("信息")
+        .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            if let onClose {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(role: .close) { onClose() }
+                        .accessibilityIdentifier("douyin.messages.close")
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("通知", systemImage: "bell") { navigation.show(.notices) }
+                    .accessibilityValue(noticeBadge > 0 ? "\(noticeBadge) 条未读" : "")
+                    .badge(noticeBadge)
+                    .accessibilityIdentifier("douyin.messages.notices")
+            }
+        }
+    }
+
+    private func conversationRow(_ row: DYConversationRow) -> some View {
+        DYConversationCell(row: row, relation: cache.relationLabel(row), followsMe: cache.followsMe(row))
+            .tag(row.id)
+            .accessibilityIdentifier("douyin.conversation.row")
+            .accessibilityValue(row.isPinned == true ? "已置顶" : "")
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                Button("删除", systemImage: "trash", role: .destructive) { deletingConversation = row }
+                pinButton(row).tint(.orange)
+                hideButton(row).tint(.gray)
+            }
+            .contextMenu {
+                pinButton(row)
+                hideButton(row)
+                Button("删除", systemImage: "trash", role: .destructive) { deletingConversation = row }
+            }
+    }
+
+    private func pinButton(_ row: DYConversationRow) -> some View {
+        let pinned = row.isPinned == true
+        return Button(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.slash" : "pin") {
+            Task { await changeConversation(row, action: pinned ? .unpin : .pin) }
+        }
+    }
+
+    private func hideButton(_ row: DYConversationRow) -> some View {
+        Button("不显示", systemImage: "eye.slash") { Task { await hideConversation(row) } }
+            .accessibilityHint("仅从此账号的本机列表隐藏，收到新消息时恢复，聊天记录保留")
+    }
+
+    private func strangersRow(_ latest: DYConversationRow?) -> some View {
+        NavigationLink(value: DYMessagePage.strangers) {
+            DYConversationStrangersLabel(latest: latest, unread: strangerBadge)
+        }
+        .accessibilityIdentifier("douyin.messages.strangers")
     }
 
     private func hideConversation(_ row: DYConversationRow) async {
@@ -1612,8 +1223,7 @@ struct DYMessagesScreen: View {
         if navigation.chatID == row.id {
             guard !composer.working else { return }
             guard cache.accountScope == account else { return }
-            openedFromShare = false
-            _ = navigation.back()
+            navigation.closeChat()
             restoreConversationList()
         }
         cache.hide(row)
@@ -1683,7 +1293,7 @@ struct DYMessagesScreen: View {
                 conversations.removeAll { $0.id == row.id }
                 cache.snapshot.conversations = conversations
                 cache.save()
-                if navigation.chatID == row.id { backFromMessage() }
+                if navigation.chatID == row.id { leaveChat() }
             } else {
                 var updated = row
                 updated.isPinned = action == .pin
@@ -1698,41 +1308,6 @@ struct DYMessagesScreen: View {
         }
     }
 
-
-    /// 往下翻网页的私信列表，直到多读到 minNewFriends 条主列表会话（好友/群）或翻到底。
-    /// 网页会话列表是虚拟列表，只渲染可视区：必须边滚边读，一次滚 0.8 屏只能读到下一屏。
-    /// 粉丝私信多的账号，前面一大段全被归进「陌生人消息」，好友会话排在后面——以前按钮只滚一屏，看着像加载不出来。
-    private func loadMoreConversations(minNewFriends: Int, maxSteps: Int = 60) async {
-        if DYNativeChat.enabled { conversationsExhausted = true; return }
-        guard !loadingMoreConversations, openingChat == nil, changingConversation == nil,
-              !navigation.isChat, let web = chatModel.web else { return }
-        let account = cache.accountScope
-        loadingMoreConversations = true
-        defer { loadingMoreConversations = false }
-        let startTotal = conversations.count
-        let startFriends = friendConversations.count
-        var steps = 0, stalls = 0
-        var bottom = false
-        while steps < maxSteps, !Task.isCancelled, cache.accountScope == account, !navigation.isChat {
-            steps += 1
-            let r = (try? await web.callAsyncJavaScript(Self.scrollConversationsJS, arguments: [:], contentWorld: .page)) as? String ?? "none"
-            try? await Task.sleep(for: .milliseconds(450))
-            let before = conversations.count
-            await readConversations()
-            if r == "none" { break }
-            if r == "bottom" {
-                // 到底先等懒加载：抖音网页滚到底才去拉下一页会话
-                if conversations.count == before { stalls += 1 } else { stalls = 0 }
-                if stalls >= 4 { bottom = true; break }
-                try? await Task.sleep(for: .milliseconds(600))
-            } else { stalls = 0 }
-            if friendConversations.count - startFriends >= minNewFriends { break }
-        }
-        conversationsExhausted = bottom
-        DYLiveModel.log("DDCONVMORE steps=\(steps) total=\(startTotal)->\(conversations.count) friends=\(startFriends)->\(friendConversations.count) bottom=\(bottom)")
-        // 滚回顶部：轮询只读已渲染的行，停在底部就看不到最新消息了
-        _ = try? await web.callAsyncJavaScript(Self.scrollConversationsTopJS, arguments: [:], contentWorld: .page)
-    }
 
     private func readConversations() async {
         let account = DYMessageCache.shared.accountScope
@@ -1795,7 +1370,7 @@ struct DYMessagesScreen: View {
         cache.selectedChat = row
         chatDOMReady = true
         chatPlaceholder = nil
-        navigation.openChat(row.id, from: nil)
+        navigation.openChat(row.id)
         composerAttachFailed = nil
         composer.setAccountScope(cache.accountScope)
         if !row.stranger { composer.attachNative(id: row.id) }
@@ -1927,7 +1502,7 @@ struct DYMessagesScreen: View {
         lastOpenUsedSnapshot = chatPlaceholder != nil
         DYLiveModel.log("DDCHAT_SNAP open id=\(row.id.suffix(6)) hit=\(chatPlaceholder != nil)")
         cache.selectedChat = row
-        navigation.openChat(row.id, from: nil)
+        navigation.openChat(row.id)
         var result = await DYChatOpener.open(row, web: web)
         if case .notReady = result {
             try? await Task.sleep(for: .milliseconds(1200))
@@ -1935,7 +1510,6 @@ struct DYMessagesScreen: View {
         }
         switch result {
         case .opened:
-            openedFromShare = false
             // 揭开前把所有「之后才会定」的布局一次定好（仍在黑底转圈后面做）：
             //   ① 原生输入框接管：隐藏网页输入框、定高度和底部留白（以前要等 1s 轮询才做 → 输入框跳）
             //   ② 顶部留白（原生表头高度）（以前默认 72，轮询后改成真实值 → 消息整体下移）
@@ -1943,7 +1517,7 @@ struct DYMessagesScreen: View {
             let t1 = Date()
             composer.setAccountScope(cache.accountScope)
             await composer.refresh(web: web, id: row.id)
-            _ = await DYChatWebBridge.snapshot(web, headerInset: messageTopInset + 72)
+            _ = await DYChatWebBridge.snapshot(web, headerInset: 0)
             let settled = await DYChatOpener.settle(web)
             guard navigation.chatID == row.id else { return }
             chatDOMReady = true
@@ -1976,7 +1550,7 @@ struct DYMessagesScreen: View {
     private func rollbackOpen() {
         chatDOMReady = true
         chatPlaceholder = nil
-        _ = navigation.back()
+        navigation.closeChat()
         cache.selectedChat = nil
         restoreConversationList()
     }
@@ -2002,8 +1576,7 @@ struct DYMessagesScreen: View {
                     cache.unhide(row.id)
                     cache.selectedChat = row
                     updateConversation(row)
-                    openedFromShare = true
-                    navigation.openChat(row.id, from: nil)
+                    navigation.openChat(row.id)
                     // 原生聊天要主动加载消息，否则分享后进来是上一次的旧内容或空白，退出重进才有
                     if DYNativeChat.enabled, row.id.hasPrefix("conversation:") {
                         Task {
@@ -2020,23 +1593,12 @@ struct DYMessagesScreen: View {
         shareOpenFailed = true
     }
 
-    private func backFromMessage() {
-        DYLiveModel.log("DDCHAT back tap detail=\(navigation.hasDetail) opening=\(openingChat ?? "-") working=\(composer.working)")
-        guard navigation.hasDetail, openingChat == nil else { return }
-        #if DEBUG
-        let started = Date()
-        #endif
-        Task {
-            guard !composer.working else { return }
-            openedFromShare = false
-            let wasChat = navigation.isChat
-            if navigation.back() { return }
-            #if DEBUG
-            DYLiveModel.log("DDCHAT_TIMING back_native_ms=\(Int(Date().timeIntervalSince(started) * 1000))")
-            #endif
-            guard wasChat else { return }
-            restoreConversationList()
-        }
+    /// 关掉聊天回列表（系统返回键、右滑返回、删除当前会话）
+    private func leaveChat() {
+        guard navigation.isChat else { return }
+        DYLiveModel.log("DDCHAT back opening=\(openingChat ?? "-") working=\(composer.working)")
+        navigation.closeChat()
+        restoreConversationList()
     }
 
     private func restoreConversationList() {
@@ -2067,86 +1629,34 @@ struct DYMessagesScreen: View {
         await DYChatSnapshotCache.shared.capture(web, key: key)
     }
 
-    private func selectCategory(_ route: DYMsgRoute) {
-        guard openingChat == nil, !composer.working else { return }
-        openedFromShare = false
-        visitedRoutes.insert(route)
-        let wasChat = navigation.isChat
-        navigation.select(route)
-        if wasChat { restoreConversationList() }
-    }
+    // MARK: 聊天
 
-    /// Lists retain identity/scroll position, while the chat WKWebView stays mounted.
-    private var detailPane: some View {
-        ZStack {
-            ForEach([DYMsgRoute.interactive, .fans, .system, .stranger], id: \.self) { route in
-                if visitedRoutes.contains(route) {
-                    let visible = !navigation.isChat && navigation.category == route
-                    let active = visible
-                    Group {
-                        if route == .stranger {
-                            DYStrangerListScreen(isActive: active, embedded: true, topInset: messageTopInset,
-                                onOpen: { row in
-                                    navigation.openChat(row.id, from: .stranger)
-                                    if DYNativeChat.enabled, row.id.hasPrefix("conversation:") {
-                                        Task {
-                                            await nativeChat.open(row.id)
-                                            markChatRead(row.id, fallbackLast: row.lastMessageID)
-                                        }
-                                    } else {
-                                        cache.markConversationReadLocally(row.id, lastMessageID: row.lastMessageID)
-                                    }
-                                },
-                                onOpeningChanged: { openingChat = $0 ? "stranger" : nil })
-                        } else {
-                            DYNoticeListScreen(bridge: bridge, route: route, onWeb: onWeb,
-                                onViewedGroup: { group in viewedGroups[route, default: []].insert(group) },
-                                isActive: active, embedded: true, topInset: messageTopInset)
-                        }
-                    }
-                    .offset(x: !sidebarVisible && !reduceMotion && navigation.isChat && navigation.category == route
-                        ? (layoutDirection == .rightToLeft ? 1 : -1) * messageSize.width * 0.18 : 0)
-                    .opacity(visible ? 1 : 0)
-                    .animation(sidebarVisible ? nil : .easeInOut(duration: reduceMotion ? 0.12 : 0.26), value: navigation.isChat)
-                    .allowsHitTesting(active)
-                    .accessibilityElement(children: .contain)
-                    .accessibilityHidden(!active)
-                }
-            }
-            chatPane
-                .offset(x: !sidebarVisible && !reduceMotion && navigation.category != nil && !navigation.isChat
-                    ? (layoutDirection == .rightToLeft ? -1 : 1) * messageSize.width : 0)
-                .opacity(navigation.isChat ? 1 : 0.001)
-                .animation(sidebarVisible ? nil : .easeInOut(duration: reduceMotion ? 0.12 : 0.26), value: navigation.isChat)
-                .allowsHitTesting(navigation.isChat)
-                .accessibilityHidden(!navigation.isChat)
-        }
-    }
-
-    private var showsNativeChat: Bool {
-        guard DYNativeChat.enabled else { return false }
-        guard let row = selectedChat else { return true }
-        return row.id.hasPrefix("conversation:")
+    /// 会话没有原生会话 id（网页陌生人面板里的行）时，才把网页聊天直接露出来
+    private var showsWebChat: Bool {
+        guard navigation.isChat, let row = selectedChat else { return false }
+        return !row.id.hasPrefix("conversation:")
     }
 
     private var chatPane: some View {
-        ZStack(alignment: .topLeading) {
-            Color.ddMessageChatBackground
-            DYChatWebSurface(model: chatModel, active: chatSurfaceActive)
-                .padding(.bottom, chatKeyboardOverlap)
-                // 网页是 UIView，跟着键盘动画逐帧改高度会逐帧重排（输入/收起发卡）。这里直接改，不参与动画。
-                .animation(nil, value: chatKeyboardOverlap)
-                // 原生聊天：网页只在后台承载输入框（发送用），不显示、不接触摸
-                .opacity(showsNativeChat ? 0.001 : (chatDOMReady ? 1 : 0))
-                .allowsHitTesting(!showsNativeChat)
-                .accessibilityHidden(showsNativeChat)
-                .accessibilityIdentifier("douyin.messages.chat.detail")
-                .accessibilityValue(lastOpenUsedSnapshot ? "snapshot" : "fresh")
-            if showsNativeChat, navigation.isChat, let row = selectedChat {
-                Color.ddMessageChatBackground
-                DYNativeChatView(model: nativeChat, row: row,
-                    topInset: messageTopInset + 72,
-                    bottomInset: max(composerBarHeight, composer.height) + composer.bottomInset + 12 + chatKeyboardOverlap,
+        ZStack {
+            Color.ddMessageChatBackground.ignoresSafeArea()
+            if showsWebChat {
+                DYChatWebSurface(model: chatModel, active: chatSurfaceActive)
+                    .opacity(chatDOMReady ? 1 : 0)
+                    .accessibilityIdentifier("douyin.messages.chat.detail")
+                    .accessibilityValue(lastOpenUsedSnapshot ? "snapshot" : "fresh")
+                if !chatDOMReady {
+                    if let chatPlaceholder {
+                        Image(uiImage: chatPlaceholder)
+                            .resizable()
+                            .frame(width: chatPlaceholder.size.width, height: chatPlaceholder.size.height)
+                            .accessibilityIdentifier("douyin.messages.chat.snapshot")
+                    } else {
+                        ProgressView()
+                    }
+                }
+            } else if let row = selectedChat {
+                DYNativeChatView(model: nativeChat, row: row, topInset: 8, bottomInset: 12,
                     onVideo: { id in openSharedVideo(id) },
                     onPhoto: { urls, i in photo = DYPhotoViewerTarget(urls: urls, start: i) },
                     onPhotoData: { img in
@@ -2154,65 +1664,12 @@ struct DYMessagesScreen: View {
                             photo = DYPhotoViewerTarget(urls: [URL(string: "about:blank")!], start: 0, fallbacks: [d])
                         }
                     },
-                    onProfile: row.kind == 1 && !(row.sec ?? "").isEmpty
-                        ? { chatAuthor = .init(name: row.name, avatar: row.avatar, secUid: row.sec) } : nil,
+                    onProfile: chatProfile(row),
                     onDelete: DYNativeSwitch.deleteMessage.on ? { m in Task { await deleteNativeMessage(m) } } : nil)
                     .task { await DYEmojiStore.shared.load(bridge: bridge) }
             }
-            if !DYNativeChat.enabled, !chatDOMReady, navigation.isChat {
-                // 打开会话期间：有上次的聊天画面就直接铺上（像微信，点进去立刻有内容），
-                // 没有才用聊天室底色 + 转圈；都不露网页的会话列表
-                ZStack(alignment: .topLeading) {
-                    Color.ddMessageChatBackground
-                    if let chatPlaceholder {
-                        Image(uiImage: chatPlaceholder)
-                            .resizable()
-                            .frame(width: chatPlaceholder.size.width, height: chatPlaceholder.size.height)
-                            .accessibilityIdentifier("douyin.messages.chat.snapshot")
-                    } else {
-                        ProgressView().tint(.primary)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                }
-                .transition(.opacity)
-                .allowsHitTesting(true)
-            }
-            if navigation.isChat, let row = selectedChat {
-                let author: DYAweme.Author? = row.kind == 1 && !(row.sec ?? "").isEmpty
-                    ? .init(name: row.name, avatar: row.avatar, secUid: row.sec) : nil
-                DYChatHeader(row: row, maximumWidth: max(160, messageSize.width - (sidebarVisible ? sidebarWidth : 0) - 24),
-                    onProfile: author.map { target in { chatAuthor = target } })
-                .padding(12)
-                .padding(.top, messageTopInset)
-            }
         }
-        .overlay(alignment: .bottom) {
-            if DYNativeChat.enabled, navigation.isChat, !composer.isConnected(to: navigation.chatID) {
-                Group {
-                    if let id = navigation.chatID, composerAttachFailed == id, let row = cache.selectedChat, row.id == id {
-                        Button {
-                            composerAttachFailed = nil
-                            composerAttach?.cancel()
-                            composerAttach = Task { await attachComposer(row) }
-                        } label: {
-                            Label("输入框没连上，点此重试", systemImage: "arrow.clockwise").font(.footnote)
-                        }
-                        .accessibilityIdentifier("douyin.messages.composer.retry")
-                    } else {
-                        HStack(spacing: 8) { ProgressView(); Text("输入框连接中…").font(.footnote).foregroundStyle(.secondary) }
-                    }
-                }
-                    .padding(.horizontal, 16).padding(.vertical, 12)
-                    .glassEffect(.regular, in: .capsule)
-                    .padding(.bottom, composer.bottomInset + chatKeyboardOverlap)
-                    .accessibilityIdentifier("douyin.messages.composer.connecting")
-            }
-            if composer.isConnected(to: navigation.chatID) {
-                DYChatComposer(model: composer, active: navigation.isChat && openingChat == nil, bridge: bridge)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerBarHeight = $0 }
-                    .padding(.horizontal, 16).padding(.bottom, composer.bottomInset + chatKeyboardOverlap)
-            }
-        }
+        .safeAreaBar(edge: .bottom) { composerBar }
         .overlay(alignment: .center) {
             if let tip = videoTip {
                 Text(tip).font(.footnote.weight(.medium)).foregroundStyle(.white)
@@ -2221,10 +1678,54 @@ struct DYMessagesScreen: View {
                     .allowsHitTesting(false)
             }
         }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { chatPaneFrame = $0 }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { noteKeyboard($0) }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { noteKeyboard($0, hidden: true) }
-        .accessibilityElement(children: .contain)
+        .navigationTitle(selectedChat?.name ?? "")
+        .navigationBarTitleDisplayMode(.inline)
+        // 图片正在发：先别让人退出去，退出会断开输入框
+        .navigationBarBackButtonHidden(composer.working)
+        .toolbar {
+            if let row = selectedChat {
+                ToolbarItem(placement: .principal) { DYChatHeader(row: row, onProfile: chatProfile(row)) }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("聊天设置", systemImage: "ellipsis") { showChatOptions = true }
+                        .accessibilityIdentifier("douyin.messages.more")
+                        .popover(isPresented: $showChatOptions) {
+                            if let web = chatModel.web, let id = navigation.chatID {
+                                DYChatOptionsPopover(web: web, conversationID: id) { Task { await readConversations() } }
+                                    .presentationCompactAdaptation(.popover)
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    private func chatProfile(_ row: DYConversationRow) -> (() -> Void)? {
+        guard row.kind == 1, let sec = row.sec, !sec.isEmpty else { return nil }
+        return { chatAuthor = .init(name: row.name, avatar: row.avatar, secUid: sec) }
+    }
+
+    @ViewBuilder private var composerBar: some View {
+        Group {
+            if composer.isConnected(to: navigation.chatID) {
+                DYChatComposer(model: composer, active: navigation.isChat && openingChat == nil, bridge: bridge)
+            } else if let id = navigation.chatID, composerAttachFailed == id, let row = cache.selectedChat, row.id == id {
+                Button("输入框没连上，点此重试", systemImage: "arrow.clockwise") {
+                    composerAttachFailed = nil
+                    composerAttach?.cancel()
+                    composerAttach = Task { await attachComposer(row) }
+                }
+                .font(.footnote).buttonStyle(.glass)
+                .accessibilityIdentifier("douyin.messages.composer.retry")
+            } else if selectedChat?.stranger == true, !showsWebChat {
+                Text("陌生人消息暂时不能在这里回复").font(.footnote).foregroundStyle(.secondary)
+            } else if !showsWebChat {
+                HStack(spacing: 8) { ProgressView(); Text("输入框连接中…").font(.footnote).foregroundStyle(.secondary) }
+                    .padding(.horizontal, 16).padding(.vertical, 12)
+                    .glassEffect(.regular, in: .capsule)
+                    .accessibilityIdentifier("douyin.messages.composer.connecting")
+            }
+        }
+        .padding(.horizontal, 16).padding(.bottom, 8)
     }
 
     /// 陌生人聚合项展开后，进第一屏里第一个真实会话（没有则停在陌生人列表，也能返回）
@@ -2296,175 +1797,6 @@ struct DYMessagesScreen: View {
         let items: [DYConversationRow]
         let revision: String
         let visible: Int
-    }
-
-    /// 返回 "none"（找不到列表）/ "bottom"（已到底，等懒加载）/ "moved"
-    private static let scrollConversationsJS = #"""
-    const root = document.querySelector('[class*="ConversationListwrapper"]');
-    if (!root) return 'none';
-    const list = [root, ...root.querySelectorAll('div')].find(e => e.scrollHeight > e.clientHeight + 5 && !e.closest('[class*="StrangerConversationList"]'));
-    if (!list) return 'none';
-    if (list.scrollTop + list.clientHeight >= list.scrollHeight - 2) {
-      list.dispatchEvent(new Event('scroll', { bubbles: true }));
-      return 'bottom';
-    }
-    list.scrollTop += Math.max(200, list.clientHeight * 0.8);
-    list.dispatchEvent(new Event('scroll', { bubbles: true }));
-    return 'moved';
-    """#
-    private static let scrollConversationsTopJS = #"""
-    const root = document.querySelector('[class*="ConversationListwrapper"]');
-    const list = root && [root, ...root.querySelectorAll('div')].find(e => e.scrollHeight > e.clientHeight + 5 && !e.closest('[class*="StrangerConversationList"]'));
-    if (list) { list.scrollTop = 0; list.dispatchEvent(new Event('scroll', { bubbles: true })); }
-    return !!list;
-    """#
-
-    private var root: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("消息").font(compactSidebar ? .headline : .title2.weight(.semibold))
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 20)
-            .frame(height: theme.messages.headerHeight)
-            .padding(.top, messageTopInset)
-            .background(theme.messages.sidebarTint)
-            .accessibilityIdentifier("douyin.messages.list.title")
-            Divider()
-            List {
-                Group {
-                    friendStrip
-                    conversationRows
-                    if let error, recent.isEmpty {
-                        VStack(spacing: 10) {
-                            Text(error).font(.footnote).foregroundStyle(Color.primary.opacity(0.7)).multilineTextAlignment(.center)
-                            Button("重试") { Task { await loadRoot() } }.buttonStyle(.bordered)
-                        }
-                        .padding(24)
-                    }
-                }
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-            }
-            .listStyle(.plain)
-            .scrollEdgeEffectHidden(true, for: .all)
-            .scrollContentBackground(.hidden)
-            .scrollIndicators(.hidden)
-            .accessibilityIdentifier("douyin.messages.list")
-            .transformAnchorPreference(key: DYMessageRowBoundsKey.self, value: .bounds) { bounds, viewport in
-                bounds["viewport"] = viewport
-            }
-            .refreshable { await loadRoot() }
-        }
-        .background(theme.messages.sidebarTint)
-        .foregroundStyle(Color.primary)
-    }
-
-    @ViewBuilder
-    private var friendStrip: some View {
-        if !friends.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 16) {
-                    ForEach(friends) { p in
-                        Button { openFriend(p) } label: {
-                            VStack(spacing: 6) {
-                                CachedAsyncImage(url: p.avatar.flatMap(URL.init(string:))) { img in
-                                    img.resizable().scaledToFill()
-                                } placeholder: {
-                                    Circle().fill(Color.primary.opacity(0.1))
-                                }
-                                .frame(width: 58, height: 58)
-                                .clipShape(Circle())
-                                .overlay(Circle().stroke(Color.primary.opacity(0.18), lineWidth: 1))
-                                Text(p.name)
-                                    .font(.caption)
-                                    .foregroundStyle(Color.primary.opacity(0.85))
-                                    .lineLimit(1)
-                                    .frame(width: 64)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-            }
-            // 横向 ScrollView 默认会铺进安全区（Duo 侧栏下面），裁回内容框
-            .scrollClipDisabled(false)
-            .clipped()
-        }
-    }
-
-
-
-
-    private var chatMoreRailButton: some View {
-        railButton(icon: "ellipsis", title: "更多", selected: showChatOptions, badge: 0,
-                   id: "douyin.messages.more") { showChatOptions = true }
-            .popover(isPresented: $showChatOptions) {
-                if let web = chatModel.web, let id = navigation.chatID {
-                    DYChatOptionsPopover(web: web, conversationID: id) {
-                        Task { await readConversations() }
-                    }
-                    .presentationCompactAdaptation(.popover)
-                }
-            }
-            .onChange(of: showChatOptions) { _, showing in
-                if !showing, let web = chatModel.web, let id = navigation.chatID {
-                    Task { await DYChatWebBridge.closeOptions(web, id: id) }
-                }
-            }
-    }
-
-
-
-    private func railCategory(_ route: DYMsgRoute, icon: String, badge: Int) -> some View {
-        let selected = navigation.category == route
-        return Button { selectCategory(route) } label: {
-            Image(systemName: icon)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(selected ? theme.accent.color(for: scheme) : Color.primary)
-                .frame(width: 44, height: 44)
-                .contentShape(.rect)
-                .overlay(alignment: .topTrailing) {
-                    if badge > 0 {
-                        Text(badge > 99 ? "99+" : String(badge)).font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
-                            .padding(.horizontal, 4).padding(.vertical, 1.5)
-                            .background(theme.accent.color(for: scheme), in: .capsule)
-                            .offset(x: 2, y: 2)
-                    }
-                }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(route == .system ? "系统消息" : route.title)
-        .accessibilityValue(badge > 0 ? "\(badge) 条未读" : "")
-        .accessibilityIdentifier("douyin.messages.rail.\(route)")
-    }
-
-    private func category(_ route: DYMsgRoute, icon: String, tint: Color, badge: Int) -> some View {
-        Button { selectCategory(route) } label: {
-            VStack(spacing: 7) {
-                Image(systemName: icon).font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.white).frame(width: 34, height: 34)
-                    .background(tint, in: .circle)
-                    .overlay(alignment: .topTrailing) {
-                        if badge > 0 {
-                            Text(badge > 99 ? "99+" : String(badge)).font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
-                                .padding(.horizontal, 4).padding(.vertical, 2)
-                                .background(theme.accent.color(for: scheme), in: .capsule)
-                                .offset(x: 8, y: -4)
-                        }
-                    }
-                Text(route == .system ? "系统消息" : route.title).font(.caption2)
-                    .lineLimit(1).minimumScaleFactor(0.8)
-                    .foregroundStyle(navigation.category == route ? theme.accent.color(for: scheme) : .primary)
-            }
-            .frame(maxWidth: .infinity, minHeight: 58)
-            .contentShape(.rect)
-        }
-        .accessibilityIdentifier("douyin.messages.\(route)")
-        .accessibilityValue(badge > 0 ? "\(badge) 条未读" : "")
     }
 
     private static var contactFriends: [DYFriend] {
@@ -2542,7 +1874,36 @@ struct DYMessagesScreen: View {
     }
 }
 
-// MARK: - 二级页（互动 / 粉丝 / 系统）
+// MARK: - 通知（互动 / 粉丝 / 系统）
+
+struct DYNoticeCenterScreen: View {
+    let bridge: DouyinBridge
+    let counts: [Int: Int]
+    let onWeb: (URL) -> Void
+    let onViewedGroup: (Int) -> Void
+    @State private var route: DYMsgRoute = .interactive
+
+    private func unread(_ r: DYMsgRoute) -> Int { r.readGroups.reduce(0) { $0 + (counts[$1] ?? 0) } }
+
+    var body: some View {
+        DYNoticeListScreen(bridge: bridge, route: route, onWeb: onWeb, onViewedGroup: onViewedGroup)
+            .id(route)
+            .safeAreaBar(edge: .top) {
+                Picker("通知类型", selection: $route) {
+                    ForEach(DYMsgRoute.allCases, id: \.self) { r in
+                        Text(unread(r) > 0 ? "\(r.title) \(unread(r))" : r.title).tag(r)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16).padding(.bottom, 8)
+                .accessibilityIdentifier("douyin.notice.segments")
+            }
+            .navigationTitle("通知")
+            .navigationBarTitleDisplayMode(.inline)
+            // 互动没有未读、别的有：直接停在有未读的那一段
+            .onAppear { if unread(route) == 0, let r = DYMsgRoute.allCases.first(where: { unread($0) > 0 }) { route = r } }
+    }
+}
 
 struct DYNoticeListScreen: View {
     let bridge: DouyinBridge
@@ -2550,11 +1911,6 @@ struct DYNoticeListScreen: View {
     let onWeb: (URL) -> Void
     let onViewedGroup: (Int) -> Void
     let isActive: Bool
-    let embedded: Bool
-    /// 嵌在信息页右侧时外层整页忽略了顶部安全区：标题行要让开状态栏，否则「全部互动」下拉落在系统导航栏底下，点不到
-    /// 。跟左侧「消息」标题同一个值，两边顶部对齐。
-    var topInset: CGFloat = 0
-    @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
     @ObservedObject private var emojiStore = DYEmojiStore.shared
 
@@ -2585,18 +1941,13 @@ struct DYNoticeListScreen: View {
     @State private var approved: Set<String> = []
     @State private var toast: String?
     @FocusState private var replyFocused: Bool
-    /// 整页现在不跟键盘避让（右侧栏会错位），回复栏自己垫到键盘上方
-    @State private var replyKeyboardInset: CGFloat = 0
-
     init(bridge: DouyinBridge, route: DYMsgRoute, onWeb: @escaping (URL) -> Void, onViewedGroup: @escaping (Int) -> Void,
-         isActive: Bool = true, embedded: Bool = false, topInset: CGFloat = 0) {
-        self.topInset = topInset
+         isActive: Bool = true) {
         self.bridge = bridge
         self.route = route
         self.onWeb = onWeb
         self.onViewedGroup = onViewedGroup
         self.isActive = isActive
-        self.embedded = embedded
         let group = route.filters.first ?? .all
         _group = State(initialValue: group)
         let cached = DYMessageCache.shared.page(group.requestGroup)
@@ -2606,9 +1957,23 @@ struct DYNoticeListScreen: View {
     }
 
     var body: some View {
-        presentedList.frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay { if opening { ProgressView().tint(.primary) } }
-        .background(Color.ddBackground.ignoresSafeArea())
+        list.frame(maxWidth: .infinity, maxHeight: .infinity)
+        .toolbar {
+            if route.filters.count > 1 {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu("筛选", systemImage: "line.3.horizontal.decrease") {
+                        Picker("筛选", selection: $group) {
+                            ForEach(route.filters) { g in
+                                Text(route.filterTitle(g)).tag(g)
+                                    .accessibilityIdentifier("douyin.notice.filter.\(g.rawValue)")
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("douyin.notice.filter")
+                }
+            }
+        }
+        .overlay { if opening { ProgressView() } }
         .dyReloginSheet(isPresented: $showRelogin, bridge: bridge) { ok in
             replyErr = ok ? "已核验账号资料；评论权限未确认，草稿已保留，请勿连续重发" : "未完成账号核验；原登录和草稿未自动清理"
         }
@@ -2648,13 +2013,7 @@ struct DYNoticeListScreen: View {
             DYListPlayer(bridge: bridge, title: p.item.desc.isEmpty ? "视频" : p.item.desc, items: [p.item], start: 0,
                          onAuthor: { author = $0.author }, commentFocus: p.focus, hardStopOnDismiss: true)
         }
-        .safeAreaInset(edge: .bottom) { if replying != nil { replyBar.padding(.bottom, replyKeyboardInset) } }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
-            setReplyKeyboard(note, hidden: false)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { note in
-            setReplyKeyboard(note, hidden: true)
-        }
+        .safeAreaInset(edge: .bottom) { if replying != nil { replyBar } }
         .overlay(alignment: .bottom) {
             if let t = toast {
                 Text(t).font(.footnote.weight(.medium)).foregroundStyle(.white)
@@ -2667,66 +2026,6 @@ struct DYNoticeListScreen: View {
     }
 
     // MARK: 直接回复评论
-
-    @ViewBuilder
-    private var presentedList: some View {
-        if embedded {
-            VStack(spacing: 0) {
-                HStack {
-                    Spacer(minLength: 0)
-                    if route.filters.count > 1 {
-                        Menu { filterChoices } label: {
-                            HStack(spacing: 6) {
-                                Text(route.filterTitle(group))
-                                Image(systemName: "chevron.down").font(.caption)
-                            }
-                            .font(.headline)
-                            .padding(.vertical, 14)
-                            .contentShape(Rectangle())
-                        }
-                        .accessibilityIdentifier("douyin.notice.filter")
-                    } else {
-                        Text(route.title).font(.headline).padding(.vertical, 14)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .frame(minHeight: theme.messages.headerHeight)
-                .padding(.top, topInset)
-                .background(Color.ddBackground)
-                Divider()
-                list
-            }
-        } else {
-            list
-                .navigationTitle(route.filterTitle(group))
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbarTitleMenu { filterChoices }
-        }
-    }
-
-    private var filterChoices: some View {
-        ForEach(route.filters) { g in
-            Button { group = g } label: {
-                if g == group { Label(route.filterTitle(g), systemImage: "checkmark") }
-                else { Text(route.filterTitle(g)) }
-            }
-            .accessibilityIdentifier("douyin.notice.filter.\(g.rawValue)")
-        }
-    }
-
-    /// 键盘在屏幕上多高，回复栏就往上垫多少（减掉窗口底部那段安全区，回复栏本来就在它上面）
-    private func setReplyKeyboard(_ note: Notification, hidden: Bool) {
-        var overlap: CGFloat = 0
-        if !hidden, let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, frame.height > 1 {
-            let window = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-                .flatMap(\.windows).first { $0.isKeyWindow }
-            overlap = max(0, frame.height - (window?.safeAreaInsets.bottom ?? 0))
-        }
-        let next = overlap > 0.5 ? overlap : 0
-        guard abs(next - replyKeyboardInset) > 0.5 else { return }
-        let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
-        withAnimation(.easeOut(duration: min(max(duration, 0.12), 0.35))) { replyKeyboardInset = next }
-    }
 
     private var replyBar: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -2854,52 +2153,54 @@ struct DYNoticeListScreen: View {
     @ViewBuilder
     private var list: some View {
         if let error, items.isEmpty {
-            VStack(spacing: 12) {
-                Text(error).font(.footnote).foregroundStyle(Color.primary.opacity(0.75)).multilineTextAlignment(.center)
-                Button("重试") { Task { await reload(reset: true) } }.buttonStyle(.bordered)
+            ContentUnavailableView {
+                Label("通知加载失败", systemImage: "exclamationmark.triangle")
+            } description: { Text(error) } actions: {
+                Button("重试") { Task { await reload(reset: true) } }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding()
         } else if items.isEmpty && loading {
-            ProgressView().tint(.primary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            ProgressView()
         } else if visibleItems.isEmpty && !hasMore {
-            Text("暂无消息").font(.footnote).foregroundStyle(Color.primary.opacity(0.5))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            ContentUnavailableView("暂无通知", systemImage: "bell.slash")
         } else {
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(visibleItems) { n in
-                        VStack(alignment: .leading, spacing: 0) {
-                            Button { Task { await open(n) } } label: { row(n) }
-                                .buttonStyle(.plain)
-                                .contextMenu {
-                                    Button("删除这条通知", systemImage: "trash", role: .destructive) { Task { await deleteNotice(n) } }
-                                        .accessibilityIdentifier("douyin.notice.delete")
-                                }
-                                .accessibilityIdentifier(n.isComment ? "douyin.notice.comment" : (n.awemeID == nil ? "douyin.notice.author" : "douyin.notice.video"))
-                                .accessibilityValue(n.hasRead ? "已读" : "未读")
-                            if n.isComment { commentActions(n) }
-                            if n.isFollowRequest { followRequestActions(n) }
-                            if (n.diggCount ?? 0) > 1, let aid = n.awemeID, !aid.isEmpty {
-                                Button { diggList = aid } label: {
-                                    Label("查看全部 \(n.diggCount ?? 0) 个赞", systemImage: "person.2")
-                                        .font(.caption).padding(.leading, 54).padding(.bottom, 8)
-                                }
-                                .buttonStyle(.plain)
-                                .foregroundStyle(Color.primary.opacity(0.6))
-                                .accessibilityIdentifier("douyin.notice.digglist")
+            List {
+                ForEach(visibleItems) { n in
+                    VStack(alignment: .leading, spacing: 0) {
+                        Button { Task { await open(n) } } label: { row(n) }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier(n.isComment ? "douyin.notice.comment" : (n.awemeID == nil ? "douyin.notice.author" : "douyin.notice.video"))
+                            .accessibilityValue(n.hasRead ? "已读" : "未读")
+                        if n.isComment { commentActions(n) }
+                        if n.isFollowRequest { followRequestActions(n) }
+                        if (n.diggCount ?? 0) > 1, let aid = n.awemeID, !aid.isEmpty {
+                            Button { diggList = aid } label: {
+                                Label("查看全部 \(n.diggCount ?? 0) 个赞", systemImage: "person.2")
+                                    .font(.caption).padding(.leading, 54).padding(.vertical, 8)
                             }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("douyin.notice.digglist")
                         }
-                        Divider().background(Color.primary.opacity(0.08))
                     }
-                    if hasMore {
-                        // id 跟条数走：加载完一页后转圈仍在屏幕上也会重新触发下一页
-                        ProgressView().tint(.primary).padding()
-                            .id(items.count)
-                            .onAppear { Task { await reload(reset: false) } }
+                    .alignmentGuide(.listRowSeparatorLeading) { _ in 54 }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button("删除", systemImage: "trash", role: .destructive) { Task { await deleteNotice(n) } }
+                            .accessibilityIdentifier("douyin.notice.delete")
+                    }
+                    .contextMenu {
+                        Button("删除这条通知", systemImage: "trash", role: .destructive) { Task { await deleteNotice(n) } }
                     }
                 }
+                if hasMore {
+                    // id 跟条数走：加载完一页后转圈仍在屏幕上也会重新触发下一页
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .listRowSeparator(.hidden)
+                        .id(items.count)
+                        .onAppear { Task { await reload(reset: false) } }
+                }
             }
+            .listStyle(.plain)
             .refreshable { await reload(reset: true) }
         }
     }
@@ -2970,8 +2271,7 @@ struct DYNoticeListScreen: View {
                     .clipShape(RoundedRectangle(cornerRadius: 4))
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.vertical, 4)
         .contentShape(Rectangle())
     }
 
@@ -3080,7 +2380,10 @@ struct DYNoticeListScreen: View {
                 .accessibilityIdentifier("douyin.notice.expand")
             }
             Button { startReply(n) } label: {
-                Label(replied.contains(n.id) ? "已回复" : "回复", systemImage: "arrowshape.turn.up.left")
+                HStack(spacing: 4) {
+                    Image(systemName: "arrowshape.turn.up.left")
+                    Text(replied.contains(n.id) ? "已回复" : "回复")
+                }
                     .padding(.vertical, 10).padding(.trailing, 8)
                     .contentShape(Rectangle())
             }
@@ -3090,8 +2393,7 @@ struct DYNoticeListScreen: View {
         .buttonStyle(.plain)
         .font(.caption.weight(.medium))
         .foregroundStyle(Color.primary.opacity(0.7))
-        .padding(.leading, 70)
-        .padding(.trailing, 16)
+        .padding(.leading, 54)
         // 按钮自己带了上下 10pt 点按区，外边距相应收一点，整行视觉间距比原来宽松但不至于空
         .padding(.top, 0)
         .padding(.bottom, 4)
@@ -3699,10 +3001,6 @@ enum DYChatOpener {
 // MARK: - 陌生人消息（原生二级页）
 
 struct DYStrangerListScreen: View {
-    var isActive = true
-    var embedded = false
-    /// 同互动页：嵌在信息页右侧时标题让开状态栏
-    var topInset: CGFloat = 0
     var onOpen: ((DYConversationRow) -> Void)? = nil
     var onOpeningChanged: (Bool) -> Void = { _ in }
     @ObservedObject private var cache = DYMessageCache.shared
@@ -3716,40 +3014,26 @@ struct DYStrangerListScreen: View {
         return (cache.unfollowedRows + cache.strangerRows.filter { !ids.contains($0.id) }).sorted(by: DYConversationRow.byTimeDesc)
     }
 
-    @ViewBuilder var body: some View {
-        if embedded {
-            content.safeAreaInset(edge: .top, spacing: 0) {
-                VStack(spacing: 0) {
-                    Text(DYMsgRoute.stranger.title).font(.headline).padding(.vertical, 14)
-                    Divider()
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.top, topInset)
-                .background(Color.ddBackground)
+    var body: some View {
+        List {
+            ForEach(allRows) { row in
+                Button { Task { await open(row) } } label: { line(row) }
+                    .foregroundStyle(.primary)
+                    // 不禁用整列（会整列变暗闪一下），防连点靠 open() 里的 guard
+                    .accessibilityIdentifier("douyin.stranger.row")
             }
-        } else {
-            content.navigationTitle(DYMsgRoute.stranger.title).navigationBarTitleDisplayMode(.inline)
+            .listSectionSeparator(.hidden, edges: .top)
         }
-    }
-
-    private var content: some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                if allRows.isEmpty {
-                    Text(status).font(.footnote).foregroundStyle(Color.primary.opacity(0.6)).padding(28)
-                }
-                ForEach(allRows) { row in
-                    Button { Task { await open(row) } } label: { line(row) }
-                        .buttonStyle(.plain)
-                        // 同上：不禁用整列（会整列变暗闪一下），防连点靠 open() 里的 guard
-                        .accessibilityIdentifier("douyin.stranger.row")
-                }
-            }
+        .listStyle(.plain)
+        .overlay {
+            if opening != nil { ProgressView() }
+            else if allRows.isEmpty { ContentUnavailableView(status, systemImage: "person.crop.circle.badge.questionmark") }
         }
-        .background(Color.ddBackground.ignoresSafeArea())
-        .foregroundStyle(Color.primary)
-        .overlay { if opening != nil { ProgressView().tint(.primary) } }
-        .task(id: isActive) { if isActive { await refresh() } else { await DYChatOpener.cancelStrangerScan() } }
+        .refreshable { await refresh() }
+        .navigationTitle("陌生人消息")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await refresh() }
+        .onDisappear { Task { await DYChatOpener.cancelStrangerScan() } }
     }
 
     private func refresh() async {
@@ -3781,7 +3065,7 @@ struct DYStrangerListScreen: View {
 
     /// 共用同一个网页聊天；嵌入模式由父级保存陌生人列表作为返回目的地。
     private func open(_ row: DYConversationRow) async {
-        guard isActive, opening == nil else { return }
+        guard opening == nil else { return }
         // 原生拿到的陌生人会话带真实会话 id：直接按原生聊天打开，不用展开网页面板
         if DYNativeSwitch.stranger.on, DYNativeChat.enabled, row.id.hasPrefix("conversation:"), let onOpen {
             cache.selectedChat = row
@@ -3802,22 +3086,6 @@ struct DYStrangerListScreen: View {
             status = "这条会话位置变了，已刷新列表，请再点一次"
             await refresh()
         }
-    }
-}
-
-/// 根页（fullScreenCover）没有导航栈可退，用左缘右滑关闭
-struct DYEdgeSwipeBack: ViewModifier {
-    let action: () -> Void
-    func body(content: Content) -> some View {
-        content.simultaneousGesture(
-            DragGesture(minimumDistance: 16)
-                .onEnded { v in
-                    if v.startLocation.x < 30, v.translation.width > 70,
-                       abs(v.translation.height) < abs(v.translation.width) {
-                        action()
-                    }
-                }
-        )
     }
 }
 

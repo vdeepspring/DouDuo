@@ -11,6 +11,44 @@ enum DYMessageFixture {
         return html.replacingOccurrences(of: "<script>", with: "<script>window.fixtureRejectDraft = true;")
     }
 
+    /// 原生列表 / 聊天用的假会话，id 和下面网页里的一致（置顶、删除会落到这张离线网页上）
+    @MainActor static func seed(_ cache: DYMessageCache) {
+        func row(_ id: String, _ name: String, _ text: String, _ ago: Double, badge: String = "", kind: Int = 1,
+                 pinned: Bool = false, muted: Bool = false) -> DYConversationRow {
+            var r = DYConversationRow(id: "conversation:" + id, name: name, avatar: nil, preview: text, time: ago < 3600 ? "10:30" : "昨天",
+                                      badge: badge, index: "0", stranger: false, kind: kind, sec: kind == 1 ? "sec-" + id : nil)
+            r.isPinned = pinned; r.muted = muted
+            r.lastMessageTime = Date().timeIntervalSince1970 - ago
+            return r
+        }
+        cache.snapshot.conversations = [
+            row("fixture-b", "一起去看海", "这张照片拍得很好看。", 600, badge: "12", kind: 2, pinned: true, muted: true),
+            row("fixture-a", "青禾", "晚点见，路上注意安全。", 60, badge: "2"),
+            row("fixture-c", "名字很长的测试联系人用来核对窄栏", "下次一起出去走走。", 1200),
+            row("fixture-d", "小满", "收到，谢谢。", 90000),
+        ] + (1...12).map { row("fixture-more-\($0)", "联系人 \($0)", "第 \($0) 条测试消息", 90000 + Double($0) * 3600) }
+        cache.snapshot.conversations.append(row("fixture-s", "路过的人", "你好，请问还在吗？", 900, badge: "1"))
+        cache.follow["sec-fixture-s"] = 0; cache.follower["sec-fixture-s"] = 0
+        cache.follower["sec-fixture-a"] = 1; cache.follow["sec-fixture-a"] = 2
+        cache.snapshot.counts = [2: 3, 3: 5, 401: 2]
+        cache.snapshot.friends = [DYFriend(name: "青山 3", avatar: nil, secUid: "sec-friend")]
+        func notice(_ i: Int, _ type: Int, _ action: String, _ detail: String) -> DYNotice {
+            DYNotice(id: "n\(i)", type: type, time: Date().timeIntervalSince1970 - Double(i) * 700, name: "用户 \(i)", avatar: nil,
+                     action: action, detail: detail, cover: nil, awemeID: "1", author: nil, hasRead: i > 2,
+                     cid: type == 31 ? "c\(i)" : nil)
+        }
+        let items = (1...10).map { $0 % 2 == 0 ? notice($0, 41, "赞了你的作品", "") : notice($0, 31, "评论了你的作品", "拍得真好，这是一条用来检查换行的评论。") }
+        for g in [700, 2, 3, 401, 961] { cache.store(DYCachedNoticePage(items: g == 961 ? [] : items, maxTime: 0, hasMore: false), group: g) }
+    }
+    static func messages(_ id: String) -> [DYIMMessage] {
+        (1...16).map { i in
+            var m = DYIMMessage(serverID: UInt64(i), type: 7, sender: i % 2 == 0 ? 0 : 7, createdMS: UInt64(Date().timeIntervalSince1970 * 1000) - UInt64(17 - i) * 90_000,
+                                content: #"{"aweType":700,"text":"第 \#(i) 条：今天的风景很好，想与你分享。"}"#)
+            m.index = UInt64(i)
+            return m
+        }
+    }
+
     static let html = #"""
     <!doctype html><html><head>
     <meta name="viewport" content="width=device-width,initial-scale=1">

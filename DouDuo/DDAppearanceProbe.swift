@@ -15,15 +15,11 @@ struct DDAppearanceStateProbe: View {
 
 struct DDAppearanceWebProbe: View {
     @Environment(\.colorScheme) private var scheme
-    @AppStorage(DDAppearance.key) private var appearance = DDAppearance.dark.rawValue
     @StateObject private var model = DouyinWebModel()
     @State private var report = ""
 
     var body: some View {
         VStack(spacing: 16) {
-            Picker("外观", selection: $appearance) {
-                ForEach(DDAppearance.allCases) { Text($0.title).tag($0.rawValue) }
-            }.pickerStyle(.segmented).padding(.horizontal)
             DouyinWebContainer(model: model, zoom: 1, start: ProcessInfo.processInfo.environment["DOUDUO_APPEARANCE_WEB_LIVE"] == "1" ? DouyinWeb.home : URL(string: "https://www.douyin.com/appearance-test")!)
             Text(report).font(.caption2).lineLimit(1).frame(height: 14).accessibilityIdentifier("appearance.web.report")
         }

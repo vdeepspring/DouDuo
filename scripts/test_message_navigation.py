@@ -5,28 +5,22 @@ root = pathlib.Path(__file__).resolve().parents[1]
 source = root / 'DouDuo/DYMessageNavigation.swift'
 assert source.exists(), 'RED: unified message detail navigation is not implemented'
 swift = '''
-enum DYMsgRoute: Hashable { case interactive, fans, system, stranger }
 @main struct NavigationTests {
  static func main() {
   var n = DYMessageNavigation()
-  precondition(!n.hasDetail)
-  n.select(.interactive)
-  precondition(n.category == .interactive && n.hasDetail && !n.isChat)
-  n.select(.fans)
-  precondition(n.category == .fans && !n.isChat)
-  n.openChat("friend", from: nil)
-  precondition(n.isChat && n.category == nil)
-  precondition(!n.back() && !n.hasDetail)
-  precondition(n.back()) // only root closes the message center
-  n.select(.stranger)
-  n.openChat("stranger-person", from: .stranger)
-  precondition(n.isChat && n.category == .stranger)
-  precondition(!n.back() && n.category == .stranger && !n.isChat)
-  precondition(!n.back() && !n.hasDetail)
-  n.openChat("friend", from: nil)
-  n.select(.system)
-  precondition(!n.isChat && n.category == .system)
-  print("PASS navigation: category switching, chat selection, stranger parent, layered back, root close")
+  precondition(!n.isChat && n.path.isEmpty)
+  n.show(.strangers)
+  n.openChat("someone")
+  precondition(n.isChat && n.path == [.strangers]) // 聊天盖在左栏上，左栏位置不丢
+  n.openChat("friend")
+  precondition(n.chatID == "friend")
+  n.closeChat()
+  precondition(!n.isChat && n.path == [.strangers]) // 先关聊天，再退左栏
+  n.show(.notices)
+  precondition(n.path == [.notices])
+  n.path = []
+  precondition(n == DYMessageNavigation())
+  print("PASS navigation: chat over list, layered back, page switching")
  }
 }
 '''

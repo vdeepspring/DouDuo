@@ -11,7 +11,6 @@ struct DYSettingsScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
-    @AppStorage(DDAppearance.key) private var appearance = DDAppearance.dark.rawValue
     @AppStorage(DYCameraCutout.key) private var islandRing = true
     @AppStorage(DYDuoStatusPrefs.outerShowKey) private var outerStatusShown = false
     @AppStorage(DYDuoStatusPrefs.barImmersiveHideKey) private var barImmersiveHide = false
@@ -45,19 +44,6 @@ struct DYSettingsScreen: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    DDSettingRow(icon: "circle.lefthalf.filled", tint: DDSettingTint.gray, title: "外观") {
-                        Picker("外观", selection: $appearance) {
-                            ForEach(DDAppearance.allCases) { mode in
-                                Text(mode.title).tag(mode.rawValue)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .frame(width: 192)
-                        .accessibilityIdentifier("settings.appearance")
-                    }
-                } header: { Text("界面") }
-
                 Section {
                     DDSettingRow(icon: "circle.dashed", tint: DDSettingTint.gray, title: "灵动岛进度圈",
                                  subtitle: "沉浸模式播放时，进度绕着灵动岛 / 前摄画一圈彩虹") {

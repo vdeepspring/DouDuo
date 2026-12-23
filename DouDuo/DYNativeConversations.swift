@@ -19,6 +19,9 @@ enum DYNativeConversationSync {
     static func read(account: String, bridge: DouyinBridge, minInterval: TimeInterval = 4) async -> DYConversationSync.Outcome {
         let cache = DYMessageCache.shared
         guard !account.isEmpty else { return .init() }
+        #if DEBUG
+        if DYMessageFixture.enabled { return .init(rows: cache.snapshot.conversations) }
+        #endif
         if let inflight { return await inflight.value }
         if Date().timeIntervalSince(lastFull) < minInterval {
             return .init(rows: cache.snapshot.conversations)

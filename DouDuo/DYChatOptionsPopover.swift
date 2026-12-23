@@ -7,8 +7,6 @@ struct DYChatOptionsPopover: View {
     let conversationID: String
     let onChange: () -> Void
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.appTheme) private var theme
-    @Environment(\.colorScheme) private var scheme
     @State private var options: [DYChatOption] = []
     @State private var loading = true
     @State private var working: String?
@@ -16,43 +14,30 @@ struct DYChatOptionsPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("聊天设置").font(.headline)
-                Spacer()
-                Button("关闭", systemImage: "xmark") { dismiss() }
-                    .labelStyle(.iconOnly).frame(width: 44, height: 44)
-                    .accessibilityIdentifier("douyin.messages.options.close")
-            }
-            .padding(.leading, 18).padding(.trailing, 8).padding(.top, 8)
-            Divider().padding(.horizontal, 18).padding(.bottom, 6)
             if loading {
                 ProgressView().frame(maxWidth: .infinity).padding(24)
             } else {
                 ScrollView {
                     VStack(spacing: 0) {
                         ForEach(options) { option in
-                            Button { Task { await perform(option) } } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: symbol(for: option.title))
-                                        .font(.body).foregroundStyle(.secondary).frame(width: 22)
-                                    Text(option.title).multilineTextAlignment(.leading)
-                                    Spacer(minLength: 16)
-                                    if working == option.id {
-                                        ProgressView()
-                                    } else if let checked = option.checked {
-                                        Image(systemName: checked ? "checkmark.circle.fill" : "circle")
-                                            .foregroundStyle(checked ? theme.accent.color(for: scheme) : .secondary)
-                                    } else {
-                                        Image(systemName: "chevron.forward").font(.caption).foregroundStyle(.secondary)
+                            Group {
+                                if let checked = option.checked {
+                                    Toggle(isOn: Binding(get: { checked }, set: { _ in Task { await perform(option) } })) { label(option) }
+                                } else {
+                                    Button { Task { await perform(option) } } label: {
+                                        HStack {
+                                            label(option)
+                                            Spacer(minLength: 16)
+                                            if working == option.id { ProgressView() }
+                                        }
+                                        .contentShape(.rect)
                                     }
+                                    .buttonStyle(.plain)
                                 }
-                                .frame(minHeight: 48)
-                                .padding(.horizontal, 18).padding(.vertical, 2)
-                                .contentShape(.rect)
                             }
-                            .buttonStyle(.plain)
+                            .frame(minHeight: 48)
+                            .padding(.horizontal, 18)
                             .disabled(working != nil || option.disabled)
-                            .accessibilityValue(option.checked.map { $0 ? "已开启" : "已关闭" } ?? "")
                         }
                         if let error {
                             Text(error).font(.footnote).foregroundStyle(.secondary).padding(16)
@@ -65,11 +50,14 @@ struct DYChatOptionsPopover: View {
             }
         }
         .frame(idealWidth: 300, maxWidth: 320)
-        .padding(.bottom, 8)
-        .tint(theme.accent.color(for: scheme))
+        .padding(.vertical, 8)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("douyin.messages.options")
         .task { await reload() }
+    }
+
+    private func label(_ option: DYChatOption) -> some View {
+        Label { Text(option.title) } icon: { Image(systemName: symbol(for: option.title)).foregroundStyle(.secondary) }
     }
 
     private func symbol(for title: String) -> String {

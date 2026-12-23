@@ -1,0 +1,24 @@
+#!/usr/bin/env python3
+"""信息页用系统控件：分栏、列表、搜索、工具栏都不自己画；外观跟随系统。只读源码检查。"""
+from pathlib import Path
+import sys
+R = Path(__file__).resolve().parents[1] / "DouDuo"
+every = "\n".join(p.read_text() for p in R.glob("*.swift"))
+msg = (R / "DouyinMessages.swift").read_text()
+screen = msg[msg.index("struct DYMessagesScreen: View"):msg.index("struct DYNoticeCenterScreen: View")]
+fails = []
+def check(ok, m):
+    print(("PASS " if ok else "FAIL ") + m)
+    if not ok: fails.append(m)
+check("NavigationSplitView(" in screen and "navigationSplitViewColumnWidth" not in screen, "系统分栏；不限左栏宽度，半折叠才能按折痕对半分")
+check("List(selection: selection)" in screen and ".searchable(text: $query" in screen, "系统列表和下拉搜索")
+check("allowsFullSwipe: false" in screen and "deletingConversation = row" in screen, "左滑删除要先确认，滑到底也不会直接删")
+check("DYNoticeCenterScreen(" in screen and ".badge(noticeBadge)" in screen, "互动 / 粉丝 / 系统合并成通知入口")
+check(all(x not in every for x in ("messageRail", "DYMessageDivider", "DYEdgeSwipeBack", "conceptNav:")), "自绘分类栏、拖动条、返回手势已删")
+bg = screen[screen.index("        splitView\n"):screen.index(".overlay {", screen.index("        splitView\n"))]
+check("DYChatWebSurface(" in bg, "发消息用的网页一直挂在分栏后面")
+check(".navigationBarBackButtonHidden(composer.working)" in screen, "图片发送中不能退出聊天")
+streak = screen[screen.index("row.streak != snapshot.streak"):][:700]
+check("conversations.first(where: { $0.id == id })" in streak, "更新火花不把旧未读写回列表")
+check("DDAppearance.key" not in every and "douyin_appearance_v1" not in every, "没有单独的外观设置，跟随系统")
+sys.exit(1 if fails else 0)

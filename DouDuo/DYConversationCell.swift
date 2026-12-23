@@ -2,73 +2,107 @@ import SwiftUI
 
 struct DYConversationCell: View {
     let row: DYConversationRow
-    var compact = false
     /// 对方和我的关注关系（关注了你 / 相互关注），名字后面一枚小标签
     var relation: DYRelationLabel? = nil
     /// 对方关注了我：头像右下角一颗红底爱心
     var followsMe = false
-    @Environment(\.appTheme) private var theme
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        Group {
-            if compact {
-                VStack(spacing: 6) {
-                    avatar
-                    Text(row.name).font(.caption).lineLimit(1)
-                    if let streak = row.streak { DYStreakBadge(streak: streak) }
-                }
-                .frame(maxWidth: .infinity)
-                .overlay(alignment: .topTrailing) { badge }
-            } else {
-                HStack(spacing: 12) {
-                    avatar
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 6) {
-                            Text(row.name).font(.body.weight(.semibold)).lineLimit(1)
-                            if let relation { DYRelationTag(label: relation) }
-                            if let streak = row.streak { DYStreakBadge(streak: streak) }
-                        }
-                        Text(row.preview).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                    }
+        DYConversationLabel(preview: row.preview, time: row.time, badge: row.badge,
+                            pinned: row.isPinned == true, muted: row.muted == true) {
+            CachedAsyncImage(url: row.avatar.flatMap(URL.init(string:))) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                DYAvatarPlaceholder()
+            }
+            .frame(width: 48, height: 48).clipShape(.circle)
+            .overlay(alignment: .bottomTrailing) {
+                if followsMe { DYFollowingHeart().offset(x: 3, y: 3) }
+            }
+            .accessibilityHidden(!followsMe)
+        } title: {
+            // 名字优先：放不下时先省关系标签，再省火花
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { name; tag; streak }
+                HStack(spacing: 6) { name; streak }
+                name
+            }
+        }
+    }
+
+    private var name: some View { Text(row.name).font(.headline).lineLimit(1) }
+    @ViewBuilder private var tag: some View { if let relation { DYRelationTag(label: relation) } }
+    @ViewBuilder private var streak: some View { if let streak = row.streak { DYStreakBadge(streak: streak) } }
+}
+
+/// 会话列表的一行：头像、标题、预览，右边时间和未读。会话和「陌生人消息」共用
+private struct DYConversationLabel<Avatar: View, Title: View>: View {
+    let preview: String
+    let time: String
+    let badge: String
+    var pinned = false
+    var muted = false
+    @ViewBuilder let avatar: Avatar
+    @ViewBuilder let title: Title
+
+    var body: some View {
+        HStack(spacing: 12) {
+            avatar
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    title
                     Spacer(minLength: 0)
-                    VStack(alignment: .trailing, spacing: 8) {
-                        Text(row.time).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                        badge
+                    if pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.secondary).accessibilityLabel("已置顶") }
+                    Text(time).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                }
+                HStack(spacing: 6) {
+                    Text(preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if muted { Image(systemName: "bell.slash.fill").font(.caption2).foregroundStyle(.secondary).accessibilityLabel("免打扰") }
+                    if !badge.isEmpty {
+                        Text(badge).font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(.white)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(muted ? AnyShapeStyle(.gray) : AnyShapeStyle(.red), in: .capsule)
+                            .accessibilityLabel("\(badge) 条未读")
                     }
                 }
             }
         }
-        .foregroundStyle(.primary)
-        .padding(.horizontal, compact ? 8 : 16)
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, minHeight: 76)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(.separator).frame(height: 0.5)
-                .padding(.leading, compact ? 8 : 76).padding(.trailing, compact ? 8 : 16)
-        }
-        .contentShape(.rect)
+        .padding(.vertical, 4)
     }
+}
 
-    private var avatar: some View {
-        CachedAsyncImage(url: row.avatar.flatMap(URL.init(string:))) { image in
-            image.resizable().scaledToFill()
-        } placeholder: {
-            Image(systemName: "person.crop.circle.fill").resizable().scaledToFit()
-                .foregroundStyle(.secondary)
-        }
-        .frame(width: 48, height: 48).clipShape(.circle)
-        .overlay(alignment: .bottomTrailing) {
-            if followsMe { DYFollowingHeart().offset(x: 3, y: 3) }
-        }
-        .accessibilityHidden(!followsMe)
+private struct DYAvatarPlaceholder: View {
+    var body: some View {
+        Image(systemName: "person.crop.circle.fill").resizable().scaledToFit().foregroundStyle(.secondary)
     }
+}
 
-    @ContentBuilder private var badge: some View {
-        if !row.badge.isEmpty {
-            Text(row.badge).font(.caption2.weight(.bold)).foregroundStyle(.white)
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(.red, in: .capsule)
+/// 「陌生人消息」收成的一行
+struct DYConversationStrangersLabel: View {
+    let latest: DYConversationRow?
+    let unread: Int
+
+    var body: some View {
+        DYConversationLabel(preview: latest.map { "\($0.name)：\($0.preview)" } ?? "没关注的人发来的消息",
+                            time: latest?.time ?? "", badge: unread > 0 ? (unread > 99 ? "99+" : String(unread)) : "") {
+            Image(systemName: "person.fill.questionmark").font(.title3).foregroundStyle(.white)
+                .frame(width: 48, height: 48).background(.gray, in: .circle)
+                .accessibilityHidden(true)
+        } title: {
+            Text("陌生人消息").font(.headline).lineLimit(1)
+        }
+    }
+}
+
+/// 搜索结果里的朋友
+struct DYConversationFriendLabel: View {
+    let friend: DYFriend
+    var body: some View {
+        HStack(spacing: 12) {
+            CachedAsyncImage(url: friend.avatar.flatMap(URL.init(string:))) { $0.resizable().scaledToFill() } placeholder: { DYAvatarPlaceholder() }
+                .frame(width: 40, height: 40).clipShape(.circle).accessibilityHidden(true)
+            Text(friend.name).font(.body).lineLimit(1)
         }
     }
 }

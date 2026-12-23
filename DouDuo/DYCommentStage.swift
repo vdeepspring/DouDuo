@@ -40,8 +40,6 @@ struct DYCommentStage<Feed: View, Author: View>: View {
     /// 布局结果回报给外层（菜单让位、顶栏宽度等）
     var onLayout: (_ resident: Bool, _ bookFold: Bool) -> Void = { _, _ in }
 
-    @Environment(\.appTheme) private var theme
-    @Environment(\.colorScheme) private var scheme
     /// 半折叠下半屏：评论 4 秒没人碰 → 触控板
     @State private var padShown = false
     @State private var padTimer: Task<Void, Never>?
@@ -161,7 +159,7 @@ struct DYCommentStage<Feed: View, Author: View>: View {
             keyboardUp = false
             lastTouch = Date()
         }
-        .background((layout.resident ? Color.black : theme.media.strongScrim.color(for: scheme)).ignoresSafeArea())
+        .background(Color.black.ignoresSafeArea())
         .animation(showSearch ? nil : .snappy, value: layout.resident)
         .animation(!showSearch && layout.sideBySide ? .snappy : nil, value: showComments)
         .animation(showSearch ? nil : .snappy, value: authorPane?.id)

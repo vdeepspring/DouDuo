@@ -304,7 +304,6 @@ assert "DYAweme: DYLikeSyncItem" in extras
 assert "DYLikeSyncCenter.shared.reset(reason: \"reloadAfterLogin\")" in feed
 assert feed.count("DYLikeSyncCenter.shared.reset(reason: \"reloadAfterLogin\")") == 1, "The feed screen must reset sync state"
 assert ".environment(\\.dyMineVisible, showMessages && messagesStartOnMine)" in feed, "The TabView must propagate dyMineVisible"
-assert ".environment(\\.dyMineVisible, showingMine)" in messages, "Embedded Messages Mine view must propagate dyMineVisible"
 assert "reconcileLikesIfVisible()" in extras, "DYMineScreen must reconcile likes on visibility & sync updates"
 assert "case .unlike = b" in extras and "DYLikeSyncCenter.shared.record(id: id, item: nil, liked: false)" in extras, "Mine batch unlike must notify DYLikeSyncCenter"
 assert "DYLikeSyncCenter.shared.reset(reason: \"accountChanged\")" in extras and "DYLikeSyncCenter.shared.reset(reason: \"secUidChanged\")" in extras

@@ -94,11 +94,6 @@ final class DouDuoAppDelegate: NSObject, UIApplicationDelegate {
         if ProcessInfo.processInfo.environment["DOUDUO_RESET_HASHTAG_FILTER"] == "1" {
             UserDefaults.standard.removeObject(forKey: DYHashtagFilter.storageKey)
         }
-        if let appearance = ProcessInfo.processInfo.environment["DOUDUO_APPEARANCE"] {
-            if appearance == "reset" { UserDefaults.standard.removeObject(forKey: DDAppearance.key) }
-            else { UserDefaults.standard.set(appearance, forKey: DDAppearance.key) }
-        }
-        if DYMessageFixture.enabled { UserDefaults.standard.set(0.36, forKey: "douyin_message_sidebar_fraction_v1") }
         #endif
         #if DEBUG
         // 自动测试用：DOUDUO_ACTTEST=<aweme_id> → 起播后直接打点赞/收藏接口，结果写 ddlog
@@ -158,7 +153,6 @@ final class DouDuoAppDelegate: NSObject, UIApplicationDelegate {
 struct DouDuoApp: App {
     @UIApplicationDelegateAdaptor(DouDuoAppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage(DDAppearance.key) private var appearance = DDAppearance.dark.rawValue
     /// 进直播间 / 沉浸模式隐藏时间 / 信号：只能挂在根上才生效（页面嵌在分页容器里，它自己的 statusBarHidden 传不到窗口）
     @ObservedObject private var statusBar = DDStatusBarPolicy.shared
     @AppStorage(DDHeatMonitor.key) private var heatHUD = false
@@ -230,8 +224,6 @@ struct DouDuoApp: App {
                 }
                 #endif
             }
-            .onAppear { DDAppearance.applyToWindows(appearance) }
-            .onChange(of: appearance) { _, value in DDAppearance.applyToWindows(value) }
             .statusBarHidden(statusBar.hidden)
             // 发热监控浮窗：设置里开关，切回前台时按场景重挂
             .onAppear { DDHeatHUD.sync() }

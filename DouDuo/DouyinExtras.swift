@@ -3617,6 +3617,7 @@ struct DYFollowFeed: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .environment(\.colorScheme, .dark)
             } else {
                 ScrollView(.vertical) {
                     DYPagerStack(items: m.items, currentID: currentID.wrappedValue, page: { item in

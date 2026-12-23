@@ -1,34 +1,13 @@
-/// One master-detail selection, independent of display size or device pose.
-/// Returning true from back() asks the caller to close the message center.
-struct DYMessageNavigation {
-    enum Detail: Equatable {
-        case category(DYMsgRoute)
-        case chat(String, origin: DYMsgRoute?)
-    }
-    private(set) var detail: Detail?
-    var hasDetail: Bool { detail != nil }
-    var isChat: Bool {
-        if case .chat = detail { return true }
-        return false
-    }
-    var category: DYMsgRoute? {
-        switch detail {
-        case .category(let route): return route
-        case .chat(_, let origin): return origin
-        case nil: return nil
-        }
-    }
-    var chatID: String? {
-        if case .chat(let id, _) = detail { return id }
-        return nil
-    }
-    mutating func select(_ route: DYMsgRoute) { detail = .category(route) }
-    mutating func openChat(_ id: String, from route: DYMsgRoute?) { detail = .chat(id, origin: route) }
-    mutating func back() -> Bool {
-        switch detail {
-        case .chat(_, let origin): detail = origin.map(Detail.category); return false
-        case .category: detail = nil; return false
-        case nil: return true
-        }
-    }
+/// 左栏里推进去的页
+enum DYMessagePage: Hashable { case notices, strangers }
+
+/// 信息页的导航状态：左栏推到哪一页、右边开着哪条聊天，互不影响。
+/// 外屏（单栏）时聊天盖在左栏上面，返回先关聊天，再退左栏。
+struct DYMessageNavigation: Equatable {
+    var path: [DYMessagePage] = []
+    private(set) var chatID: String?
+    var isChat: Bool { chatID != nil }
+    mutating func show(_ page: DYMessagePage) { path = [page] }
+    mutating func openChat(_ id: String) { chatID = id }
+    mutating func closeChat() { chatID = nil }
 }

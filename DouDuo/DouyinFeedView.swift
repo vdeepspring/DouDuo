@@ -2343,12 +2343,14 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             Tab(value: DYMainTab.home) {
                 chrome
                     .tint(nil)
+                    .environment(\.colorScheme, scheme)   // 评论等面板仍跟随系统
+                    .background(Color.black.ignoresSafeArea())   // 放视频的地方，出画前保持黑底
                     .toolbarVisibility(hidesSystemBar ? .hidden : .visible, for: .tabBar)
                     .toolbarColorScheme(.dark, for: .tabBar)
             } label: { columnLabel("首页", "dy.home", .home) }
             Tab(value: DYMainTab.messages) {
                 DYMessagesScreen(bridge: bridge,
-                                 conceptNav: { _, _, _ in AnyView(columnPanel(mine: false)) },
+                                 onUnread: { noticeUnread = $0 },
                                  onWeb: { u in
                     showMessages = false
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { web = DYWebTarget(url: u) }
@@ -2363,14 +2365,16 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                              embedded: true)
                     .environment(\.dyMineVisible, showMessages && messagesStartOnMine)
                     .tint(nil)
-                    .overlay { columnPanel(mine: true).ignoresSafeArea() }
+                    .overlay { minePanel.ignoresSafeArea() }
             } label: { columnLabel("我的", "dy.person", .mine) }
         }
         // 选中图标用黑 / 白，不用系统蓝；页面内容里再还原
         .tint(Color.primary)
+        // 首页背后是视频：标签栏跟按钮列一样按深色画；信息 / 我的跟随系统
+        .environment(\.colorScheme, columnTab.wrappedValue == .home && authorFullTarget == nil ? .dark : scheme)
     }
-    /// 信息 / 我的页的「更多」按钮和面板
-    private func columnPanel(mine: Bool) -> some View {
+    /// 我的页的「更多」按钮和面板
+    private var minePanel: some View {
         ZStack {
             DYSideColumnMoreButton(onLeft: capsuleOnLeft)
             DYMorePanel(channel: nil,
@@ -2378,7 +2382,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                             !["douyin.concept.immersive", "douyin.dislike", "douyin.concept.follow", "douyin.concept.search"].contains($0.id)
                         },
                         onLeft: capsuleOnLeft, panelTop: true,
-                        panelActive: showMessages && messagesStartOnMine == mine)
+                        panelActive: showMessages && messagesStartOnMine)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: capsuleOnLeft ? .topLeading : .topTrailing)
                 .modifier(DYStatusColumnAlign(enabled: alignsConceptToStatusColumn, tag: "panel", onLeft: capsuleOnLeft))
         }
@@ -3160,8 +3164,9 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                 }
                 .padding()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .environment(\.colorScheme, .dark)
             } else {
-                // 四种界面共用同一个分页器（含「更快」收尾），见 DYFeedPager.swift
+                // 分页器（含「更快」收尾）见 DYFeedPager.swift
                 DYFeedPager(items: feed.items, currentID: $currentID, scrollID: $scrollID,
                             userScrolling: $userScrolling, scrollEndTask: $scrollEndTask) { item, isCurrentItem in
                     if let live = item.live {

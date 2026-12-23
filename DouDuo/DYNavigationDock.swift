@@ -30,8 +30,6 @@ final class DYImmersiveState {
     var on = false
     /// 点进去的视频（作者主页、搜索、分享）自己的沉浸开关
     var listOn = false
-    /// 开着的点进去的播放页（后开的在后面）：双指手势只归最上面那层，首页不跟着响应
-    var listPages: [UUID] = []
     /// 首页正在看完整画面（内屏竖拿的沉浸）：暂停也不把界面放回来，只能点退出键或捏开
     var fullPicture: Bool { on && DYSideColumn.fillsByDefault }
 }

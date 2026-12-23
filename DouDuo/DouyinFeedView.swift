@@ -2364,8 +2364,6 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
 
     var body: some View {
         loadedFeed
-        .dyTwoFingerSwipe(enabled: twoFingerEnabled) { handleTwoFinger($0) }
-        .dyGestureGuide(eligible: twoFingerEnabled && !authorCovers, channels: DYTab.allCases.map(\.title))
         .modifier(DYSearchPresentation(bridge: bridge, session: $searchSession, isSplit: $searchIsSplit,
                                       onOpen: { showComments = false }))
         .environment(\.dyOpenLiveRoom, { room in
@@ -2558,38 +2556,6 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
 
     /// 点页签只切页，不再顺手刷新（点顶部会误触成「刷新视频」）。
     /// 要换一批推荐走「更多 → 刷新推荐」。
-    // MARK: 双指滑动（上：作者主页；下：收起主页 / 沉浸；左右：切分类）
-
-    /// 搜索 / 设置 / 消息 / 我的 / 登录 / 网页 / 进了直播间 盖在首页上时不接双指
-    private var twoFingerEnabled: Bool {
-        !showSearch && !showSettings && !showMine && !showMessages && !showAppLogin && web == nil
-            && !hashtagFilterPresented && !(tab == .live && live.entered) && DYImmersiveState.shared.listPages.isEmpty
-    }
-
-    private func handleTwoFinger(_ dir: DYTwoFingerSwipe.Direction) {
-        let act = DYTwoFingerSwipe.action(dir, authorOpen: authorCovers, current: tab, order: DYTab.allCases)
-        DYLiveModel.log("DDTWO dir=\(dir) tab=\(tab) act=\(act) screen=upstream")
-        switch act {
-        case .openAuthor:
-            guard tab != .live, let a = (tab == .recommend ? current?.author : DYTwoFingerCurrentVideo.author) else { return }
-            openAuthorPage(a)
-        case .closeAuthor:
-            closeAuthorFull()
-        case .toggleImmersive:
-            guard tab != .live else { return }
-            withAnimation(.easeOut(duration: 0.2)) { DYImmersiveState.shared.on.toggle() }
-        case .toggleComments:
-            guard tab != .live else { return }
-            if !showComments, tab == .follow { followCommentItem = DYTwoFingerCurrentVideo.video }
-            guard commentItem != nil else { return }
-            showComments.toggle()
-        case .switchTab(let t):
-            showComments = false
-            tapChannel(t, switchTab: selectTab)
-        case .none: break
-        }
-    }
-
     private func selectTab(_ target: DYTab) {
         DYLiveModel.log("DDTAB select target=\(target) from=\(tab) screen=upstream")
         guard tab != target else { return }
@@ -2729,7 +2695,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             if gone { authorWorkOpen = false }
         }
         // 侧栏开着时换了视频：作者栏跟着换成新视频的作者
-        .onReceive(NotificationCenter.default.publisher(for: DYTwoFingerCurrentVideo.changed)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: DYCurrentVideo.changed)) { _ in
             followCurrentVideoAuthor()
         }
 
@@ -2751,7 +2717,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     /// 只在侧栏里跟随：整页盖着时视频划不动；作者栏里点开了作品时，当前条是作者自己的作品，不跟
     private func followCurrentVideoAuthor() {
         guard authorInPane, !authorWorkOpen, let shown = authorFullTarget,
-              let next = DYTwoFingerCurrentVideo.author, next.id != shown.id else { return }
+              let next = DYCurrentVideo.author, next.id != shown.id else { return }
         authorFullTarget = next
     }
     /// 内屏右侧作者栏：内容占「扣掉右侧状态栏后」宽度的 1/3（状态栏那一列另算，挂在栏的右边）。
@@ -3063,10 +3029,10 @@ struct DYVideoPage: View {
         }
         .modifier(DYForwardFeedbackPresentation(bottomInset: insets.bottom, isCurrent: isCurrent))
         .onAppear {
-            if isCurrent { DYTwoFingerCurrentVideo.author = item.author; DYTwoFingerCurrentVideo.video = item }
+            if isCurrent { DYCurrentVideo.author = item.author }
         }
         .onChange(of: isCurrent) { _, on in
-            if on { DYTwoFingerCurrentVideo.author = item.author; DYTwoFingerCurrentVideo.video = item }
+            if on { DYCurrentVideo.author = item.author }
         }
     }
 }

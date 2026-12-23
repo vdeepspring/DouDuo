@@ -848,7 +848,7 @@ struct DYCommentPlayerLayout<Video: View>: View {
     @State private var captionItem: DYAweme?
     @State private var openedCommentsManually = false
     @State private var bookFoldComments = false
-    /// 沉浸：经典的沉浸按钮、双指下滑、「更多」里的沉浸是同一个开关
+    /// 沉浸：「更多」里的沉浸播放和退出键是同一个开关
     private var cleanScreen: Bool { DYImmersiveState.shared.listOn }
     var focus: DYCommentFocus? = nil
     var onBack: () -> Void

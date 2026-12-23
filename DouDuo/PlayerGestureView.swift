@@ -101,6 +101,8 @@ struct PlayerGestureView: UIViewRepresentable {
         weak var edge: UIScreenEdgePanGestureRecognizer?
         weak var long: UILongPressGestureRecognizer?
         weak var pinch: UIPinchGestureRecognizer?
+        /// 视频上按着的手指，只用来认出第二根
+        private let fingers = NSHashTable<UITouch>.weakObjects()
         private var pressStartY: CGFloat = 0
         /// 手指按下时的 x：pan 的 translation 从「识别成立」才开始算，起步那 10～20pt 被吃掉，
         /// 横滑导航按手指真实走过的距离判
@@ -299,7 +301,25 @@ struct PlayerGestureView: UIViewRepresentable {
 
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             if g === pan, let v = view { touchDownX = touch.location(in: v).x }
+            if g === pinch {
+                if fingers.allObjects.contains(where: { $0 !== touch && $0.phase != .ended && $0.phase != .cancelled }) {
+                    // 等这根手指也派发给别的识别器之后再取消，两根一起丢掉
+                    DispatchQueue.main.async { [weak self] in self?.dropSingleFingerDrags() }
+                }
+                fingers.add(touch)
+            }
             return true
+        }
+
+        /// 第二根手指落下：单指翻页和横滑立即作废，只留捏合。关一次 isEnabled 就会丢掉正在跟的触摸。
+        private func dropSingleFingerDrags() {
+            var ancestor = view?.superview
+            while let current = ancestor, !(current is UIScrollView) { ancestor = current.superview }
+            for g in [pan, (ancestor as? UIScrollView)?.panGestureRecognizer] {
+                guard let g, g.isEnabled else { continue }
+                g.isEnabled = false
+                g.isEnabled = true
+            }
         }
 
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {

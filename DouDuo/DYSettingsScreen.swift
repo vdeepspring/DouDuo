@@ -39,6 +39,9 @@ struct DYSettingsScreen: View {
     @AppStorage(DYDMNotificationSettings.notifyKey) private var dmNotifications = true
     @AppStorage("douyin_wide_landscape_v1") private var landscapeOnly = false
     @AppStorage("douyin_portrait_mix_v1") private var portraitMix = false
+    @AppStorage(DYFeedExtras.shortOnlyKey) private var shortOnly = 0
+    @AppStorage(DYFeedExtras.portraitOnlyKey) private var portraitOnly = false
+    @Bindable private var sideColumn = DYSideColumn.shared
     @AppStorage(DYVideoQuality.wifiKey) private var wifiQuality = DYVideoQuality.auto.rawValue
     @AppStorage(DYVideoQuality.cellularKey) private var cellularQuality = DYVideoQuality.auto.rawValue
     @State private var cacheBytes: Int64?
@@ -82,6 +85,13 @@ struct DYSettingsScreen: View {
 
                 if DDChromeMode.isConceptRail(chromeMode) {
                     Section {
+                        if chromeMode == DDChromeMode.conceptRail.rawValue, DYDuoMetrics.isDuoHardware {
+                            DDSettingRow(icon: "sidebar.trailing", tint: DDSettingTint.gray, title: "单列侧栏",
+                                         subtitle: sideColumn.enabled ? "画面完整靠左，时间、按钮、导航收成右边一列" : "恢复作者原来的概念布局") {
+                                Toggle("单列侧栏", isOn: $sideColumn.enabled).labelsHidden().tint(Color(uiColor: .systemGreen))
+                                    .accessibilityIdentifier("settings.sideColumn")
+                            }
+                        }
                         if chromeMode == DDChromeMode.conceptRail.rawValue {
                             DDSettingRow(icon: "capsule.portrait", tint: DDSettingTint.gray, title: "按钮胶囊",
                                          subtitle: conceptRailGlass ? "上方互动按钮显示玻璃背景" : "上方互动按钮只显示图标") {
@@ -97,14 +107,15 @@ struct DYSettingsScreen: View {
                                          subtitle: (DYNavTint(rawValue: navTint) ?? .black).title) { EmptyView() }
                         }
                         .accessibilityIdentifier("settings.navTint")
-                        NavigationLink {
+                        // 单列侧栏的导航固定三格，并且总是对齐时间那一列：这几项用不上，收起
+                        if !DYSideColumn.isOn { NavigationLink {
                             DYConceptNavSlotsScreen()
                         } label: {
                             DDSettingRow(icon: "square.grid.3x1.below.line.grid.1x2", tint: DDSettingTint.gray, title: "导航胶囊图标",
                                          subtitle: "自定义下方导航按钮") { EmptyView() }
                         }
-                        .accessibilityIdentifier("settings.navSlots")
-                        if DYDuoMetrics.isDuoHardware, !capsuleLeft {
+                        .accessibilityIdentifier("settings.navSlots") }
+                        if DYDuoMetrics.isDuoHardware, !capsuleLeft, !DYSideColumn.isOn {
                                 DDSettingRow(icon: "iphone.gen3", tint: DDSettingTint.gray, title: "外屏菜单对齐时间 / 电池",
                                              subtitle: "外屏横放时，胶囊与状态栏对齐") {
                                     Toggle("外屏菜单对齐时间 / 电池", isOn: $alignOuter).labelsHidden().tint(Color(uiColor: .systemGreen))
@@ -248,14 +259,27 @@ struct DYSettingsScreen: View {
                         }
                     }
                     .accessibilityIdentifier("douyin.hashtags.manage")
+                    DDSettingRow(icon: "timer", tint: DDSettingTint.blue, title: "只刷短视频",
+                                 subtitle: shortOnly > 0 ? "超时长的跳过；横着看只放横屏视频" : "按抖音推荐原样播放") {
+                        Picker("只刷短视频", selection: $shortOnly) {
+                            ForEach(DYFeedExtras.shortOnlyChoices, id: \.0) { Text($0.1).tag($0.0) }
+                        }
+                        .labelsHidden()
+                        .accessibilityIdentifier("settings.feed.shortOnly")
+                    }
+                    DDSettingRow(icon: "rectangle.portrait.on.rectangle.portrait.fill", tint: DDSettingTint.blue, title: "竖屏时只放竖屏视频",
+                                 subtitle: portraitOnly ? "横屏视频全部跳过，图文保留" : "竖着看时跳过所有横屏视频") {
+                        Toggle("竖屏时只放竖屏视频", isOn: $portraitOnly).labelsHidden().tint(Color(uiColor: .systemGreen))
+                            .accessibilityIdentifier("settings.portrait.only")
+                    }
                     DDSettingRow(icon: "rectangle.landscape.rotate", tint: DDSettingTint.blue, title: "横屏时只放横屏内容", subtitle: "横着拿或展开大屏时") {
                         Toggle("横屏时只放横屏内容", isOn: $landscapeOnly).labelsHidden().tint(Color(uiColor: .systemGreen))
                             .accessibilityIdentifier("douyin.landscape.only")
                     }
-                    DDSettingRow(icon: "rectangle.portrait.fill", tint: DDSettingTint.blue, title: "竖屏时固定 70% 竖屏视频", subtitle: "关掉按抖音推荐原顺序") {
+                    if !portraitOnly { DDSettingRow(icon: "rectangle.portrait.fill", tint: DDSettingTint.blue, title: "竖屏时固定 70% 竖屏视频", subtitle: "关掉按抖音推荐原顺序") {
                         Toggle("竖屏时固定 70% 竖屏视频", isOn: $portraitMix).labelsHidden().tint(Color(uiColor: .systemGreen))
                             .accessibilityIdentifier("settings.portrait.mix")
-                    }
+                    } }
                     DDSettingRow(icon: "dot.radiowaves.left.and.right", tint: DDSettingTint.blue, title: "推荐里插入直播间") {
                         Toggle("推荐里插入直播间", isOn: $feedLive).labelsHidden().tint(Color(uiColor: .systemGreen))
                             .accessibilityIdentifier("settings.feed.live")

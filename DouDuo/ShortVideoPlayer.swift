@@ -475,7 +475,7 @@ struct PlayerPage: View {
     /// 简洁 / 极简 / 概念简洁：隐藏底部进度条，进度改画在模块入口（概念简洁是导航胶囊）外圈
     @AppStorage("douyin_chrome_mode_v1") private var chromeModeRaw = "classic"
     private var progressOnRail: Bool {
-        offlineContext?.inLibrary != true && (chromeModeRaw == "minimal" || chromeModeRaw == "rail" || chromeModeRaw == "conceptRail" || chromeModeRaw == "conceptTikTok")
+        offlineContext?.inLibrary != true && !DYSideColumn.isOn && (chromeModeRaw == "minimal" || chromeModeRaw == "rail" || chromeModeRaw == "conceptRail" || chromeModeRaw == "conceptTikTok")
     }
     /// 上一次刷新「正在播放」信息的位置（约每秒一次）
     @State private var lastNowPlaying = -10.0
@@ -659,6 +659,8 @@ struct PlayerPage: View {
             // 不等当前条：相邻条挂上就画好（预热池已提前算好），划过来即有填充
             if letterboxBlur {
                 DYCoverBackdrop(url: posterURL)
+                    // 单列侧栏的白色图标和数字直接压在这层上：封面偏白时先压暗，数字才看得清
+                    .overlay { if DYSideColumn.isOn { Color.black.opacity(DYSideColumn.backdropDim) } }
                     // 侧栏评论时也铺满上下安全区（左右由外层裁剪），底部不留白边 / 黑边
                     .ignoresSafeArea(edges: restrictsPlaybackToPane ? .vertical : .all)
                     .allowsHitTesting(false)
@@ -725,6 +727,9 @@ struct PlayerPage: View {
             // 沉浸只藏菜单和按钮，弹幕照常显示；弹幕层不吃点击（allowsHitTesting(false)），放开不会挡手势和按钮。
             if isActive && !touchpadEngaged && (!danmaku.isEmpty || dmStress) {
                 DYDanmakuLayer(items: danmaku, clock: dmClock, topInset: topInset)
+                    // 单列侧栏：弹幕只在画面这一侧滚，不进时间 / 按钮那一列
+                    .modifier(DDClipIf(on: DYSideColumn.isOn))
+                    .padding(DYSideColumn.isOn ? chromeInsets : EdgeInsets())
             }
             // 手势层铺满整页（含视频上下黑边）：横滑快进 / 单击 / 双击 / 长按，竖滑漏给分页
             if player != nil || vlc != nil { gestures }

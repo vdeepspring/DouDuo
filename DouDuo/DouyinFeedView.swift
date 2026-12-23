@@ -1904,7 +1904,13 @@ final class DYFeedModel: ObservableObject {
         // 键名写死成字面量：标签过滤脚本测试单独编译这段，拿不到 DYFeedExtras
         let live = defaults.object(forKey: "douyin_feed_live_v1") as? Bool ?? true
         let ads = defaults.object(forKey: "douyin_feed_ads_v1") as? Bool ?? true
-        return items.filter { (live || $0.live == nil) && (ads || $0.isAd != true) }
+        // 「只刷短视频」（同 DYFeedExtras.shortOnlyKey）：0 = 关；否则只留时长不超过这么多秒的视频
+        let shortMax = defaults.integer(forKey: "douyin_short_only_v1")
+        return items.filter { (live || $0.live == nil) && (ads || $0.isAd != true) && (shortMax <= 0 || Self.isShortVideo($0, maxSeconds: shortMax)) }
+    }
+    /// 图文、直播间没有时长，照常保留
+    static func isShortVideo(_ a: DYAweme, maxSeconds: Int) -> Bool {
+        a.live != nil || !a.images.isEmpty || a.duration <= Double(maxSeconds)
     }
 
     /// Keep the active video when possible; otherwise prefer the next surviving recommendation.
@@ -1934,6 +1940,12 @@ final class DYFeedModel: ObservableObject {
     static let poolCap = 80
 
     static func isPortrait(_ a: DYAweme) -> Bool { !a.images.isEmpty || a.isTallFrame }
+    /// 「只放竖屏」的口径：直播间没有画面宽高，看它自己标的方向
+    static func fitsPortrait(_ a: DYAweme) -> Bool { a.live == nil ? isPortrait(a) : Self.liveIsPortrait(a) }
+    /// 启动时注入（同 isSeen）；脚本测试里默认都算竖的
+    nonisolated(unsafe) static var liveIsPortrait: (DYAweme) -> Bool = { _ in true }
+    /// 只放竖屏时翻了很多页仍凑不到：由推荐页弹一句提示
+    var onPortraitShortage: (() -> Void)?
 
     /// 竖着看（或关掉横屏限定）时的竖屏目标占比。
     static let portraitTarget = 0.7
@@ -1941,7 +1953,10 @@ final class DYFeedModel: ObservableObject {
     private var mixCredit = 1 - DYFeedModel.portraitTarget
 
     /// 横屏限定时只要横屏。
-    var landscapeOnlyActive: Bool { screenWide && landscapeWhenWide }
+    /// 开了「只刷短视频」时横着看也只放横屏。
+    var landscapeOnlyActive: Bool { screenWide && (landscapeWhenWide || defaults.integer(forKey: "douyin_short_only_v1") > 0) }
+    /// 竖着看且开了「竖屏时只放竖屏视频」（键名同 DYFeedExtras.portraitOnlyKey）：任何补货路径都不放横屏
+    var portraitOnlyActive: Bool { !screenWide && defaults.bool(forKey: "douyin_portrait_only_v1") }
     /// 当前竖屏目标：横屏限定 0；开了「固定 70% 竖屏」为 0.7；关掉为 nil（按推荐原顺序）。
     var targetRatio: Double? { landscapeOnlyActive ? 0 : (portraitMix ? Self.portraitTarget : nil) }
 
@@ -1951,6 +1966,12 @@ final class DYFeedModel: ObservableObject {
     @discardableResult
     func fill(_ maxN: Int, relaxed: Bool = false) -> Int {
         pool = allowedRecommendations(pool)
+        if portraitOnlyActive {
+            // 横屏的留在候选池里，展开横着看时还能用；relaxed 也不放宽
+            var n = 0
+            while n < maxN, let i = pool.firstIndex(where: Self.fitsPortrait) { items.append(pool.remove(at: i)); n += 1 }
+            return n
+        }
         guard let r = targetRatio else {
             // 关掉固定比例：按推荐原顺序放
             let n = min(maxN, pool.count)
@@ -2032,7 +2053,9 @@ final class DYFeedModel: ObservableObject {
         var added = fill(want)
         do {
             var pages = 0
-            while added < enough && pages < 8 && (hasMore || items.isEmpty) {
+            // 推荐接口竖屏只占一小部分：只放竖屏时多翻几页
+            let pageLimit = portraitOnlyActive ? 16 : 8
+            while added < enough && pages < pageLimit && (hasMore || items.isEmpty) {
                 let r = try await bridge.fetchFeed()
                 guard !Task.isCancelled, !offlinePlayback, epoch == offlineEpoch else { return }
                 pages += 1
@@ -2052,9 +2075,12 @@ final class DYFeedModel: ObservableObject {
             // 竖横凑不齐（如接口连着几页没竖屏）时按原顺序补，横屏限定不放宽
             if added == 0, !landscapeOnlyActive { added += fill(want, relaxed: true) }
             trimPool()
+            if added == 0, portraitOnlyActive, !items.isEmpty { onPortraitShortage?() }
             DYLiveModel.log("DDMIX added=\(added) pool=\(pool.count) ratio=\(targetRatio.map { String(format: "%.2f", $0) } ?? "off") landscapeOnly=\(landscapeOnlyActive) wide=\(screenWide) recent=\(items.suffix(20).filter(Self.isPortrait).count)/\(min(20, items.count))")
             error = (items.isEmpty && added == 0) ? (DYHashtagFilter(rawValue: defaults.string(forKey: DYHashtagFilter.storageKey) ?? "").tags.isEmpty
-                ? "暂时没刷到推荐，登录后或稍后再试" : "暂时没有符合屏蔽关键词条件的推荐，可调整屏蔽关键词或稍后重试") : nil
+                ? (portraitOnlyActive ? "暂时没刷到竖屏视频，可稍后重试，或在设置里关掉「竖屏时只放竖屏视频」"
+                    : defaults.integer(forKey: "douyin_short_only_v1") > 0 ? "这几页没有符合时长的短视频，可稍后重试或在设置里放宽时长"
+                    : "暂时没刷到推荐，登录后或稍后再试") : "暂时没有符合屏蔽关键词条件的推荐，可调整屏蔽关键词或稍后重试") : nil
         } catch {
             if !offlinePlayback, epoch == offlineEpoch, items.isEmpty { self.error = error.localizedDescription }
         }
@@ -2148,6 +2174,20 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     /// 顶栏「我的」按钮用的账号头像
     @State private var myUser: DYUser?
     @State private var authorTarget: DYAweme.Author?
+    /// 视频上左滑打开的作者主页（点头像打开的 authorTarget 仍是半屏弹出）：
+    /// 内屏等宽屏 = 右侧 1/3 栏，视频照播；外屏等窄屏 = 从右侧推入的整页
+    @State private var authorFullTarget: DYAweme.Author?
+    /// 当前宽度放得下右侧作者栏
+    @State private var authorMeasuredSide = false
+    /// 实际用的：作者栏里开着作品播放器时冻结，折叠 / 展开不把播放器的宿主换掉
+    @State private var authorSidePanel = false
+    /// 作者栏里点开了作品（全屏播放器盖着）
+    @State private var authorWorkOpen = false
+    /// 侧栏里点了「进入主页」：同一个作者改成整页
+    @State private var authorExpanded = false
+    private var authorInPane: Bool { authorSidePanel && !authorExpanded }
+    /// 左滑作者页正以整页（而不是侧栏）盖着
+    private var authorCovers: Bool { authorFullTarget != nil && !authorInPane }
     @Environment(\.horizontalSizeClass) private var hSize
     @Environment(\.verticalSizeClass) private var vSize
     @State private var showMessages = false
@@ -2158,12 +2198,15 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     /// 先弹页面、动画走完再让视频页退场；弹出时外层视频已经由 pauseAll(.cover) 暂停，不会漏声。
     @State private var messagesCovering = false
     /// 盖在视频上的页面（我的/信息/搜索/作者）打开时，所有视频和直播都停
-    private var overlayOpen: Bool { hashtagFilterPresented || (showSearch && (!searchIsSplit || searchSession?.presentsVideo == true)) || showMine || messagesCovering || authorTarget != nil }
+    private var overlayOpen: Bool { hashtagFilterPresented || (showSearch && (!searchIsSplit || searchSession?.presentsVideo == true)) || showMine || messagesCovering || authorTarget != nil || authorCovers || (authorWorkOpen && authorFullTarget != nil) }
     @AppStorage(DDChromeMode.key) private var chromeModeRaw = DDChromeMode.classic.rawValue
     private var chromeMode: DDChromeMode { DDChromeMode(rawValue: chromeModeRaw) ?? .classic }
     @AppStorage(DYConceptMetrics.capsuleLeftKey) private var capsuleLeftSetting = false
     /// 设置「胶囊靠左」：概念模式的两根胶囊（按钮列 + 导航胶囊）和直播信息块换到左缘
-    private var capsuleOnLeft: Bool { capsuleLeftSetting }
+    private var capsuleOnLeft: Bool { capsuleLeftSetting || DYSideColumn.followsLeft }
+    /// 单列侧栏（自改，见 DYSideColumn）
+    private var sideColumn: Bool { DYSideColumn.isOn }
+    private var navItems: Int { sideColumn ? DYSideColumn.navItems(videoVisible: tab != .live) : 5 }
     /// 关注流列表与当前条留在屏幕上：切回关注页直接复用，不再每次重建、重新拉第一页。
     @StateObject private var followList = DYPagedModelHolder()
     @State private var followCurrentID: String?
@@ -2202,7 +2245,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     @AppStorage(DYDuoStatusPrefs.alignInnerKey) private var alignInner = true
     /// 概念模式 Duo 外屏：消息 / 我的（独立全屏页，根视图管不到）也藏时间 / 信号，交给顶层遮罩窗口
     private var coverStatusHidden: Bool {
-        chromeMode.isConceptRail && DYDuoMetrics.isDuoHardware && hingeClosed && !outerStatusShown && (showMessages || showMine)
+        chromeMode.isConceptRail && DYDuoMetrics.isDuoHardware && hingeClosed && !outerStatusShown && (showMessages || showMine) && !sideColumn
     }
     /// 时间 / 信号：沉浸模式藏；概念模式只在 Duo 外屏播放时藏（外屏小，前摄两侧挤），直板机、Duo 内屏照常显示
     /// 直板机沉浸也照常显示时间 / 电池（灵动岛进度圈在中间，两侧时间电池不挡）；Duo 沉浸照旧藏
@@ -2212,6 +2255,8 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
         guard immersiveOn, DYDuoMetrics.isDuoHardware else { return false }
         // 设置「外屏显示时间 / 电池」打开时，外屏一律不藏
         if hingeClosed && outerStatusShown { return false }
+        // 单列侧栏：时间 / 信号本来就在侧栏顶上，不挡画面，只有沉浸才藏
+        if hingeClosed && sideColumn { return DYImmersiveState.shared.on }
         return DYImmersiveState.shared.on || hingeClosed
     }
     /// 推荐里刷到的是直播卡：直播没有进度，灵动岛进度圈收起
@@ -2222,7 +2267,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     /// 灵动岛进度圈：沉浸模式播放时画；概念模式横屏收起了导航胶囊（进度原本画在它外圈），也改画到灵动岛 / 前摄
     private var showsIslandRing: Bool {
         guard islandRing, immersiveOn, !overlayOpen, !showSettings, web == nil, !currentIsLiveCard else { return false }
-        return DYImmersiveState.shared.on || (chromeMode.isConceptRail && hidesConceptNavForLandscape)
+        return DYImmersiveState.shared.on || (chromeMode.isConceptRail && hidesConceptNavForLandscape && !sideColumn)
     }
     /// 沉浸只在播放时生效：暂停后顶栏 / 状态栏 / 模块入口都回来（直播卡没有暂停态，一直沉浸）
     private var immersiveOn: Bool {
@@ -2240,7 +2285,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             layoutRoot
                 .ignoresSafeArea(edges: [.top, .horizontal])
                 .environment(\.dyRootRailTab, (railMode && tab != .live) ? tab : nil)
-            if !railMode, !(tab == .live && (live.clean || live.entered)), !commentsOpen, !immersiveOn {
+            if !railMode, !(tab == .live && (live.clean || live.entered)), !commentsOpen, !immersiveOn, !authorCovers {
                 VStack(spacing: 6) {
                     topBar
                 }
@@ -2255,8 +2300,17 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                 }
             }
         }
+        // 单列侧栏：频道和搜索放在画面左上角，按钮列不再压画面
+        .overlay(alignment: capsuleOnLeft ? .topTrailing : .topLeading) {
+            if sideColumn, !(tab == .live && (live.clean || live.entered)), !commentChromeHidden, authorFullTarget == nil,
+               !DYImmersiveState.shared.on || DYPlaybackVisibility.shared.paused {
+                DYSideColumnTabs(tab: tab, onTab: { tapChannel($0, switchTab: selectTab) }, onSearch: { openSearch() })
+                    .padding(.horizontal, 6)
+                    .padding(.top, hingeClosed ? 12 : 4)
+            }
+        }
         .overlayPreferenceValue(DYFeedRailPreference.self) { entries in
-            if railMode, !commentChromeHidden {
+            if railMode, !commentChromeHidden, authorFullTarget == nil {
                 let entry = entries.first { $0.tab == tab && (tab != .recommend || $0.id == currentID) }
                 if chromeMode.isConceptRail {
                     conceptTopRail(entry)
@@ -2266,7 +2320,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             }
         }
         .overlay {
-            if railMode, !(tab == .live && (live.clean || live.entered)), !commentChromeHidden {
+            if railMode, !(tab == .live && (live.clean || live.entered)), !commentChromeHidden, authorFullTarget == nil {
                 if tab == .live, layoutAModuleAnchor.active, feedHost.width > 1 {
                     layoutAModuleButton.modifier(DYRailInputLock())
                 } else if chromeMode.isConceptRail {
@@ -2452,6 +2506,15 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             let nudge = panelW > 0 ? 0 : DYDuoMetrics.topBarLeftShift(geo)
             let barW: CGFloat? = panelW > 0 ? geo.size.width - panelW : nil
             flatArrangement(geo)
+                .onGeometryChange(for: Bool.self) { proxy in
+                    proxy.size.width >= DYDuoMetrics.legacyWideMin || (DYDuoMetrics.foldIsActive(proxy) && proxy.size.width > proxy.size.height)
+                } action: { authorMeasuredSide = $0 }
+                .onChange(of: authorMeasuredSide, initial: true) { _, side in
+                    if !authorWorkOpen { authorSidePanel = side }
+                }
+                .onChange(of: authorWorkOpen) { _, open in
+                    if !open { authorSidePanel = authorMeasuredSide }
+                }
                 .onAppear { topNudge = nudge; topBarWidth = barW }
                 .onChange(of: nudge) { _, n in topNudge = n }
                 .onChange(of: barW) { _, v in withAnimation(.snappy) { topBarWidth = v } }
@@ -2505,6 +2568,11 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     }
 
     private func sidePanelWidth(_ geo: GeometryProxy) -> CGFloat {
+        if authorFullTarget != nil, authorInPane {
+            let m = DYCommentPaneMetrics(geo, isPresented: true, allowsResident: false,
+                                         paneFraction: Self.authorPaneFraction(geo), keepsSideBySide: true)
+            return geo.size.width - m.videoSize.width
+        }
         let resident = DYCommentPaneMetrics(geo, isPresented: false, allowsResident: !showSearch && tab != .live)
         return resident.showsPane && resident.sideBySide ? geo.size.width - resident.videoSize.width : 0
     }
@@ -2515,9 +2583,28 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                        showSearch: showSearch, isLive: tab == .live,
                        stacksLandscapeComments: stacksLandscapeComments,
                        hidesCommentStatus: hidesCommentStatus, horizontalCommentStatus: horizontalCommentStatus,
+                       authorPane: (id: authorInPane ? authorFullTarget?.id : nil,
+                                    workOpen: authorWorkOpen, supportsSidePanel: authorSidePanel),
+                       authorPaneFraction: Self.authorPaneFraction(geo),
+                       authorPaneSlides: true,
                        onPage: tab == .recommend ? { pageBy($0) } : nil,
                        onLiveTap: tab == .recommend ? current?.live.map { l in { enterFeedLive(l.room) } } : nil,
                        feed: { feedArea },
+                       author: {
+                           if authorInPane, let a = authorFullTarget {
+                               NavigationStack {
+                                   DYAuthorScreen(bridge: bridge, author: a,
+                                                  onWeb: { u in closeAuthorFull(); web = DYWebTarget(url: u) },
+                                                  onClose: { closeAuthorFull() },
+                                                  onWorkPresentationChange: { authorWorkOpen = $0 },
+                                                  inlineChrome: true,
+                                                  onExpand: { authorExpanded = true })
+                               }
+                               .background(Color.ddBackground)
+                               .dySwipeRightToClose { closeAuthorFull() }
+                               .id(a.id)
+                           }
+                       },
                        onLayout: { resident, bookFold in
                            residentComments = resident
                            bookFoldComments = bookFold
@@ -2589,6 +2676,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                 DYFollowFeed(bridge: bridge, insets: insets, active: tab == .follow && web == nil && !overlayOpen,
                              sharedPreloader: preloader,
                              onAuthor: { a in authorTarget = a.author },
+                             onAuthorFull: { a in openAuthorFull(a.author) },
                              onLogin: { showAppLogin = true },
                              onToast: { showToast($0) }, onComments: { item in
                                  followCommentItem = item; showComments = true
@@ -2669,7 +2757,63 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                 .presentationDetents([.medium, .large])
                 .presentationBackground(Color.ddBackground)
         }
+        // 左滑进作者主页：从右侧推入，跟手势方向一致（fullScreenCover 只能从底部弹，所以用覆盖层）
+        .overlay {
+            if !authorInPane, let a = authorFullTarget {
+                NavigationStack {
+                    DYAuthorScreen(bridge: bridge, author: a,
+                                   onWeb: { u in closeAuthorFull(); web = DYWebTarget(url: u) },
+                                   onClose: { closeAuthorFull() })
+                }
+                .background(Color.ddBackground.ignoresSafeArea())
+                .dyEdgeBack { closeAuthorFull() }
+                .dySwipeRightToClose { closeAuthorFull() }
+                .accessibilityAddTraits(.isModal)
+                .id(a.id)
+                .transition(.move(edge: .trailing))
+                .zIndex(1)
+                .onAppear { DDPlayback.shared.pauseAll(reason: .cover) }
+                .onDisappear { DDPlayback.shared.releaseCover() }
+            }
+        }
+        .animation(.snappy(duration: 0.3), value: authorFullTarget?.id)
+        .animation(.snappy(duration: 0.3), value: authorExpanded)
+        // 右滑关栏时手指底下的作品格子会同时认成一次点击，栏随即被拆，onDismiss 永远不来：
+        // 作者页没了就把 authorWorkOpen 归零，否则首页每条都不激活
+        .onChange(of: authorFullTarget == nil) { _, gone in
+            if gone { authorWorkOpen = false }
+        }
+        // 侧栏开着时换了视频：作者栏跟着换成新视频的作者
+        .onReceive(NotificationCenter.default.publisher(for: DYTwoFingerCurrentVideo.changed)) { _ in
+            followCurrentVideoAuthor()
+        }
+        .onChange(of: hidesConceptNavForLandscape, initial: true) { _, hidden in DYSideColumn.shared.navHidden = hidden }
+        .task(id: sideColumn && tab == .recommend && !feed.items.isEmpty) {
+            guard sideColumn, tab == .recommend, !feed.items.isEmpty,
+                  !UserDefaults.standard.bool(forKey: DYSideColumn.hintKey) else { return }
+            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+            UserDefaults.standard.set(true, forKey: DYSideColumn.hintKey)
+            showToast(DYSideColumn.hint)
+        }
 
+    }
+
+    private func openAuthorFull(_ a: DYAweme.Author) { showComments = false; authorFullTarget = a }
+    /// 关左滑打开的作者页：动画交给上面的 .animation(value:)，向右退出
+    private func closeAuthorFull() { authorFullTarget = nil; authorExpanded = false }
+    /// 只在侧栏里跟随：整页盖着时视频划不动；作者栏里点开了作品时，当前条是作者自己的作品，不跟
+    private func followCurrentVideoAuthor() {
+        guard authorInPane, !authorWorkOpen, let shown = authorFullTarget,
+              let next = DYTwoFingerCurrentVideo.author, next.id != shown.id else { return }
+        authorFullTarget = next
+    }
+    /// 内屏右侧作者栏：内容占「扣掉右侧状态栏后」宽度的 1/3（状态栏那一列另算，挂在栏的右边）。
+    /// Duo 内屏右侧状态栏不在 SwiftUI 安全区里，要用窗口量到的 windowRightInset 扣。
+    static func authorPaneFraction(_ geo: GeometryProxy) -> CGFloat {
+        let t = geo.safeAreaInsets.trailing
+        let full = geo.size.width + t
+        let status = max(t, DYDuoMetrics.windowRightInset)
+        return ((full - status) / 3 + status) / max(full, 1)
     }
 
     /// 顶部一排：左菜单，中间 关注/推荐/直播，右边 搜索 / 我的
@@ -2838,7 +2982,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             // 直板机横屏收起了导航胶囊：不用再给它让位，按整屏高度取尺寸、上下居中
             let navHidden = hidesConceptNavForLandscape
             let layout = navHidden ? DYConceptRailLayout.fitting(h - 24, avatar: false)
-                                   : DYConceptRailLayout.forScreen(height: h, avatar: false)
+                                   : DYConceptRailLayout.forScreen(height: h, avatar: false, items: navItems)
             DDBoostFade {
                 if let actions { actions.id(entry.map { "\($0.tab)-\($0.id)" } ?? "live-channel") }
             }
@@ -2847,13 +2991,13 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             .padding(capsuleOnLeft ? .leading : .trailing,
                      DYConceptMetrics.edge - (DYRailCapsule.columnWidth - DYConceptMetrics.width) / 2)
             .padding(.bottom, navHidden ? max(12, (h - layout.height) / 2)
-                                        : DYConceptMetrics.centeredRailBottom(screenHeight: h, railHeight: layout.height))
+                                        : DYConceptMetrics.centeredRailBottom(screenHeight: h, railHeight: layout.height, items: navItems))
             .frame(maxWidth: .infinity, maxHeight: .infinity,
                    alignment: capsuleOnLeft ? .bottomLeading : .bottomTrailing)
             .animation(.easeOut(duration: 0.2), value: layout)
         }
         // 挪动量要在忽略安全区之前加：加在外面会叠上系统那一列的宽度，挪过头
-        .modifier(DYStatusColumnAlign(enabled: alignsConceptToStatusColumn, tag: "rail"))
+        .modifier(DYStatusColumnAlign(enabled: alignsConceptToStatusColumn, tag: "rail", onLeft: capsuleOnLeft))
         .ignoresSafeArea(.container, edges: capsuleOnLeft ? [.top, .bottom, .leading] : [.top, .bottom, .trailing])
         .ignoresSafeArea(.keyboard)
         .modifier(DYRailInputLock())
@@ -2897,11 +3041,11 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                                 onMessages: { messagesStartOnMine = false; showMessages = true },
                                 onMine: { openMineFromMenu() },
                                 onImmersive: { withAnimation(.easeOut(duration: 0.2)) { DYImmersiveState.shared.on = false } },
-                                moreItems: conceptRailMoreItems, progressRing: tab != .live,
+                                moreItems: conceptRailMoreItems, progressRing: tab != .live && !sideColumn,
                                 onLeft: capsuleOnLeft)
                 .frame(maxWidth: .infinity, maxHeight: .infinity,
                        alignment: capsuleOnLeft ? .bottomLeading : .bottomTrailing)
-                .modifier(DYStatusColumnAlign(enabled: alignsConceptToStatusColumn, tag: "nav"))
+                .modifier(DYStatusColumnAlign(enabled: alignsConceptToStatusColumn, tag: "nav", onLeft: capsuleOnLeft))
                 .ignoresSafeArea(.container, edges: capsuleOnLeft ? [.bottom, .leading] : [.bottom, .trailing])
                 .ignoresSafeArea(.keyboard)
                 .modifier(DYRailInputLock())
@@ -2911,7 +3055,9 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     /// Duo 展开横放：系统把时间/电池放进右侧竖列，位置由系统定、App 挪不动。右缘两根胶囊对齐到这一列
     /// 外屏、内屏分别由设置开关决定（默认只对齐内屏）；胶囊挪到左边就不用对齐了
     private var alignsConceptToStatusColumn: Bool {
-        !capsuleOnLeft && DYDuoMetrics.isDuoHardware && (hingeClosed ? alignOuter : alignInner)
+        // 单列侧栏：跟着系统那一侧，总是对齐时间 / 摄像头
+        if sideColumn { return capsuleOnLeft == DYSideColumn.followsLeft }
+        return !capsuleOnLeft && DYDuoMetrics.isDuoHardware && (hingeClosed ? alignOuter : alignInner)
     }
 
     /// 概念简洁：信息 / 我的页右下角也是这根导航胶囊。点推荐 / 直播关掉信息页回首页对应频道；信息 / 我的原地切换
@@ -2932,6 +3078,8 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                                 onLeft: capsuleOnLeft)
                 .frame(maxWidth: .infinity, maxHeight: .infinity,
                        alignment: capsuleOnLeft ? .bottomLeading : .bottomTrailing)
+                // 单列侧栏：信息 / 我的页的导航跟首页在同一列，切过去不左右跳
+                .modifier(DYStatusColumnAlign(enabled: sideColumn && alignsConceptToStatusColumn, tag: "messages", onLeft: capsuleOnLeft))
         }
     }
 
@@ -2943,6 +3091,8 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
 
     /// 概念简洁「更多」对话框：关注 / 搜索 / 沉浸，再接铺满、静音、听书、连播和设置
     private var conceptRailMoreItems: [DYConceptMoreItem] {
+        // 单列侧栏外屏：画面固定完整靠左，「铺满」不起作用，不列出来
+        let hidesFill = sideColumn && hingeClosed
         var out: [DYConceptMoreItem] = [
             DYConceptMoreItem(id: "douyin.concept.follow", title: "关注", icon: tab == .follow ? "person.2.fill" : "person.2") {
                 tapChannel(.follow, switchTab: selectTab)
@@ -2975,7 +3125,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
         out.insert(DYConceptMoreItem(id: "douyin.concept.capsuleLeft", title: "胶囊靠左",
                                      icon: "arrow.left.arrow.right",
                                      isOn: capsuleLeftSetting, closes: false) { capsuleLeftSetting.toggle() }, at: 3)
-        return out
+        return hidesFill ? out.filter { $0.id != DYVideoFit.moreIdentifier } : out
     }
     /// 概念简洁「更多」里的倍速：点一下换一档（1 → 1.25 → 1.5 → 2 → 0.75 → 1），弹提示
     private func cycleConceptRate() {
@@ -3271,7 +3421,9 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                            onToast: { showToast($0) },
                            onDislike: { dislike(item.id) },
                            moreExtras: extras,
-                           onEnded: { playNext(after: item.id) })
+                           onEnded: { playNext(after: item.id) },
+                           // 左滑：打开作者主页（点头像仍是半屏弹出）
+                           onNavigateLeft: { openAuthorFull(item.author) })
             .environment(\.dyOfflineVideoPlayback, offlinePlaybackContext(for: item))
             .environment(\.dyPiPChain, DYPiPChain.Hooks(next: { await pipNext(after: $0) }, settle: { pipSettle($0, $1) }))
     }
@@ -3597,7 +3749,8 @@ struct DYVideoPage: View {
                     liked: liked, collected: collected, onLike: onLike, onCollect: onCollect,
                     onDoubleTap: onDoubleTap, onComments: onComments, onSearch: onSearch, onAuthor: onAuthor,
                     onSavePosition: onSavePosition, preloader: preloader, bridge: bridge, onToast: onToast,
-                    onDislike: onDislike, moreExtras: moreExtras, onEnded: onEnded, onBack: onBack ?? standaloneBack)
+                    onDislike: onDislike, moreExtras: moreExtras, onEnded: onEnded, onBack: onBack ?? standaloneBack,
+                    onSwipeLeft: onNavigateLeft)
             }
         }
         .modifier(DYForwardFeedbackPresentation(bottomInset: insets.bottom, isCurrent: isCurrent))
@@ -4579,6 +4732,8 @@ struct DYUpstreamVideoPage: View {
     /// 播完切下一条（「自动连播」打开才生效）
     var onEnded: (() -> Void)? = nil
     var onBack: (() -> Void)? = nil
+    /// 左滑进作者主页；没给就跟点头像一样
+    var onSwipeLeft: (() -> Void)? = nil
     @AppStorage("douyin_autoplay_v1") private var autoNext = false
     @AppStorage("douyin_muted_v1") private var muted = false
     @AppStorage("douyin_bg_play_v1") private var bgPlay = false
@@ -4599,13 +4754,26 @@ struct DYUpstreamVideoPage: View {
     private var chromeMode: DDChromeMode { DDChromeMode(rawValue: chromeModeRaw) ?? .classic }
     @AppStorage(DYConceptMetrics.capsuleLeftKey) private var capsuleLeftSetting = false
     /// 设置「胶囊靠左」：互动按钮列 / 导航胶囊换到左缘，文案跟着让位
-    private var capsuleOnLeft: Bool { capsuleLeftSetting }
+    private var capsuleOnLeft: Bool { capsuleLeftSetting || DYSideColumn.followsLeft }
+    /// 单列侧栏（自改，见 DYSideColumn）
+    private var sideColumn: Bool { DYSideColumn.isOn }
     @Environment(\.dyHingeClosed) private var hingeClosed
     @AppStorage(DYDuoStatusPrefs.alignOuterKey) private var alignOuter = false
     @AppStorage(DYDuoStatusPrefs.alignInnerKey) private var alignInner = true
+    /// 左滑进作者页、进度改拖底部进度条：默认界面和单列侧栏（底部有进度条的两种）。
+    /// 简洁 / 极简 / TikTok 概念版没有底部进度条，保留作者原来的横滑快进。
+    private var swipesToAuthor: Bool { sideColumn || !chromeMode.usesRail }
+    /// 单列侧栏：进度条只画在画面下面，不伸进侧栏
+    private var progressInsets: EdgeInsets {
+        guard sideColumn else { return EdgeInsets() }
+        return capsuleOnLeft ? EdgeInsets(top: 0, leading: DYSideColumn.width, bottom: 0, trailing: 0)
+                             : EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: DYSideColumn.width)
+    }
     /// 单独视频页的按钮列对齐右侧时间 / 电池列：条件与首页 alignsConceptToStatusColumn 相同
     private var alignsToStatusColumn: Bool {
-        !capsuleOnLeft && DYDuoMetrics.isDuoHardware && (hingeClosed ? alignOuter : alignInner)
+        // 单列侧栏：跟着系统那一侧，总是对齐时间 / 摄像头
+        if sideColumn { return capsuleOnLeft == DYSideColumn.followsLeft }
+        return !capsuleOnLeft && DYDuoMetrics.isDuoHardware && (hingeClosed ? alignOuter : alignInner)
     }
     @ObservedObject private var peek = DDPeekInfo.shared
     /// 长按加速时右侧按钮/作者区淡出；这些控件按住也能触发加速（见 DYHoldBoost）。
@@ -4625,7 +4793,7 @@ struct DYUpstreamVideoPage: View {
          onComments: @escaping () -> Void, onSearch: @escaping () -> Void, onAuthor: @escaping () -> Void, onSavePosition: @escaping (Double) -> Void,
          preloader: DYPreloader, bridge: DouyinBridge? = nil, onToast: ((String) -> Void)? = nil,
          onDislike: (() -> Void)? = nil, moreExtras: AnyView = AnyView(EmptyView()),
-         onEnded: (() -> Void)? = nil, onBack: (() -> Void)? = nil) {
+         onEnded: (() -> Void)? = nil, onBack: (() -> Void)? = nil, onSwipeLeft: (() -> Void)? = nil) {
         self.item = item; self.isCurrent = isCurrent; self.insets = insets; self.resume = resume
         self.liked = liked; self.collected = collected
         self.onLike = onLike; self.onCollect = onCollect; self.onDoubleTap = onDoubleTap
@@ -4635,6 +4803,7 @@ struct DYUpstreamVideoPage: View {
         self.moreExtras = moreExtras
         self.onEnded = onEnded
         self.onBack = onBack
+        self.onSwipeLeft = onSwipeLeft
     }
 
     var body: some View {
@@ -4660,7 +4829,7 @@ struct DYUpstreamVideoPage: View {
                                             heart = true
                                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { heart = false }
                                         },
-                                        onSavePosition: onSavePosition, onClose: {}, fillWidth: autoFit,
+                                        onSavePosition: onSavePosition, onClose: {}, fillWidth: autoFit && !(sideColumn && hingeClosed),
                                         onFillWidthChange: { autoFit = $0 },
                                         danmaku: danmaku,
                                         altURL: usesOfflineFile ? nil : source,
@@ -4670,8 +4839,12 @@ struct DYUpstreamVideoPage: View {
                                         videoAspect: item.height > 0 ? item.width / item.height : 0,
                                         headEndSeconds: nil,
                                         continuationURL: nil,
+                                        onSwipeLeft: swipesToAuthor ? { if !boost.blocksTap { (onSwipeLeft ?? onAuthor)() } } : nil,
+                                        // 单列侧栏没有「更多」键：长按画面中间打开，长按两侧仍是 2 倍速
+                                        onContextMenu: sideColumn && onBack == nil && !immersed && !DYSideColumn.shared.navHidden ? { DYSideColumn.shared.openMore() } : nil,
                                         boost: boost)
                         .environment(\.duoCleanScreen, immersed)
+                        .environment(\.duoContentInsets, progressInsets)
                 }
             } else if usesOfflineFile {
                 ContentUnavailableView("这个离线视频已移除", systemImage: "airplane")
@@ -4721,7 +4894,7 @@ struct DYUpstreamVideoPage: View {
                                  ? DYConceptMetrics.trailingReserve - chromeSidePadding : 0)
                     // 简洁/极简没有底部进度条（进度画在入口外圈），底部不用再给它留 36pt（issue #4）
                     .padding(.bottom, chromeMode.bottomActions ? DYTikTokBar.bottom(insets.bottom)
-                                                               : max(insets.bottom, 18) + (item.images.isEmpty ? 8 : 24))
+                                                               : max(insets.bottom, 18) + (item.images.isEmpty ? (sideColumn ? 32 : 8) : 24))
                 }
                 // 长按加速时淡出按钮和信息，画面干净；不禁用点击区，手指按在按钮上也能继续加速。
                 .opacity(boost.boosting ? 0 : 1)
@@ -4866,7 +5039,9 @@ struct DYUpstreamVideoPage: View {
                             // 已关注：绿色对勾；未关注：红色加号。follow_status > 0 即已关注（互关为 2）。
                             // 主页 / 右侧加号里关注过的以 bridge 记下的为准，返回后立即变对勾
                             let followed = followedOverride ?? ((item.author.follow ?? 0) > 0)
+                            // 单列侧栏：没关注时名字旁边就有「关注」键，头像上不再重复加号
                             DYAuthorFollowMark(followed: followed)
+                                .opacity(sideColumn && !followed && bridge != nil ? 0 : 1)
                                 .offset(x: 3, y: 3)
                                 .accessibilityIdentifier(followed ? "douyin.author.followed" : "douyin.author.notfollowed")
                         }
@@ -4876,6 +5051,7 @@ struct DYUpstreamVideoPage: View {
                 .buttonStyle(.plain)
                 .modifier(DYHoldBoost(control: boost))
                 .accessibilityIdentifier("douyin.author")
+                if sideColumn, bridge != nil, !(followedOverride ?? ((item.author.follow ?? 0) > 0)) { followButton }
             }
             DYWorkMetadataText(item: item, active: isCurrent)
                 // TikTok 概念版：日期 / 发布地这一行缩到看得清就行
@@ -4893,6 +5069,29 @@ struct DYUpstreamVideoPage: View {
             // 不放音乐行：同款音乐的作品列表接口（music/aweme）被风控拦着，点了也去不了
         }
         .themeShadow(.mediaLabel)
+    }
+
+    @State private var followBusy = false
+    /// 单列侧栏：关注键跟作者名放一起
+    private var followButton: some View {
+        Button {
+            guard !boost.blocksTap, let bridge, !followBusy else { return }
+            followBusy = true
+            Task {
+                defer { followBusy = false }
+                do { if let failure = try await bridge.followVideoAuthor(item.author) { onToast?(failure) } }
+                catch { onToast?("关注失败：" + error.localizedDescription) }
+            }
+        } label: {
+            Text("关注").font(.footnote.weight(.semibold)).foregroundStyle(.white)
+                .padding(.horizontal, 12).frame(height: 28)
+                .background(Capsule().fill(theme.status.danger.color(for: scheme)))
+                .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(followBusy)
+        .padding(.vertical, -5)
+        .accessibilityLabel("关注 " + item.author.name)
+        .accessibilityIdentifier("douyin.author.follow")
     }
 
     /// 小红书式右侧栏：一根竖向液态玻璃胶囊（赞 / 评论 / 收藏 / 搜索，数字在图标下），下方单独一颗「更多」圆按钮
@@ -4928,7 +5127,7 @@ struct DYUpstreamVideoPage: View {
             }
             .buttonStyle(.plain)
             .ddMediaGlassCircle()   // 亮色模式下视频上的玻璃控件仍保持暗色
-            if chromeMode.usesRail && !usesOfflineFile {
+            if chromeMode.usesRail && !usesOfflineFile && !sideColumn {
                 DDRailProgressRing(show: isCurrent, fg: fg)
             }
         }
@@ -4942,7 +5141,7 @@ struct DYUpstreamVideoPage: View {
     private func conceptStandaloneRail(_ fg: Color) -> some View {
         GeometryReader { screen in
             let h = screen.size.height
-            let layout = DYConceptRailLayout.forScreen(height: h, avatar: false)
+            let layout = DYConceptRailLayout.forScreen(height: h, avatar: false, items: sideColumn ? 3 : 5)
             VStack(spacing: theme.media.actionGroupSpacing) {
                 if immersed { DYImmersiveExitButton(tint: fg) { setImmersed(false) }.themeShadow(.mediaLabel) }
                 if let onBack {
@@ -4954,13 +5153,13 @@ struct DYUpstreamVideoPage: View {
             .environment(\.dyConceptRailLayout, layout)
             .padding(capsuleOnLeft ? .leading : .trailing,
                      DYConceptMetrics.edge - (DYRailCapsule.columnWidth - DYConceptMetrics.width) / 2)
-            .padding(.bottom, DYConceptMetrics.centeredRailBottom(screenHeight: h, railHeight: layout.height))
+            .padding(.bottom, DYConceptMetrics.centeredRailBottom(screenHeight: h, railHeight: layout.height, items: sideColumn ? 3 : 5))
             .frame(maxWidth: .infinity, maxHeight: .infinity,
                    alignment: capsuleOnLeft ? .bottomLeading : .bottomTrailing)
             .animation(.easeOut(duration: 0.2), value: layout)
         }
         // 跟首页 conceptTopRail 一样让开右侧时间 / 电池那一列；要加在忽略安全区之前，加在外面会挪过头
-        .modifier(DYStatusColumnAlign(enabled: alignsToStatusColumn, tag: "standalone"))
+        .modifier(DYStatusColumnAlign(enabled: alignsToStatusColumn, tag: "standalone", onLeft: capsuleOnLeft))
         .ignoresSafeArea()
         .opacity(boost.boosting ? 0 : 1)
         .animation(.easeOut(duration: 0.15), value: boost.boosting)
@@ -6721,7 +6920,7 @@ struct DYCommentPanel: View {
                 HStack(spacing: 4) {
                     authorLink(c) { Text(c.name).font(.caption.weight(.semibold)).lineLimit(1) }
                     if isVideoAuthor(c) {
-                        Text("作者").font(.system(size: 10, weight: .semibold))
+                        Text("作者").font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 5).padding(.vertical, 1)
                             .background(Capsule().fill(theme.status.danger.color(for: scheme)))

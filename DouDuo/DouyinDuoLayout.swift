@@ -84,7 +84,11 @@ enum DYDuoMetrics {
     /// 是不是 iPhone Duo 真机/模拟器（iPhone19,4）。
     /// 外屏顶栏的 -80 贴顶只对 Duo 成立：Duo 外屏窗口内容区比物理屏顶端低约 80pt；
     /// 普通 iPhone 窗口从物理顶端开始，再往上推 80 就把顶栏推出屏幕。
-    static let isDuoHardware: Bool = {
+    /// 先认型号；型号不认识但系统报过铰链的也算（以后的折叠机型不用改代码）。
+    static var isDuoHardware: Bool { modelIsDuo || hingeSeen }
+    /// 系统报过铰链（DYHingeStateRoot 写入）
+    nonisolated(unsafe) static var hingeSeen = false
+    private static let modelIsDuo: Bool = {
         #if targetEnvironment(simulator)
         let id = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? ""
         #else
@@ -1052,7 +1056,10 @@ struct DYClosedPortraitAlignment: ViewModifier {
     func body(content: Content) -> some View {
         let fitted = DYVideoFit.contentSize(container: viewport, videoAspect: videoAspect, fillWidth: fills)
         let centered = DDChromeMode.isConceptRail(chromeModeRaw)
-        content.offset(x: DYDuoMetrics.closedPortraitVideoOffset(viewport: viewport, videoAspect: videoAspect,
+        // 单列侧栏：外屏竖拿时画面整块放在侧栏左边。评论把视频移走时由评论的位移接管
+        let inColumn = DYSideColumn.isOn && hingeClosed && raisesFit && !fills
+        let place = inColumn ? DYSideColumn.placement(viewport: viewport, videoAspect: videoAspect, column: DYSideColumn.width) : (scale: 1, x: 0)
+        content.scaleEffect(place.scale).offset(x: inColumn ? place.x : DYDuoMetrics.closedPortraitVideoOffset(viewport: viewport, videoAspect: videoAspect,
                                                                  fills: fills, isDuo: DYDuoMetrics.isDuoHardware, isClosed: hingeClosed),
                        y: raisesFit && !centered ? DYVideoFit.fitVerticalBias(viewport: viewport, fitted: fitted,
                                                                                isDuo: DYDuoMetrics.isDuoHardware) : 0)
@@ -1080,12 +1087,18 @@ struct DYHingeStateRoot: ViewModifier {
                     let height = geo.size.height + insets.top + insets.bottom
                     return width < DYDuoMetrics.legacyWideMin || width < height
                 } action: { compactWindow = $0 }
+                // 开合 / 换边只改安全区、不一定转方向：由视图上报，缓存才不会留着旧值
+                .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { _ in DYWindowInsets.shared.refresh() }
+                .modifier(DYSystemEdgeProbe())
                 .onHingeChange { _, context in
                     DYLiveModel.log("DDHINGE root status=\(String(describing: context.hinge?.status))")
                     // 全屏弹页（如身份验证页）盖上来时系统会短暂报「没有铰链」，手机并没有折。
                     // 这时沿用上一次的状态：否则评论区会从叠在视频下面切成底部弹层，验证页一关就卡住关不掉。
                     guard context.hinge?.status != nil else { return }
+                    DYDuoMetrics.hingeSeen = true
                     closed = context.hinge?.status == .closed
+                    DYSideColumn.shared.closed = closed
+                    DYWindowInsets.shared.refresh()
                     fullyOpen = context.hinge?.status == .fullyOpen
                     DYCapsuleSize.shared.unfolded = !closed
                 }
@@ -1115,6 +1128,9 @@ final class DYWindowInsets {
     }
 
     func read() -> UIEdgeInsets { scheduleRefresh(); return insets }
+
+    /// 视图量到开合、分屏、系统竖栏换边时调用；真正取值仍放到下一轮主线程
+    func refresh() { scheduleRefresh() }
 
     private func scheduleRefresh() {
         guard !pending else { return }

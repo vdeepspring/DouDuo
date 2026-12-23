@@ -9,6 +9,11 @@ enum DYFeedExtras {
     static let productKey = "douyin_feed_product_v1"
     /// 推荐里显示广告（默认开，和官方一样；关掉后推荐里不再出现广告）
     static let adKey = "douyin_feed_ads_v1"
+    /// 只刷短视频：存时长上限（秒），0 = 关（默认）。开了以后推荐里超过这个时长的视频不放，图文、直播间照常保留
+    static let shortOnlyKey = "douyin_short_only_v1"
+    static let shortOnlyChoices: [(Int, String)] = [(0, "关"), (60, "1 分钟内"), (180, "3 分钟内"), (300, "5 分钟内")]
+    /// 竖屏时只放竖屏视频（默认关）：竖着看时横屏视频一条不放，凑不够就继续拉，不拿横屏顶替；图文保留
+    static let portraitOnlyKey = "douyin_portrait_only_v1"
     static var liveEnabled: Bool { UserDefaults.standard.object(forKey: liveKey) as? Bool ?? true }
 }
 
@@ -59,7 +64,7 @@ struct DYFeedLivePage: View {
     @AppStorage(DDChromeMode.key) private var chromeModeRaw = DDChromeMode.classic.rawValue
     @AppStorage(DYConceptMetrics.capsuleLeftKey) private var capsuleLeftSetting = false
     /// 胶囊靠左：直播间的信息块给左边的胶囊让位
-    private var conceptCapsuleLeft: Bool { capsuleLeftSetting }
+    private var conceptCapsuleLeft: Bool { capsuleLeftSetting || DYSideColumn.followsLeft }
     /// 概念简洁：转发键位置（全局坐标）和对话框开关
     @State private var shareAnchor: CGRect = .zero
     @State private var shareOpen = false
@@ -84,12 +89,14 @@ struct DYFeedLivePage: View {
             // 黑边填充：画面没铺满（横屏直播 / 竖屏直播在折叠屏外屏）时用直播封面模糊铺底，只处理一次、不截画面
             if letterboxBlur {
                 DYCoverBackdrop(url: live.cover.flatMap(URL.init(string:)))
+                    .overlay { if DYSideColumn.isOn { Color.black.opacity(DYSideColumn.backdropDim) } }
                     .allowsHitTesting(false)
                     .accessibilityIdentifier("douyin.feed.live.letterbox.cover")
             }
             if isCurrent {
                 // 预热过（上一条时已在后台连上）就用那一路，划到就有画面；否则现连
-                DYFeedLiveVideo(controller: warm?.controller ?? player, warmView: warm?.view, portrait: live.portrait, fillWidth: fillWidth) {
+                DYFeedLiveVideo(controller: warm?.controller ?? player, warmView: warm?.view, portrait: live.portrait,
+                                fillWidth: fillWidth && !(DYSideColumn.isOn && DYSideColumn.isClosed)) {
                     stallRetries = 0
                     guard shownAt > 0 else { return }
                     DYLiveModel.log("DDFEEDLIVE firstframe room=\(live.roomID.suffix(6)) wait=\(Int((CACurrentMediaTime() - shownAt) * 1000))ms src=\(sourceIndex) warm=\(warm != nil)")

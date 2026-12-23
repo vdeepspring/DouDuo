@@ -18,12 +18,15 @@ struct DYFeedLifecycle<Host: DYRecommendFeedHost>: ViewModifier {
     @AppStorage(DYHashtagFilter.storageKey) private var blockedHashtags = ""
     @AppStorage(DYFeedExtras.liveKey) private var feedLiveOn = true
     @AppStorage(DYFeedExtras.adKey) private var feedAdsOn = true
+    @AppStorage(DYFeedExtras.shortOnlyKey) private var shortOnlyMax = 0
+    @AppStorage(DYFeedExtras.portraitOnlyKey) private var portraitOnly = false
 
     func body(content: Content) -> some View {
         content
         .task {
             guard !host.initialized else { return }
             host.initialized = true
+            feed.onPortraitShortage = { [weak feed] in feed?.showToast("暂时没刷到更多竖屏视频，稍后再试") }
             #if DEBUG
             if ProcessInfo.processInfo.environment["DOUDUO_HASHTAG_FIXTURE"] == "1", !DYOfflineDownloads.shared.isOffline {
                 feed.items = feed.allowedRecommendations(DYFeedModel.hashtagFixtures)
@@ -202,6 +205,9 @@ struct DYFeedLifecycle<Host: DYRecommendFeedHost>: ViewModifier {
         .onChange(of: feed.items.map(\.id)) { _, _ in host.feedGrew() }
         .onChange(of: feed.landscapeWhenWide) { _, _ in host.remixUpcoming() }
         .onChange(of: feed.portraitMix) { _, _ in host.remixUpcoming() }
+        // 只刷短视频 / 只放竖屏改变选片口径：后面排好的按新规则重排
+        .onChange(of: shortOnlyMax) { _, _ in host.remixUpcoming() }
+        .onChange(of: portraitOnly) { _, _ in host.remixUpcoming() }
         .onReceive(DYOfflineDownloads.shared.$isOffline.removeDuplicates()) { offline in
             Task { await host.updateOfflineFeed(offline) }
         }
@@ -212,7 +218,7 @@ struct DYFeedLifecycle<Host: DYRecommendFeedHost>: ViewModifier {
             Task { await host.refreshOfflineQueueIfNeeded() }
         }
         .modifier(DYOfflineAutomaticDownload(ready: host.initialized && !feed.items.isEmpty && !feed.offlinePlayback) { try await host.offlineCandidates($0) })
-        .task(id: blockedHashtags + (feedLiveOn ? "|live" : "|nolive") + (feedAdsOn ? "|ad" : "|noad")) { await host.applyHashtagFilter() }
+        .task(id: blockedHashtags + (feedLiveOn ? "|live" : "|nolive") + (feedAdsOn ? "|ad" : "|noad") + "|short=\(shortOnlyMax)") { await host.applyHashtagFilter() }
         .onDisappear {
             live.stop()
             host.preloader.clear()

@@ -28,7 +28,7 @@ struct DYPlaybackBadge: View {
             if !showsLockInstructions {
                 VStack(alignment: .leading, spacing: 2) {
                     Self.offlineTitle.font(.caption.weight(.bold))
-                    Text("下滑锁定倍速").font(.system(size: 9))
+                    Text("下滑锁定倍速").font(.system(size: 11))
                 }
                 .hidden()
                 .accessibilityHidden(true)
@@ -37,7 +37,7 @@ struct DYPlaybackBadge: View {
             VStack(alignment: .leading, spacing: 2) {
                 titleContent.font(.caption.weight(.bold)).monospacedDigit()
                 if let detail {
-                    Text(detail).font(.system(size: 9)).monospacedDigit().opacity(0.85)
+                    Text(detail).font(.system(size: 11)).monospacedDigit().opacity(0.85)
                 }
             }
         }

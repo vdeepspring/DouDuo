@@ -185,6 +185,7 @@ struct DouDuoApp: App {
         DYStorageFiles.cleanLeftoversAtLaunch()
         Task { @MainActor in DYCacheLimit.startMonitoring() }
         // 推荐接口新推来的，划到过就跳过
+        DYFeedModel.liveIsPortrait = { $0.live?.portrait ?? true }
         DYFeedModel.isSeen = { id in DYSeenHistory.enabled && DYSeenHistory.shared.contains(id) }
         DYLaunchMute.apply()
         // 后台网页不许登出 + 登录被清掉时提示

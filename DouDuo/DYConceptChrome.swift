@@ -15,7 +15,8 @@ enum DYConceptMetrics {
     /// 作者头像与按钮胶囊顶端圆弧同心：头像直径 = 胶囊宽 - 2 × 这个边距
     static var avatarInset: CGFloat { 4 * DYCapsuleSize.scale }
     static var avatarDiameter: CGFloat { width - avatarInset * 2 }
-    static var navItemHeight: CGFloat { (36 * DYCapsuleSize.scale).rounded() }
+    /// 单列侧栏只有三格，放得下苹果要求的 44pt
+    static var navItemHeight: CGFloat { ((DYSideColumn.isOn ? 44 : 36) * DYCapsuleSize.scale).rounded() }
     static var navPadding: CGFloat { 4 * DYCapsuleSize.scale }
     static let railSpacing: CGFloat = 2
     /// 「更多」面板每格宽度
@@ -26,14 +27,14 @@ enum DYConceptMetrics {
     /// 按钮图标默认为简洁模式的 80%（实际尺寸见 DYConceptRailLayout，按屏幕高度在 95%～60% 之间取）
     static let railGlyphScale: CGFloat = 0.8
     /// 两根胶囊之间的缝
-    static let gap: CGFloat = 8
+    static var gap: CGFloat { DYSideColumn.isOn ? 14 : 8 }
     /// 导航胶囊高度：概念简洁 5 格（推荐/直播/信息/我的/更多）；概念 3 格（信息/我的/更多，频道回到顶栏）
     static func navHeight(items: Int) -> CGFloat { navItemHeight * CGFloat(items) + navPadding * 2 }
     /// 按钮列底边离屏幕底缘：坐在导航胶囊正上方
     static func railBottom(items: Int) -> CGFloat { bottom + navHeight(items: items) + gap }
     /// 概念模式按钮列底边离屏幕底缘：列中心对齐屏幕中心；放不下时坐在导航胶囊（5 格）正上方，绝不压住它
-    static func centeredRailBottom(screenHeight h: CGFloat, railHeight: CGFloat) -> CGFloat {
-        max(railBottom(items: 5), (h - railHeight) / 2)
+    static func centeredRailBottom(screenHeight h: CGFloat, railHeight: CGFloat, items: Int = 5) -> CGFloat {
+        max(railBottom(items: items), (h - railHeight) / 2)
     }
     /// 导航胶囊的黑色玻璃着色（调浅一点，背后画面能透出来）
     static let navTint: Double = 0.45
@@ -192,6 +193,15 @@ struct DYConceptNavCapsule: View {
 
     private var entries: [Entry] {
         var out: [Entry] = []
+        if DYSideColumn.isOn, showsChannels {
+            // 单列侧栏：只留 首页 / 信息 / 我的，频道和搜索在画面左上角；
+            // 看视频时「更多」改成长按画面，直播频道和信息页没有视频可按，仍留一格
+            out = [Entry(id: "recommend", title: "首页", icon: channel == .recommend || channel == .follow ? "house.fill" : "house",
+                         selected: channel == .recommend || channel == .follow, action: { onChannel(.recommend) }),
+                   messagesEntry, mineEntry]
+            if channel == nil || channel == .live { out.append(moreEntry) }
+            return out
+        }
         if showsChannels {
             // 推荐固定最上、更多固定最下；中间三格按设置「导航胶囊图标」来
             out.append(Entry(id: "recommend", title: "推荐", icon: channel == .recommend ? "house.fill" : "house",
@@ -250,6 +260,10 @@ struct DYConceptNavCapsule: View {
     /// 「更多」面板实际显示的格子：已放到胶囊上的不重复；被换下来的直播 / 信息 / 我的排到最前
     private var panelItems: [DYConceptMoreItem] {
         guard showsChannels else { return moreItems }
+        // 单列侧栏：关注 / 直播 / 搜索已经在左上角，信息 / 我的在胶囊上
+        if DYSideColumn.isOn {
+            return moreItems.filter { channel == nil || ($0.id != "douyin.concept.follow" && $0.id != "douyin.concept.search") }
+        }
         let used = Set(slotIDs)
         var lifted: [DYConceptMoreItem] = []
         if !used.contains("live") {
@@ -297,6 +311,8 @@ struct DYConceptNavCapsule: View {
             .padding(.bottom, DYConceptMetrics.bottom)
         }
         .onChange(of: immersive) { _, on in if on { moreOpen = false } }
+        .onChange(of: DYSideColumn.shared.moreTick) { _, _ in if DYSideColumn.isOn, !immersive { setMore(true) } }
+        .onChange(of: channel) { _, _ in if DYSideColumn.isOn { moreOpen = false } }
         .sensoryFeedback(trigger: moreOpen) { _, open in open ? .impact(weight: .medium, intensity: 0.8) : .impact(weight: .light, intensity: 0.5) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("douyin.conceptDock")
@@ -321,6 +337,9 @@ struct DYConceptNavCapsule: View {
         }
     }
 
+    /// 单列侧栏看视频时胶囊上没有「更多」那格（长按画面打开），尖角没有东西可指，不画
+    private var panelTail: CGFloat { DYSideColumn.isOn && (channel == .recommend || channel == .follow) ? 0 : DYConceptMetrics.bubbleTail }
+
     /// 「更多」玻璃对话框：三列图标格，右缘尖角指向「更多」那格
     private var morePanel: some View {
         let columns = Array(repeating: GridItem(.fixed(DYConceptMetrics.moreTile), spacing: 6), count: 3)
@@ -343,10 +362,10 @@ struct DYConceptNavCapsule: View {
             }
         }
         .padding(14)
-        .padding(onLeft ? .leading : .trailing, DYConceptMetrics.bubbleTail)
-        .frame(width: DYConceptMetrics.moreTile * 3 + 6 * 2 + 28 + DYConceptMetrics.bubbleTail)
+        .padding(onLeft ? .leading : .trailing, panelTail)
+        .frame(width: DYConceptMetrics.moreTile * 3 + 6 * 2 + 28 + panelTail)
         .glassEffect(.regular.tint(Color.black.opacity(0.6)),
-                     in: DYSpeechBubble(radius: 26, tail: DYConceptMetrics.bubbleTail,
+                     in: DYSpeechBubble(radius: 26, tail: panelTail,
                                         tailBottom: DYConceptMetrics.bubbleTailBottom, tailOnLeading: onLeft))
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .contain)
@@ -428,7 +447,7 @@ struct DYConceptNavCapsule: View {
             .overlay(alignment: .topTrailing) {
                 if e.id == "messages" && unread > 0 {
                     Text(unreadText)
-                        .font(.system(size: 10, weight: .bold)).monospacedDigit()
+                        .font(.system(size: 11, weight: .bold)).monospacedDigit()
                         .foregroundStyle(.white)
                         .padding(.horizontal, 4)
                         .frame(minWidth: 15, minHeight: 15)
@@ -772,10 +791,10 @@ struct DYConceptRailLayout: Equatable {
     /// 满尺寸跟设置「胶囊大小」走（折叠屏展开默认放大）
     static var full: DYConceptRailLayout {
         let s = DYCapsuleSize.scale
-        return DYConceptRailLayout(glyph: 0.95 * s, spacing: 8 * s, avatar: DYConceptMetrics.avatarDiameter, number: (10 * s).rounded())
+        return DYConceptRailLayout(glyph: 0.95 * s, spacing: 8 * s, avatar: DYConceptMetrics.avatarDiameter, number: (11 * s).rounded())
     }
     /// 再小就点不准了：图标 60%（约 16pt 字形、30pt 行高），头像 26pt
-    static let minimum = DYConceptRailLayout(glyph: 0.6, spacing: 0, avatar: 26, number: 9)
+    static let minimum = DYConceptRailLayout(glyph: 0.6, spacing: 0, avatar: 26, number: 11)
 
     /// 一格的高度（图标 + 数字）
     var rowHeight: CGFloat { 50 * glyph }
@@ -811,9 +830,9 @@ struct DYConceptRailLayout: Equatable {
     }
 
     /// 屏幕高 h：导航胶囊（5 格）上方到屏幕顶（留 12pt）的空间
-    static func forScreen(height h: CGFloat, avatar shows: Bool = true) -> DYConceptRailLayout {
+    static func forScreen(height h: CGFloat, avatar shows: Bool = true, items: Int = 5) -> DYConceptRailLayout {
         guard h > 0 else { return at(0, avatar: shows) }
-        return fitting(h - DYConceptMetrics.railBottom(items: 5) - 12, avatar: shows)
+        return fitting(h - DYConceptMetrics.railBottom(items: items) - 12, avatar: shows)
     }
 }
 
@@ -904,14 +923,16 @@ extension View {
 struct DYStatusColumnAlign: ViewModifier {
     let enabled: Bool
     let tag: String
+    /// 系统竖栏在左边（外屏横放）：两根胶囊对齐左侧那一列
+    var onLeft = false
     @Environment(\.appTheme) private var theme
     @State private var lastProbe = ""
 
     func body(content: Content) -> some View {
-        let column = DYDuoMetrics.windowRightInset
+        let column = onLeft ? DYDuoMetrics.windowLeftInset : DYDuoMetrics.windowRightInset
         let shift = Self.shift(enabled: enabled, column: column, optical: theme.media.expandedRailOpticalInset)
         return content
-            .padding(.trailing, shift)
+            .padding(onLeft ? .leading : .trailing, shift)
             .onAppear { log(column, shift) }
             .onChange(of: shift) { _, v in log(column, v) }
     }

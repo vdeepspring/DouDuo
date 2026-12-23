@@ -498,7 +498,7 @@ struct DYSearchUserRow: View {
                 .frame(width: 56, height: 56).clipShape(Circle())
                 .overlay(alignment: .bottom) {
                     if !user.liveRoomID.isEmpty && user.liveRoomID != "0" {
-                        Text("直播中").font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
+                        Text("直播中").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
                             .padding(.horizontal, 4).padding(.vertical, 1)
                             .background(Capsule().fill(Color.pink)).offset(y: 4)
                     }

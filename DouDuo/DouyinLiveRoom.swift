@@ -1725,7 +1725,9 @@ struct DYLiveFeed: View {
             let placement = layoutTogglePlacement(stable: layout.stable.decision, in: geo)
             // 整屏仍按竖屏铺满。只有桌面模式把横屏画面放到状态栏下面，并贴住上窗格底边。
             // 铺满完全听按钮的：开着就铺满，方向不同（横屏放竖屏 / 竖屏放横屏）由 DYVideoFit.vlcScale 自己不铺
-            let fillWidth = model.fillScreen
+            // 单列侧栏的频道预览不铺满：铺满会盖进时间 / 按钮那一列。进了直播间仍听按钮的
+            let inColumn = DYSideColumn.isOn && hingeClosedRoot && shown.layout == .existing
+            let fillWidth = model.fillScreen && !(inColumn && !model.entered)
             let videoFrame = shown.layout == .layoutA
                 ? DYLiveLayoutAVideo.frame(
                     in: shown.video,
@@ -1736,6 +1738,7 @@ struct DYLiveFeed: View {
                 (shown.layout == .existing && model.rooms.isEmpty ? Color.ddBackground : Color.black)
                 if shown.layout == .existing, letterboxBlur {
                     DYCoverBackdrop(url: currentRoom?.cover.flatMap(URL.init(string:)))
+                        .overlay { if DYSideColumn.isOn { Color.black.opacity(DYSideColumn.backdropDim) } }
                         .frame(width: videoFrame.width, height: videoFrame.height)
                         .position(x: videoFrame.midX, y: videoFrame.midY)
                         .allowsHitTesting(false)
@@ -1747,14 +1750,19 @@ struct DYLiveFeed: View {
                                              videoAspect: Double(DYLiveLayoutAVideo.aspect(of: model.playbackVideoSize)),
                                              fillWidth: fillWidth)
                     : videoFrame.size
+                let columnPlace = inColumn && !fillWidth
+                    ? DYSideColumn.placement(viewport: videoFrame.size,
+                                             videoAspect: Double(DYLiveLayoutAVideo.aspect(of: model.playbackVideoSize)),
+                                             column: DYSideColumn.width) : nil
                 DYLiveVideoHost(controller: model.vlc, view: model.videoView, fillWidth: fillWidth,
                                 letterbox: shown.layout == .existing ? (letterboxBlur ? .clear : .black) : .black)
                     .frame(width: hostSize.width, height: hostSize.height)
-                    .position(x: videoFrame.midX + DYDuoMetrics.closedPortraitVideoOffset(
+                    .scaleEffect(columnPlace?.scale ?? 1)
+                    .position(x: videoFrame.midX + (columnPlace?.x ?? DYDuoMetrics.closedPortraitVideoOffset(
                                   viewport: videoFrame.size,
                                   videoAspect: model.playbackVideoSize.height > 1
                                       ? model.playbackVideoSize.width / model.playbackVideoSize.height : 0,
-                                  fills: fillWidth, isDuo: DYDuoMetrics.isDuoHardware, isClosed: hingeClosedRoot),
+                                  fills: fillWidth, isDuo: DYDuoMetrics.isDuoHardware, isClosed: hingeClosedRoot)),
                               y: videoFrame.midY)
                     .allowsHitTesting(false)
                     .opacity(currentRoom?.isAudioOnly == true ? 0 : 1)
@@ -2767,10 +2775,13 @@ private struct DYLiveRoomPage: View {
                         Color.black
                         // 省电预加载截到的真实画面优先（划的过程中、现连出画前都垫着它），没有才用封面
                         let frame = model.previewFrame(for: room.id)
-                        let fills = model.fillScreen && room.portrait == (geo.size.height >= geo.size.width)
+                        let inColumn = DYSideColumn.isOn && hingeClosed
+                        let fills = model.fillScreen && !(inColumn && !model.entered) && room.portrait == (geo.size.height >= geo.size.width)
                         let aspect = frame.map { $0.size.width / max($0.size.height, 1) } ?? (room.portrait ? 9.0 / 16 : 16.0 / 9)
                         let box = fills ? geo.size
                             : DYVideoFit.contentSize(container: geo.size, videoAspect: aspect, fillWidth: false)
+                        let place = inColumn && !fills
+                            ? DYSideColumn.placement(viewport: geo.size, videoAspect: aspect, column: DYSideColumn.width) : nil
                         Group {
                             if let frame {
                                 Image(uiImage: frame).resizable().aspectRatio(contentMode: .fill)
@@ -2780,9 +2791,10 @@ private struct DYLiveRoomPage: View {
                             }
                         }
                         .frame(width: box.width, height: box.height).clipped()
-                        .position(x: geo.size.width / 2 + DYDuoMetrics.closedPortraitVideoOffset(
+                        .scaleEffect(place?.scale ?? 1)
+                        .position(x: geo.size.width / 2 + (place?.x ?? DYDuoMetrics.closedPortraitVideoOffset(
                                       viewport: geo.size, videoAspect: aspect, fills: fills,
-                                      isDuo: DYDuoMetrics.isDuoHardware, isClosed: hingeClosed),
+                                      isDuo: DYDuoMetrics.isDuoHardware, isClosed: hingeClosed)),
                                   y: geo.size.height / 2)
                     }
                     .frame(width: geo.size.width, height: geo.size.height)

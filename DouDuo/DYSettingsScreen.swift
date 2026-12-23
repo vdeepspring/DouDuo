@@ -114,13 +114,14 @@ struct DYDanmakuSettingsScreen: View {
     @AppStorage(DYDanmakuPolicy.densityKey) private var density = DYDanmakuPolicy.Density.standard.rawValue
     @AppStorage(DYDanmakuStyle.fontSizeKey) private var fontSize = DYDanmakuStyle.defaultFontSize
     @AppStorage(DYDanmakuStyle.opacityKey) private var opacity = DYDanmakuStyle.defaultOpacity
-    @AppStorage(DYDanmakuEntry.key) private var entryOn = DYDanmakuEntry.defaultOn
 
     var body: some View {
         Form {
             Section {
                 Toggle("显示弹幕", isOn: $enabled)
                     .accessibilityIdentifier("douyin.danmaku.enabled")
+            } footer: {
+                Text("长按视频，在菜单里选「发弹幕」。")
             }
             if enabled {
                 Section {
@@ -139,12 +140,6 @@ struct DYDanmakuSettingsScreen: View {
                             .accessibilityIdentifier("douyin.danmaku.opacity")
                     }
                 }
-            }
-            Section {
-                Toggle("显示「弹」按钮", isOn: $entryOn)
-                    .accessibilityIdentifier("settings.danmakuEntry")
-            } footer: {
-                Text("在博主名上方放一个发弹幕的按钮。关掉后，仍可长按视频发弹幕。")
             }
         }
         .navigationTitle("弹幕")

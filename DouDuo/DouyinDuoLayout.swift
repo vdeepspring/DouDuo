@@ -64,9 +64,9 @@ enum DYDuoMetrics {
     }
 
     static func mediaBottomPadding(_ containerInset: CGFloat) -> CGFloat {
-        // The progress line sits 8 pt above its view's bottom. Lift the info
-        // and progress together, retaining their existing music/line spacing.
-        max(max(containerInset - 16, 8), windowBottomInset - 8)
+        // 进度条的线在自己视图底边往上 8pt。有 Home 指示条的屏上线离屏幕底 24pt：
+        // 跟系统悬浮标签栏的底边齐平，在指示条（最底下约 13pt）上面
+        max(max(containerInset, windowBottomInset) - 18, 8)
     }
 
     static func bottomSafeAreaOverlap(in proxy: GeometryProxy) -> CGFloat {

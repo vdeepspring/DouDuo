@@ -2876,23 +2876,27 @@ private struct DYLiveRoomPage: View {
                         .buttonStyle(.plain)
                         .frame(maxWidth: .infinity)
                         .accessibilityIdentifier("live.room.enter")
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("直播中")
-                                .font(.caption.weight(.bold))
-                                .padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(RoundedRectangle(cornerRadius: 3).fill(theme.status.danger.color(for: scheme)))
-                            Text("@" + room.owner).font(.headline.weight(.bold)).lineLimit(1)
+                        // 跟视频左下角同一套层次：主播一行、标题两行
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 8) {
+                                Text("直播中")
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(theme.status.danger.color(for: scheme), in: .rect(cornerRadius: 4))
+                                Text(room.owner).font(.subheadline.weight(.semibold)).lineLimit(1)
+                            }
                             Text(room.title.isEmpty ? "\(room.owner) 正在直播" : room.title)
-                                .font(.subheadline).opacity(0.9)
+                                .font(.subheadline)
                                 .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         }
                         .themeShadow(.mediaLabel)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.trailing, hSize == .compact ? 62 : 0)
                     }
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 16)
                     .padding(.bottom, max(geo.safeAreaInsets.bottom, 12) + 28)
                     .padding(.bottom, DYSideColumn.liveLift)
+                    .background { DYInfoScrim(height: 260) }
                     .overlay(alignment: .topTrailing) {
                         // 预览态这里只留铺满按钮；横屏按钮统一放到画面右侧居中，不再挤进右上角。
                         // 横屏时刘海/灵动岛这一侧的安全区非零，补上才不会被切掉。

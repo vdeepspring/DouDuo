@@ -10,13 +10,20 @@ FEED = (ROOT / "DouDuo" / "DouyinFeedView.swift").read_text()
 class CaptionAndRing(unittest.TestCase):
     def test_caption(self):
         title = (ROOT / "DouDuo" / "DouyinExpandableTitle.swift").read_text()
-        # 日期行缩小、「展开」紧跟标题、不放音乐行
-        self.assertEqual(FEED.count(".font(.system(size: 11))\n                .foregroundStyle(theme.media.onMediaSecondary"), 1)
-        self.assertEqual(FEED.count("inlineToggle: true"), 1)
+        # 三层：作者、文案（最多两行，「…展开」接在末尾）、日期；文案和日期共用展开状态
+        info = FEED[FEED.index("private func info(_ fg: Color)"):FEED.index("private var followButton")]
+        self.assertLess(info.index("item.author.name"), info.index("DYExpandableTitle("))
+        self.assertLess(info.index("DYExpandableTitle("), info.index("DYWorkMetadataText("))
+        self.assertIn("expanded: $captionExpanded", info)
+        self.assertIn("compact: !captionExpanded", info)
         self.assertNotIn('systemImage: "music.note"', FEED)
-        self.assertIn("if canExpand, !expanded { toggleButton }", title)
+        self.assertIn("maxLines: 2)", title)
+        self.assertNotIn("weight: .bold", title.split("struct DYVideoCaptionHeader")[0])
+        # 暗色渐变画在进度条下面
+        player = (ROOT / "DouDuo" / "ShortVideoPlayer.swift").read_text()
+        self.assertLess(player.index("DYInfoScrim(height: infoScrim)"), player.index('accessibilityIdentifier("douyin.progress")'))
         # 标题宽度随屏幕自适应（Duo 内屏 / 横屏不缩成一小截）
-        self.assertIn(".frame(maxWidth: Self.inlineMaxWidth(container: containerWidth), alignment: .leading)", title)
+        self.assertIn(".frame(maxWidth: maxWidth, alignment: .leading)", title)
         self.assertIn("min(container, max(minInlineWidth, container * 0.62))", title)
 
     def test_ring_progress_width(self):

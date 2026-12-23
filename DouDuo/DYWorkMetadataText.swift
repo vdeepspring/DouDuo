@@ -4,6 +4,8 @@ import SwiftUI
 struct DYWorkMetadataText: View {
     let item: DYAweme
     let active: Bool
+    /// 只显示日期和省份（「11月26日 · 河北」）；完整的在展开后看
+    var compact = false
     @State private var recovered: (id: String, city: String?, country: String?)?
     private struct Key: Hashable {
         let id: String; let active: Bool
@@ -18,7 +20,8 @@ struct DYWorkMetadataText: View {
             ?? DYPublicationRegion.name(for: cached?.city, country: cached?.country)
         // Missing web metadata is not a confirmed unknown: show the region once resolved.
         Group {
-            if let text = DYPublicationRegion.metadata(item.metadataText(), place: place, resolved: stored != nil || cached != nil) {
+            if let text = compact ? item.compactMetadataText(place: place)
+                : DYPublicationRegion.metadata(item.metadataText(), place: place, resolved: stored != nil || cached != nil) {
                 Text(text).accessibilityIdentifier("douyin.video.metadata")
             }
         }

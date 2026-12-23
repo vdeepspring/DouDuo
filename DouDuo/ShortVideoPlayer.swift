@@ -423,6 +423,7 @@ struct PlayerPage: View {
     @Environment(\.dyOfflineVideoPlayback) private var offlineVideoContext
     /// 画中画小窗连播（推荐流才有）：小窗开着、自动连播开、播完时由 DYPiPChain 在同一个播放器里换片放下一条
     @Environment(\.dyPiPChain) private var pipChainHooks
+    @Environment(\.dyInfoScrim) private var infoScrim
     @Environment(\.duoCleanScreen) private var cleanScreen
     @Environment(\.duoContentInsets) private var chromeInsets
     @Environment(\.ddCoverLevel) private var coverLevel
@@ -776,6 +777,7 @@ struct PlayerPage: View {
             .padding(.top, DYDuoMetrics.isDuoHardware ? 66 * ui : DYDuoMetrics.windowSafeTop + 56)
             .animation(commentReduceMotion ? nil : .easeOut(duration: 0.18), value: offlineBadgeVisible)
         }
+        .overlay { DYInfoScrim(height: infoScrim) }
         .overlay(alignment: .bottom) {
             // 沉浸模式平时不画进度条；横滑快进期间临时显示一条只读进度，松手即收
             if isActive && (!cleanScreen || cleanScreen && seeking) {

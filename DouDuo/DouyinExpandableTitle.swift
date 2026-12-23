@@ -7,17 +7,14 @@ extension EnvironmentValues {
 
 private enum DYCaptionText {
     static let basePointSize = 15.0
-    static let expandURL = URL(string: "douduo://expand-caption")!
     static let actionURL = URL(string: "douduo://expand-caption?action=toggle")!
     static let expandSuffix = "\u{2060}…\u{00a0}展\u{2060}开"
 
-    static func styled(_ text: String, hashtags: [String], foreground: Color, link: URL? = nil,
-                       canSearch: Bool, pointSize: CGFloat) -> AttributedString {
+    static func styled(_ text: String, hashtags: [String], foreground: Color,
+                       canSearch: Bool) -> AttributedString {
         var caption = AttributedString(text)
-        caption.link = link
         for tag in DYHashtag.matches(in: text, knownNames: hashtags) {
             guard let range = Range(tag.range, in: caption) else { continue }
-            caption[range].font = .system(size: pointSize, weight: .bold)
             caption[range].foregroundColor = foreground
             caption[range].link = canSearch ? DYHashtag.searchURL(for: tag.name) : nil
         }
@@ -28,10 +25,8 @@ private enum DYCaptionText {
     static func truncated(_ text: String, hashtags: [String], width: CGFloat, pointSize: CGFloat, maxLines: Int = 3) -> String? {
         guard width > 0 else { return nil }
         let font = UIFont.systemFont(ofSize: pointSize)
-        let bold = UIFont.boldSystemFont(ofSize: pointSize)
         let tags = DYHashtag.matches(in: text, knownNames: hashtags)
         let styled = NSMutableAttributedString(string: text, attributes: [.font: font])
-        for tag in tags { styled.addAttribute(.font, value: bold, range: NSRange(tag.range, in: text)) }
 
         func fits(_ value: NSAttributedString) -> Bool {
             let storage = NSTextStorage(attributedString: value)
@@ -48,7 +43,7 @@ private enum DYCaptionText {
         }
 
         guard !fits(styled) else { return nil }
-        let suffix = NSAttributedString(string: expandSuffix, attributes: [.font: bold])
+        let suffix = NSAttributedString(string: expandSuffix, attributes: [.font: font])
         let boundaries = Array(text.indices)
         var lower = 0
         var upper = boundaries.count - 1
@@ -73,18 +68,18 @@ private enum DYCaptionText {
     }
 }
 
-/// Regular caption text opens the full description. Hashtag ranges still open search.
-struct DYClassicExpandableTitle: View {
+/// 视频左下角的文案：收起时最多两行，放不下就在末尾接「…展开」；话题可点，点正文任意处也能展开 / 收起
+struct DYExpandableTitle: View {
     let text: String
     let foreground: Color
     let secondary: Color
     var hashtagNames: [String] = []
-    var onExpand: (() -> Void)? = nil
+    /// 跟下面的日期行共用：展开时日期也显示完整
+    @Binding var expanded: Bool
 
     @Environment(\.dySearchHashtag) private var searchHashtag
     @ScaledMetric(relativeTo: .subheadline) private var pointSize = DYCaptionText.basePointSize
-    @State private var expanded = false
-    @State private var width: CGFloat = 0
+    @State private var containerWidth: CGFloat = 0
     @State private var truncatedText: String?
 
     private struct PreviewLayout: Equatable {
@@ -94,19 +89,18 @@ struct DYClassicExpandableTitle: View {
         let pointSize: CGFloat
     }
 
+    private var maxWidth: CGFloat { Self.inlineMaxWidth(container: containerWidth) }
     private var previewLayout: PreviewLayout {
-        PreviewLayout(text: text, hashtags: hashtagNames, width: width, pointSize: pointSize)
+        PreviewLayout(text: text, hashtags: hashtagNames, width: containerWidth > 0 ? maxWidth : 0, pointSize: pointSize)
     }
+    /// 两行放得下就没有「展开」
+    private var canExpand: Bool { truncatedText != nil }
 
-    private var visibleCaption: AttributedString {
-        let prefix = expanded ? nil : truncatedText
-        let offersExpansion = onExpand != nil || expanded || prefix != nil
-        var caption = DYCaptionText.styled(prefix ?? text, hashtags: hashtagNames, foreground: foreground,
-                                           link: offersExpansion ? DYCaptionText.expandURL : nil,
-                                           canSearch: searchHashtag != nil, pointSize: pointSize)
-        if expanded || prefix != nil {
+    private var caption: AttributedString {
+        var caption = DYCaptionText.styled(expanded ? text : truncatedText ?? text, hashtags: hashtagNames,
+                                           foreground: foreground, canSearch: searchHashtag != nil)
+        if canExpand {
             var action = AttributedString(expanded ? "  收起" : DYCaptionText.expandSuffix)
-            action.font = .system(size: pointSize, weight: .bold)
             action.foregroundColor = secondary
             action.link = DYCaptionText.actionURL
             caption += action
@@ -115,18 +109,21 @@ struct DYClassicExpandableTitle: View {
     }
 
     var body: some View {
-        Text(visibleCaption)
+        Text(caption)
             .font(.system(size: pointSize))
             .foregroundStyle(foreground)
             .tint(foreground)
             .lineLimit(expanded ? nil : 2)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .contentShape(Rectangle())
+            .onTapGesture { if canExpand { withAnimation(.snappy) { expanded.toggle() } } }
             .accessibilityIdentifier("douyin.description")
+            .frame(maxWidth: maxWidth, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { containerWidth = $0 }
             .environment(\.openURL, OpenURLAction { url in
-                if url == DYCaptionText.expandURL || url == DYCaptionText.actionURL {
-                    if let onExpand { onExpand() } else { expanded.toggle() }
+                if url == DYCaptionText.actionURL {
+                    withAnimation(.snappy) { expanded.toggle() }
                     return .handled
                 }
                 guard let name = DYHashtag.searchName(from: url), let searchHashtag else { return .discarded }
@@ -139,6 +136,13 @@ struct DYClassicExpandableTitle: View {
                                                         width: layout.width, pointSize: layout.pointSize, maxLines: 2)
             }
     }
+
+    /// 文案最宽多少：手机竖屏整栏都给它；宽屏（Duo 内屏、横屏）给到栏宽的 62%，一行不会拉得太长
+    static func inlineMaxWidth(container: CGFloat) -> CGFloat {
+        guard container > 0 else { return .infinity }
+        return min(container, max(minInlineWidth, container * 0.62))
+    }
+    static let minInlineWidth: CGFloat = 400
 }
 
 struct DYVideoCaptionHeader: View {
@@ -236,7 +240,7 @@ struct DYVideoCaptionHeader: View {
             }
             Text(DYCaptionText.styled(aweme.desc, hashtags: aweme.hashtagNames ?? [],
                                      foreground: theme.accent.color(for: scheme),
-                                     canSearch: searchHashtag != nil, pointSize: pointSize))
+                                     canSearch: searchHashtag != nil))
                 .font(.system(size: pointSize))
                 .lineSpacing(4)
                 .fixedSize(horizontal: false, vertical: true)
@@ -268,117 +272,3 @@ struct DYVideoCaptionHeader: View {
         }
     }
 }
-
-/// Keep up to three lines by default. Only overflowing copy exposes expansion.
-struct DYExpandableTitle: View {
-    let text: String
-    let foreground: Color
-    let secondary: Color
-    var hashtagNames: [String] = []
-    /// 「展开」紧跟在标题字后面（TikTok 概念版）；默认仍放在整行最右
-    var inlineToggle = false
-    @Environment(\.dySearchHashtag) private var searchHashtag
-    @State private var expanded = false
-    @State private var fullHeight: CGFloat = 0
-    @State private var visibleHeight: CGFloat = 0
-    /// 标题所在那一栏的宽度：「展开」紧跟标题时，标题最宽按它算（屏幕宽就跟着宽）
-    @State private var containerWidth: CGFloat = 0
-    private var canExpand: Bool { expanded || fullHeight > visibleHeight + 1 }
-
-    private var caption: AttributedString {
-        var result = AttributedString(text)
-        for match in DYHashtag.matches(in: text, knownNames: hashtagNames) {
-            guard let range = Range(match.range, in: result) else { continue }
-            result[range].font = .subheadline.bold()
-            result[range].foregroundColor = foreground
-            if searchHashtag != nil { result[range].link = DYHashtag.searchURL(for: match.name) }
-        }
-        return result
-    }
-
-    var body: some View {
-        Group {
-            if inlineToggle { inlineBody } else { trailingBody }
-        }
-        .font(.subheadline)
-        .foregroundStyle(foreground)
-        .tint(foreground)
-        .environment(\.openURL, OpenURLAction { url in
-            guard let name = DYHashtag.searchName(from: url), let searchHashtag else { return .discarded }
-            searchHashtag(name)
-            return .handled
-        })
-        .onChange(of: text) { expanded = false }
-    }
-
-    private var toggleButton: some View {
-        Button(expanded ? "收起" : "展开") { withAnimation(.snappy) { expanded.toggle() } }
-            .font(.caption)
-            .foregroundStyle(secondary)
-            .fixedSize()
-            .buttonStyle(.plain)
-            // 点按区域上下左右各放大，按钮本身视觉大小不变
-            .padding(.vertical, 10).padding(.horizontal, 8)
-            .contentShape(Rectangle())
-            .padding(.vertical, -10).padding(.horizontal, -8)
-            .accessibilityIdentifier("douyin.description.toggle")
-    }
-
-    /// 「展开」贴着标题：收起时标题只占自己需要的宽度、截断处紧跟「展开」；标题最宽 inlineMaxWidth，
-    /// 不会因为一长串字把「展开」顶到屏幕另一头。展开后「收起」跟在全文最后一行下面。
-    private var inlineBody: some View {
-        let measured = Text(caption)
-            .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
-            .hidden().accessibilityHidden(true)
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(caption)
-                    .lineLimit(expanded ? nil : 1)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
-                    .background(alignment: .topLeading) { measured }
-                    .accessibilityIdentifier("douyin.description")
-                    .contentShape(Rectangle())
-                    .onTapGesture { if canExpand { withAnimation(.snappy) { expanded.toggle() } } }
-                if canExpand, !expanded { toggleButton }
-            }
-            if expanded { toggleButton }
-        }
-        .frame(maxWidth: Self.inlineMaxWidth(container: containerWidth), alignment: .leading)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { containerWidth = $0 }
-    }
-
-    /// 标题最宽多少：随所在那一栏的宽度自适应。手机竖屏整栏都给标题；
-    /// 宽屏（Duo 内屏、横屏）给到栏宽的 62%，既不会缩成一小截，「展开」也不会跑到屏幕另一头。
-    static func inlineMaxWidth(container: CGFloat) -> CGFloat {
-        guard container > 0 else { return .infinity }
-        return min(container, max(minInlineWidth, container * 0.62))
-    }
-    static let minInlineWidth: CGFloat = 300
-
-    private var trailingBody: some View {
-        HStack(alignment: .bottom, spacing: 6) {
-            Text(caption)
-                .lineLimit(expanded ? nil : 1)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
-                .background(alignment: .topLeading) {
-                    Text(caption)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
-                        .hidden().accessibilityHidden(true)
-                }
-                .accessibilityIdentifier("douyin.description")
-                .contentShape(Rectangle())
-                .onTapGesture { if canExpand { withAnimation(.snappy) { expanded.toggle() } } }
-            ZStack {
-                if canExpand { toggleButton }
-            }
-            .frame(width: 30)
-        }
-    }
-}
-

@@ -80,7 +80,15 @@ for invalid in [0.0, -1.0, Double.nan, Double.infinity, now.timeIntervalSince197
 }
 sample.publishedAt = now.timeIntervalSince1970 - 30
 check(sample.metadataText(now: now) == "刚刚发布 · 作者声明：内容由 AI 生成", "combined metadata row")
+check(sample.compactMetadataText(place: "河北·秦皇岛市", now: now) == "刚刚 · 河北", "compact row: short date and province, no AI note")
+var calendar = Calendar.current
+let nov = calendar.date(from: DateComponents(year: 2026, month: 11, day: 26, hour: 9))!, dec = calendar.date(from: DateComponents(year: 2026, month: 12, day: 23))!
+let nextYear = calendar.date(from: DateComponents(year: 2027, month: 1, day: 23))!
+sample.publishedAt = nov.timeIntervalSince1970
+check(sample.compactMetadataText(place: nil, now: dec) == "11月26日", "this year: no year, unknown place hidden")
+check(sample.compactMetadataText(place: "北京市", now: nextYear) == "2026年11月26日 · 北京市", "older year keeps the year")
 sample.publishedAt = nil; sample.aiDeclaration = nil
+check(sample.compactMetadataText(place: nil, now: now) == nil, "compact row hides when nothing is known")
 check(sample.metadataText(now: now) == nil, "unknown metadata has no fake label")
 exit(failures == 0 ? 0 : 1)
 '''

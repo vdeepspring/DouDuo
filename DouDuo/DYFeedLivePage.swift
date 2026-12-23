@@ -98,6 +98,7 @@ struct DYFeedLivePage: View {
                 .id(warm?.roomID ?? "cold")
             }
             if isCurrent, room.isAudioOnly, !ended { DYLiveAudioOnlyCover(room: room) }
+            DYInfoScrim(height: immersed ? 0 : 260)
             // 同抖音 App：「点击进入直播间」放在下方居中、紧挨左下信息上面，不挡画面中间
             VStack(spacing: 14) {
                 Spacer()
@@ -105,25 +106,27 @@ struct DYFeedLivePage: View {
                     enterButton
                         .frame(maxWidth: .infinity)
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    if !ended {
-                        Text("直播中")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(fg)
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(RoundedRectangle(cornerRadius: 3).fill(theme.status.danger.color(for: scheme)))
+                VStack(alignment: .leading, spacing: 8) {
+                    // 跟普通视频左下角同一套层次：作者一行、标题两行
+                    HStack(spacing: 8) {
+                        if !ended {
+                            Text("直播中")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(fg)
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(theme.status.danger.color(for: scheme), in: .rect(cornerRadius: 4))
+                        }
+                        Text(live.owner).font(.subheadline.weight(.semibold)).foregroundStyle(fg).lineLimit(1)
                     }
-                    // 同普通视频左下角：@博主名 + 标题（两行），字号 / 颜色跟视频页一致
-                    Text("@" + live.owner).font(.headline.weight(.bold)).foregroundStyle(fg).lineLimit(1)
                     Text(live.title.isEmpty ? "\(live.owner) 正在直播" : live.title)
-                        .font(.subheadline).foregroundStyle(fg.opacity(0.9))
+                        .font(.subheadline).foregroundStyle(fg)
                         .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("douyin.feed.live.title")
                 }
                 .themeShadow(.mediaLabel)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, (conceptCapsuleLeft ? 80 : 14))
-                .padding(.trailing, (conceptCapsuleLeft ? 14 : 80))
+                .padding(.leading, (conceptCapsuleLeft ? 80 : 16))
+                .padding(.trailing, (conceptCapsuleLeft ? 16 : 80))
                 // 沉浸时左下信息淡出；「点击进入直播间」保留，直播没有暂停态，靠它提示可以进
                 .opacity(immersed ? 0 : 1)
                 .allowsHitTesting(!immersed)

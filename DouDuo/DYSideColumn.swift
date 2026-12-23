@@ -21,7 +21,7 @@ final class DYSideColumn {
     /// 标签栏在底部时，文案和进度条往上让这么多，不被栏压住
     nonisolated static var bottomLift: CGFloat { MainActor.assumeIsolated { shared.barAtBottom ? 32 : 0 } }
     /// 直播卡没有进度条，文案本来就更低，多抬一点
-    nonisolated static var liveLift: CGFloat { bottomLift > 0 ? bottomLift + 12 : 0 }
+    nonisolated static var liveLift: CGFloat { bottomLift > 0 ? bottomLift + 24 : 0 }
     /// 标签栏在底部时，按钮列落到右下角：底边跟标签栏底边齐平（系统标签栏离屏幕底 20）；窄窗放到标签栏上面
     nonisolated static func railBottom(_ normal: CGFloat) -> CGFloat {
         MainActor.assumeIsolated { shared.barAtBottom ? min(normal, shared.narrow ? 90 : 20) : normal }
@@ -44,10 +44,11 @@ final class DYSideColumn {
     /// 系统标签栏固定三格：首页 / 信息 / 我的
     nonisolated static let navItems = 3
 
-    /// 外屏竖拿：画面完整放进侧栏左边。9:16 正好放满高度；更宽的画面等比缩到不进侧栏。
+    /// 外屏竖拿：竖视频完整放进侧栏左边，9:16 正好放满高度，稍宽的（如 3:4）等比缩到不进侧栏。
+    /// 横视频和横屏直播铺满屏宽、上下居中：按钮列和标签栏是玻璃，浮在画面上。
     /// 返回相对「整页居中完整画面」的缩放和水平位移。
     nonisolated static func placement(viewport: CGSize, videoAspect: Double, column: CGFloat) -> (scale: CGFloat, x: CGFloat) {
-        guard viewport.height > viewport.width, viewport.width > column, videoAspect > 0 else { return (1, 0) }
+        guard viewport.height > viewport.width, viewport.width > column, videoAspect > 0, videoAspect < 1 else { return (1, 0) }
         let fitted = min(viewport.width, viewport.height * videoAspect)
         let room = viewport.width - column
         // 9:16 按满高算会比剩下的宽度多出一两个点，这点差距不缩，免得上下露缝

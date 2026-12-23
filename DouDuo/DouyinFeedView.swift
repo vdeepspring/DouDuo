@@ -110,6 +110,21 @@ struct DYAweme: Identifiable, Codable, Equatable, Sendable {
         return formatter.string(from: Date(timeIntervalSince1970: publishedAt)) + " 发布"
     }
 
+    /// 收起时的日期行：广告标记 · 日期 · 省份。今年的不写年份；发布地没查到就不写
+    func compactMetadataText(place: String?, now: Date = Date()) -> String? {
+        var date = publicationText(now: now).map { $0.replacingOccurrences(of: "发布", with: "").trimmingCharacters(in: .whitespaces) }
+        if let publishedAt, let text = date, text.contains("-") {
+            let day = Date(timeIntervalSince1970: publishedAt)
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "zh_CN")
+            formatter.dateFormat = Calendar.current.isDate(day, equalTo: now, toGranularity: .year) ? "M月d日" : "yyyy年M月d日"
+            date = formatter.string(from: day)
+        }
+        let province = place?.split(separator: "·").first.map(String.init)
+        let parts = [isAd == true ? "广告" : nil, date, province].compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     func metadataText(now: Date = Date()) -> String? {
         let parts = [isAd == true ? "广告" : nil, publicationText(now: now), aiDeclaration?.trimmingCharacters(in: .whitespacesAndNewlines)]
             .compactMap { $0 }.filter { !$0.isEmpty }
@@ -2059,6 +2074,8 @@ extension EnvironmentValues {
     @Entry var duoInlineVideoNavigation = false
     @Entry var duoContentInsets = EdgeInsets()
     @Entry var duoCleanScreen = false
+    /// 左下信息区底下暗色渐变的高度，0 = 不画。播放器把它画在进度条下面，不压暗进度条
+    @Entry var dyInfoScrim: CGFloat = 0
 }
 
 struct DYUpstreamFeedScreen: DYRecommendFeedHost {
@@ -3096,7 +3113,8 @@ struct DYUpstreamVideoPage: View {
     @Environment(\.horizontalSizeClass) private var hSize
     @Environment(\.verticalSizeClass) private var vSize
     private var actionColumnWidth: CGFloat { 54 }
-    private var chromeSidePadding: CGFloat { 12 }
+    /// 跟底部进度条同一条左边线
+    private var chromeSidePadding: CGFloat { 16 }
     // Full-bleed ancestors may report zero safe-area insets. Read the app's
     // foreground key window as a fallback, never a guessed device/rail width.
     @Environment(\.dyCommentsOpen) private var commentsOpen
@@ -3228,6 +3246,7 @@ struct DYUpstreamVideoPage: View {
                                         boost: boost)
                         .environment(\.duoCleanScreen, immersed)
                         .environment(\.duoContentInsets, progressInsets)
+                        .environment(\.dyInfoScrim, showsInfoScrim ? (captionExpanded ? 420 : 260) : 0)
                 }
             } else if usesOfflineFile {
                 ContentUnavailableView("这个离线视频已移除", systemImage: "airplane")
@@ -3243,6 +3262,7 @@ struct DYUpstreamVideoPage: View {
                                    heart = true
                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { heart = false }
                                })
+                    .overlay { DYInfoScrim(height: showsInfoScrim ? (captionExpanded ? 420 : 260) : 0) }
             }
 
             if heart {
@@ -3258,7 +3278,7 @@ struct DYUpstreamVideoPage: View {
             if commentsOpen {
                 // 评论打开：视频上的按钮 / 信息全部收起，评论在最顶层
             } else {
-                // 简洁 / 极简：整组按钮跟着系统侧栏边缘走
+                // 整组按钮跟着系统侧栏边缘走
                 DYAdaptiveActionRail { edge in
                     HStack(alignment: .bottom, spacing: 12) {
                         // 胶囊靠左：给按钮列让位的占位块换到左边，文案跟着右移
@@ -3268,7 +3288,7 @@ struct DYUpstreamVideoPage: View {
                         if edge == .trailing, !capsuleOnLeft { railSpacer }
                     }
                     .padding(.horizontal, chromeSidePadding)
-                    .padding(.bottom, max(insets.bottom, 18) + (item.images.isEmpty ? 32 : 24))
+                    .padding(.bottom, max(insets.bottom, 18) + (item.images.isEmpty ? 16 : 24))
                     .padding(.bottom, DYSideColumn.bottomLift)
                 }
                 // 长按加速时淡出按钮和信息，画面干净；不禁用点击区，手指按在按钮上也能继续加速。
@@ -3352,71 +3372,52 @@ struct DYUpstreamVideoPage: View {
         }
     }
 
-    @AppStorage(DYDanmakuEntry.key) private var danmakuEntryOn = DYDanmakuEntry.defaultOn
-    /// 博主名上面那颗「弹」：所有模式都有，设置里可关
-    private var showsDanmakuEntry: Bool { danmakuEntryOn && item.images.isEmpty && bridge != nil }
+    @State private var captionExpanded = false
+    private var showsInfoScrim: Bool { !chromeHidden && !commentsOpen && !boost.boosting }
 
-    private func danmakuEntry(_ fg: Color) -> some View {
-        DYDanmakuEntryButton(foreground: fg) {
-            dm.showInput = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { danmakuFocused = true }
-        }
-    }
-
-    /// 小红书式左下信息区：头像 + 昵称 + 红色「关注」胶囊，下面文案 / 音乐
+    /// 左下信息区三层：作者和关注、文案、日期。小黄车单独在最上面一排
     private func info(_ fg: Color) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            // 博主名上面一排：「弹」发弹幕（所有模式都有，设置可关；官方同位）、小黄车
-            if item.product != nil || showsDanmakuEntry {
-                HStack(spacing: 8) {
-                    if showsDanmakuEntry { danmakuEntry(fg) }
-                    if let product = item.product { DYProductPill(product: product, foreground: fg) }
-                }
-                // 直板机横屏时这一行贴左缘，正好压在灵动岛上：相交就整行往屏内让开
-                .modifier(DYIslandSideAvoid())
+        VStack(alignment: .leading, spacing: 8) {
+            if let product = item.product {
+                DYProductPill(product: product, foreground: fg)
+                    // 直板机横屏时这一行贴左缘，正好压在灵动岛上：相交就整行往屏内让开
+                    .modifier(DYIslandSideAvoid())
             }
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 Button(action: { if !boost.blocksTap { onAuthor() } }) {
                     HStack(spacing: 8) {
                         CachedAsyncImage(url: item.author.avatar.flatMap(URL.init(string:))) { img in
                             img.resizable().scaledToFill()
                         } placeholder: { theme.media.chromeFill.color(for: scheme) }
-                        .frame(width: 34, height: 34)
+                        .frame(width: 30, height: 30)
                         .clipShape(Circle())
-                        .overlay(Circle().stroke(fg.opacity(0.9), lineWidth: 1))
-                        .overlay(alignment: .bottomTrailing) {
-                            // 已关注：绿色对勾；未关注：红色加号。follow_status > 0 即已关注（互关为 2）。
-                            // 主页 / 右侧加号里关注过的以 bridge 记下的为准，返回后立即变对勾
-                            let followed = followedOverride ?? ((item.author.follow ?? 0) > 0)
-                            // 单列侧栏：没关注时名字旁边就有「关注」键，头像上不再重复加号
-                            DYAuthorFollowMark(followed: followed)
-                                .opacity(!followed && bridge != nil ? 0 : 1)
-                                .offset(x: 3, y: 3)
-                                .accessibilityIdentifier(followed ? "douyin.author.followed" : "douyin.author.notfollowed")
-                        }
                         Text(item.author.name).font(.subheadline.weight(.semibold)).foregroundStyle(fg).lineLimit(1)
                     }
                 }
                 .buttonStyle(.plain)
                 .modifier(DYHoldBoost(control: boost))
                 .accessibilityIdentifier("douyin.author")
+                // 关注过就不显示。主页里关注的以 bridge 记下的为准，返回后立即消失
                 if bridge != nil, !(followedOverride ?? ((item.author.follow ?? 0) > 0)) { followButton }
             }
-            DYWorkMetadataText(item: item, active: isCurrent)
-                // 日期 / 发布地这一行缩到看得清就行（所有模式统一）
-                .font(.system(size: 11))
-                .foregroundStyle(theme.media.onMediaSecondary.color(for: scheme))
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
             if !item.desc.isEmpty {
                 DYExpandableTitle(text: item.desc, foreground: fg,
                                   secondary: theme.media.onMediaSecondary.color(for: scheme),
                                   hashtagNames: item.hashtagNames ?? [],
-                                  inlineToggle: true)
+                                  expanded: $captionExpanded)
             }
+            DYWorkMetadataText(item: item, active: isCurrent, compact: !captionExpanded)
+                .font(.caption)
+                .foregroundStyle(theme.media.onMediaSecondary.color(for: scheme))
+                .lineLimit(captionExpanded ? 3 : 1)
+                .fixedSize(horizontal: false, vertical: true)
+                // 文案短、没有「展开」时，点日期也能看完整信息（城市、AI 生成声明）
+                .contentShape(Rectangle())
+                .onTapGesture { withAnimation(.snappy) { captionExpanded.toggle() } }
             // 不放音乐行：同款音乐的作品列表接口（music/aweme）被风控拦着，点了也去不了
         }
         .themeShadow(.mediaLabel)
+        .onChange(of: isCurrent) { _, current in if !current { captionExpanded = false } }
     }
 
     @State private var followBusy = false
@@ -3431,13 +3432,13 @@ struct DYUpstreamVideoPage: View {
                 catch { onToast?("关注失败：" + error.localizedDescription) }
             }
         } label: {
-            Text("关注").font(.footnote.weight(.semibold)).foregroundStyle(.white)
-                .padding(.horizontal, 12).frame(height: 28)
-                .background(Capsule().fill(theme.status.danger.color(for: scheme)))
+            Text("关注").font(.caption.weight(.semibold)).foregroundStyle(.white)
+                .padding(.horizontal, 10).frame(height: 24)
+                .ddMediaGlassCapsule()
                 .frame(minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(followBusy)
-        .padding(.vertical, -5)
+        .padding(.vertical, -7)   // 点按区 44，不撑高这一行
         .accessibilityLabel("关注 " + item.author.name)
         .accessibilityIdentifier("douyin.author.follow")
     }
@@ -5211,22 +5212,17 @@ final class DDRingArcView: UIView {
     }
 }
 
-/// 博主名上面的「弹」：点了弹出发弹幕输入框
-enum DYDanmakuEntry {
-    static let key = "douyin_danmaku_entry_v1"
-    static let defaultOn = true
-}
-
-struct DYDanmakuEntryButton: View {
-    let foreground: Color
-    let action: () -> Void
+/// 左下信息区底下的暗色渐变：白色画面上白字也看得清。不挡触摸
+struct DYInfoScrim: View {
+    let height: CGFloat
     var body: some View {
-        Button(action: action) {
-            Text("弹").font(.system(size: 15, weight: .bold)).foregroundStyle(foreground)
-                .frame(width: 34, height: 34).ddMediaGlassCircle()
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("发弹幕")
-        .accessibilityIdentifier("douyin.danmaku.entry")
+        LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.28), location: 0.45),
+                               .init(color: .black.opacity(0.5), location: 1)], startPoint: .top, endPoint: .bottom)
+            .frame(height: max(height, 1))
+            .frame(maxHeight: .infinity, alignment: .bottom)
+            .opacity(height > 0 ? 1 : 0)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .animation(.easeOut(duration: 0.15), value: height)
     }
 }

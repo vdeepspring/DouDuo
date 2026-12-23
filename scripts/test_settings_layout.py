@@ -19,11 +19,11 @@ for keep in ("DYFeedExtras.shortOnlyKey", "DYFeedExtras.portraitOnlyKey", "DYVid
              "DYLaunchMute.key", "DYAutoPiP.storageKey", "DYDMNotificationSettings.notifyKey", "DYStreakSettingsScreen()",
              "DYOfflineDownloadScreen(", "DYStorageScreen(", "FCFeedbackScreen()", "ODNoticesScreen(", "DDAboutScreen()"):
     check(keep in root, f"主页有：{keep}")
-for keep in ("DYDanmakuPolicy.densityKey", "DYDanmakuStyle.fontSizeKey", "DYDanmakuStyle.opacityKey", "DYDanmakuEntry.key",
+for keep in ("DYDanmakuPolicy.densityKey", "DYDanmakuStyle.fontSizeKey", "DYDanmakuStyle.opacityKey",
              "DYHashtagFilterScreen(currentTags: [], embedded: true)", "DYFeedExtras.liveKey", "DYFeedExtras.adKey", "DYFeedExtras.productKey"):
     check(keep in s and keep not in root, f"收进子页：{keep}")
 check("FCMyFeedbackScreen()" in (R / "FCFeedback.swift").read_text(), "我的反馈从问题反馈页进")
 for gone in ("douyin_island_ring_v1", "douyin_duo_outer_status_v1", "douyin_bar_immersive_hide_status_v1", "douduo_cap60_v1",
-             "douyin_letterbox_blur_v1", "douyin_wide_landscape_v1", "douyin_portrait_mix_v1", "douyin_two_finger_"):
+             "douyin_letterbox_blur_v1", "douyin_danmaku_entry_v1", "douyin_wide_landscape_v1", "douyin_portrait_mix_v1", "douyin_two_finger_"):
     check(gone not in every, f"开关删了，旧存值也不再读：{gone}")
 sys.exit(1 if fails else 0)

@@ -38,8 +38,10 @@ let tallW = 678 * 9.0 / 16
 ok(tall.scale == 1, "9:16 满高不缩")
 ok(abs((466 - tallW) / 2 + tall.x) < 0.01, "9:16 左缘贴屏幕左边")
 let wide = G.placement(viewport: v, videoAspect: 16.0 / 9, column: c)
-let wideW = 466 * wide.scale
-ok(abs(wideW - 382) < 0.01 && abs((466 - wideW) / 2 + wide.x) < 0.01, "横屏视频缩到侧栏左边，不进侧栏")
+ok(wide.scale == 1 && wide.x == 0, "横屏视频和直播铺满屏宽")
+let near = G.placement(viewport: v, videoAspect: 3.0 / 4, column: c)
+let nearW = 466 * near.scale
+ok(abs(nearW - 382) < 0.01 && abs((466 - nearW) / 2 + near.x) < 0.01, "3:4 竖视频缩到侧栏左边，不进侧栏")
 let open = G.placement(viewport: CGSize(width: 951, height: 669), videoAspect: 9.0 / 16, column: c)
 ok(open.scale == 1 && open.x == 0, "横着的屏不挪画面")
 """

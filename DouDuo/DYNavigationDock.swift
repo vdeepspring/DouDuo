@@ -68,28 +68,3 @@ struct DYHiddenWhilePlaying: ViewModifier {
             .contentShape(Rectangle())
     }
 }
-
-/// Shared author status mark. Classic hides followed badges at its call site.
-struct DYAuthorFollowMark: View {
-    @Environment(\.appTheme) private var theme
-    @Environment(\.colorScheme) private var scheme
-    let followed: Bool
-    var busy = false
-    var diameter: CGFloat = 14
-    var symbolSize: CGFloat = 8
-    var body: some View {
-        ZStack {
-            Circle().fill(followed ? theme.status.success.color(for: scheme) : theme.status.danger.color(for: scheme))
-            if !busy { Image(systemName: followed ? "checkmark" : "plus")
-                .font(.system(size: symbolSize, weight: .heavy)).foregroundStyle(.white) }
-        }
-        .frame(width: diameter, height: diameter)
-        .overlay(Circle().stroke(.black.opacity(0.35), lineWidth: 0.5))
-        // Flatten the solid badge before the native toolbar applies its glass
-        // foreground treatment. The red fill must remain opaque over video.
-        .drawingGroup()
-        .overlay {
-            if busy { ProgressView().controlSize(.mini).tint(.white) }
-        }
-    }
-}

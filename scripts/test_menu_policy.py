@@ -45,30 +45,10 @@ class MenuPolicyTests(unittest.TestCase):
                       "shortRatio", "isShort(", "wantedShort"):
             self.assertNotIn(token, FEED)
 
-    def test_module_menu_has_messages_and_mine_entries(self):
-        menu = block(FEED, "private func minimalModuleButton")
-        tail = menu.split('minimalMenuRow("搜索"', 1)[1]
-        self.assertIn('minimalMenuRow("信息"', tail)
-        self.assertIn('"douyin.module.messages"', tail)
-        self.assertIn('minimalMenuRow("我的"', tail)
-        info = tail.split('minimalMenuRow("信息"', 1)[1].split('minimalMenuRow("我的"', 1)[0]
-        self.assertIn("messagesStartOnMine = false; showMessages = true", info)
-        self.assertIn("noticeUnread > 0", info)
-
     def test_live_module_menu_actions_follow_the_selected_module(self):
-        menu = block(FEED, "private func minimalModuleButton")
-        live = menu.split("if tab == .live", 1)[1]
-        self.assertLess(live.index("我的关注"), live.index('minimalMenuRow("搜索"'))
-        self.assertLess(live.index("发现更多"), live.index('minimalMenuRow("搜索"'))
-        self.assertIn("douyin.module.live.follow", live)
-        self.assertIn("douyin.module.live.discover", live)
-        self.assertIn("queueLiveModule(.followedLive)", live)
-        self.assertIn("queueLiveModule(.discover)", live)
-        after_live = live.split('minimalMenuRow("搜索"', 1)[1]
-        self.assertNotIn("我的关注", after_live)
-        self.assertNotIn("发现更多", after_live)
-        self.assertIn("publishQueuedLiveModule()", menu)
-        self.assertNotIn("NotificationCenter", menu)
+        live = block(FEED, "private var liveMoreItems: [DYMoreAction]")
+        self.assertIn("publishLiveModule(.followedLive)", live)
+        self.assertIn("publishLiveModule(.discover)", live)
         room = (ROOT / "DouDuo/DouyinLiveRoom.swift").read_text()
         preview = room.split("if !model.entered", 1)[1].split("if placement.role", 1)[0]
         self.assertIn("previewChrome(in: geo, pane: shown.interaction)", preview)
@@ -103,25 +83,26 @@ class MenuPolicyTests(unittest.TestCase):
         self.assertIn("func dismissPreviewOverlays()", room)
 
     def test_current_item_menu(self):
-        # 所有模式的「更多」都弹概念同款对话框（DYMoreBubble），不再用系统 Menu
-        menu = block(UPSTREAM_PAGE, "private func moreMenu")
-        self.assertIn("DYMoreBubbleButton(items: { moreItems })", menu)
-        items = block(UPSTREAM_PAGE, "private var moreItems: [DYConceptMoreItem]")
-        self.assertNotIn("ShareLink", items)
-        self.assertLess(items.index('"不感兴趣"'), items.index('"下载"'))
+        # 长按视频和半折叠「更多」都是系统菜单，共用一份内容
+        self.assertIn("Menu { DYMoreMenuContent(items: moreItems) }", block(UPSTREAM_PAGE, "private func moreMenu"))
+        self.assertIn("contextMenu: immersed ? nil : { moreItems }", UPSTREAM_PAGE)
+        gesture = (ROOT / "DouDuo/PlayerGestureView.swift").read_text()
+        self.assertIn("UIContextMenuInteraction(delegate: c)", gesture)
+        self.assertIn("(0.3...0.7).contains(x)", gesture)
+        items = block(UPSTREAM_PAGE, "private var moreItems: [DYMoreAction]")
         self.assertEqual(items.count('"不感兴趣"'), 1)
         for token in ('"douyin.quick.speed"', "muted.toggle()", "bgPlay.toggle()", "autoNext.toggle()",
                       '"douyin.quick.autonext"', '"发弹幕"', "dm.showInput = true", "danmakuFocused = true",
-                      "DYVideoFit.moreIdentifier", '"设置"'):
+                      "DYVideoFit.moreIdentifier", '"下载"', '"稍后再看"', '"设置"'):
             self.assertIn(token, items)
-        for gone in ("DYDanmakuOptions", "$chromeModeRaw", '"刷新推荐"', "界面模式"):
-            self.assertNotIn(gone, items)
         self.assertLess(items.index('"发弹幕"'), items.index('"设置"'))
+        every = "".join(p.read_text() for p in (ROOT / "DouDuo").glob("*.swift"))
+        for gone in ("DYMorePanel", "DYMoreBubble", "DYConceptMoreItem", "minimalModuleButton", "layoutAModuleButton"):
+            self.assertNotIn(gone, every)
         # 按钮列：全屏（铺满）键换成转发
         rail = block(UPSTREAM_PAGE, "private func railSlots")
         self.assertNotIn("DYRailSlot.fit", rail)
         self.assertIn('id: "douyin.share"', rail)
-        self.assertNotIn("Menu {", UPSTREAM_PAGE[UPSTREAM_PAGE.index("private func moreMenu"):][:400])
 
     def test_danmaku_settings_only_in_settings_screen(self):
         self.assertNotIn("struct DYDanmakuOptions", EXTRAS)
@@ -130,15 +111,8 @@ class MenuPolicyTests(unittest.TestCase):
             self.assertIn(token, screen)
 
     def test_settings_paths_and_duration_preferences(self):
-        # 弹幕 / 界面都在设置页；首页「更多」只放当前视频的开关 + 设置
-        more = block(FEED, "    private var conceptRailMoreItems: [DYConceptMoreItem]")
-        for gone in ("DYHashtagFilterButton", "$cacheCount", "播放设置", "内容偏好", '"刷新推荐"',
-                     "DYDanmakuOptions"):
-            self.assertNotIn(gone, more)
-        for token in ("conceptMuted.toggle()", "conceptBgPlay.toggle()", "conceptAutoNext.toggle()"):
-            self.assertIn(token, more)
         screen = (ROOT / "DouDuo/DYSettingsScreen.swift").read_text()
-        order = ['Text("播放")', 'Text("推荐")', 'Text("存储")', 'Text("关于")']
+        order = ['Text("播放")', 'Text("推荐")', 'Text("私信")', 'Text("储存")', 'Text("帮助")']
         self.assertNotIn("刷新推荐", screen)
         for section in order:
             self.assertIn(section, screen)
@@ -149,7 +123,7 @@ class MenuPolicyTests(unittest.TestCase):
                      "short_ratio", "短视频占比", "ratioChoices", 'Toggle("静音"', 'Toggle("自动连播"', 'Toggle("铺满宽度',
                      'Toggle("听书模式', "$autoNext", "$muted", "$autoFit", "$backgroundPlay"):
             self.assertNotIn(gone, screen)
-        for token in ("DYLetterboxFill.key",
+        for token in (
                       "DYHashtagFilterScreen(currentTags: [], embedded: true)",
                       '"douyin_danmaku_v1"', "DYDanmakuPolicy.densityKey",
                       "DYStorageScreen(", "DYOfflineDownloadScreen(candidateSource:", "DDUpdateChecker.repoURL",
@@ -159,9 +133,6 @@ class MenuPolicyTests(unittest.TestCase):
         self.assertEqual(FEED.count("DYSettingsScreen(onCacheCleared: { focusCurrent() },"), 1)
         load = block(FEED, "func loadMore(_ bridge:")
         self.assertIn("added += fill(want - added)", load)
-        # 凑不齐才放宽，横屏限定不放宽
-        self.assertIn("if added == 0, !landscapeOnlyActive { added += fill(want, relaxed: true) }", load)
-        self.assertIn("static let portraitTarget = 0.7", FEED)
 
     def test_feed_uses_recommend_endpoint_only(self):
         fetch = block(FEED, "func fetchFeed()")
@@ -175,7 +146,6 @@ class MenuPolicyTests(unittest.TestCase):
         # Compile production properties + policy/fill/pick/remix/trim, excluding all network code.
         model = FEED[FEED.index("final class DYFeedModel:"):FEED.index("    func loadMore(_ bridge:")]
         model += "}\n"
-        clamp = block(FEED, "private extension Double")
         adapters = r'''
 import Foundation
 protocol ObservableObject {}
@@ -208,69 +178,41 @@ struct DYAweme {
 '''
         checks = r'''
 defer { preferences.removePersistentDomain(forName: suiteName) }
-// 1) 竖屏 / 横屏限定关闭：约 70% 竖屏均匀穿插，首条竖屏，同方向内保持推荐原顺序
-for (wide, only) in [(false, false), (false, true), (true, false)] {
+// 1) 默认：竖着看、横着看都按推荐原顺序
+for wide in [false, true] {
     preferences.removePersistentDomain(forName: suiteName)
-    preferences.set(only, forKey: "douyin_wide_landscape_v1")
-    let feed = DYFeedModel()
-    feed.portraitMix = true   // 11-24 起默认关，这里显式打开测穿插
+    let feed = DYFeedModel(defaults: preferences)
     feed.screenWide = wide
-    // 接口式素材：竖屏只占 1/5
-    feed.pool = (0..<100).map { DYAweme(id: "r\($0)", isTallFrame: $0 % 5 == 0) }
-    let tallOrder = feed.pool.filter(DYFeedModel.isPortrait).map(\.id)
-    let wideOrder = feed.pool.filter { !DYFeedModel.isPortrait($0) }.map(\.id)
-    precondition(!feed.landscapeOnlyActive && feed.targetRatio == 0.7)
-    let n = feed.fill(20)
-    precondition(n == 20, "filled \(n) wide=\(wide) only=\(only)")
-    precondition(DYFeedModel.isPortrait(feed.items[0]), "first should be portrait")
-    let tall = feed.items.filter(DYFeedModel.isPortrait)
-    precondition(tall.count == 14, "portrait \(tall.count)/20")
-    precondition(tall.map(\.id) == Array(tallOrder.prefix(14)), "portrait order changed")
-    precondition(feed.items.filter { !DYFeedModel.isPortrait($0) }.map(\.id) == Array(wideOrder.prefix(6)), "landscape order changed")
-    // 竖屏用完：严格比例停住等下一页，relaxed 才按原顺序补
-    let more = feed.fill(20)
-    precondition(more < 20 && !feed.pool.contains(where: DYFeedModel.isPortrait), "strict fill should stop when portraits run out: \(more)")
-    let before = feed.items.count
-    precondition(feed.fill(5, relaxed: true) == 5 && feed.items.count == before + 5)
+    feed.pool = (0..<10).map { DYAweme(id: "p\($0)", isTallFrame: $0 % 5 == 0) }
+    precondition(!feed.landscapeOnlyActive && !feed.portraitOnlyActive)
+    precondition(feed.fill(6) == 6 && feed.items.map(\.id) == (0..<6).map { "p\($0)" }, "keep recommended order")
 }
-// 2) 横着看 + 只放横屏：只取横屏，保持横屏之间的原顺序，竖屏留在候选池
-preferences.removePersistentDomain(forName: suiteName)
-let wide = DYFeedModel()
+// 2) 只刷短视频 + 横着看：只取横屏，保持原顺序，竖屏留在候选池
+preferences.set(180, forKey: "douyin_short_only_v1")
+let wide = DYFeedModel(defaults: preferences)
 wide.screenWide = true
-wide.landscapeWhenWide = true
 wide.pool = (0..<20).map { DYAweme(id: "w\($0)", isTallFrame: $0 % 2 == 0) }
-precondition(wide.landscapeOnlyActive)
-precondition(wide.fill(20) == 10)
+precondition(wide.landscapeOnlyActive && wide.fill(20) == 10)
 precondition(wide.items.map(\.id) == (0..<20).filter { $0 % 2 == 1 }.map { "w\($0)" })
 precondition(wide.pool.allSatisfy(DYFeedModel.isPortrait) && wide.pool.count == 10)
-// 3) 关掉横屏限定后，池里留着的竖屏按原顺序接着放
-wide.landscapeWhenWide = false
-precondition(!wide.landscapeOnlyActive && wide.fill(3, relaxed: true) == 3 && wide.items.suffix(3).map(\.id) == ["w0", "w2", "w4"])
-// 4) remix：当前条不动，后面的按当前规则重排
-let remix = DYFeedModel()
-remix.portraitMix = true   // 原用例假设 70% 竖屏开着：关掉限定后按竖屏优先重排
+// 3) 转回竖着看，池里留着的竖屏按原顺序接着放
+wide.screenWide = false
+precondition(wide.fill(3) == 3 && wide.items.suffix(3).map(\.id) == ["w0", "w2", "w4"])
+// 4) 竖屏时只放竖屏视频：横屏留在池里，图文算竖屏
+preferences.set(true, forKey: "douyin_portrait_only_v1")
+let tall = DYFeedModel(defaults: preferences)
+tall.pool = [DYAweme(id: "wide"), DYAweme(id: "tall", isTallFrame: true), DYAweme(id: "gallery", images: ["fixture"])]
+precondition(tall.portraitOnlyActive && tall.fill(9) == 2 && tall.items.map(\.id) == ["tall", "gallery"] && tall.pool.map(\.id) == ["wide"])
+// 5) remix：当前条不动，后面的按当前规则重排
+let remix = DYFeedModel(defaults: preferences)
 remix.items = [DYAweme(id: "current", isTallFrame: true), DYAweme(id: "upcoming-tall", isTallFrame: true), DYAweme(id: "upcoming-wide")]
 remix.screenWide = true
-remix.landscapeWhenWide = true
 remix.remix(after: 0)
-precondition(remix.items.map(\.id) == ["current", "upcoming-wide"])
-precondition(remix.pool.map(\.id) == ["upcoming-tall"])
-remix.landscapeWhenWide = false
+precondition(remix.items.map(\.id) == ["current", "upcoming-wide"] && remix.pool.map(\.id) == ["upcoming-tall"])
+remix.screenWide = false
 remix.remix(after: 0)
-precondition(remix.items.map(\.id) == ["current", "upcoming-tall", "upcoming-wide"], "\(remix.items.map(\.id))")
-precondition(DYFeedModel.isPortrait(DYAweme(id: "gallery", images: ["fixture"])))
-// 5) 「竖屏时固定 70% 竖屏」「横屏只放横屏」默认都关：竖着看按推荐原顺序，不再穿插
-preferences.removePersistentDomain(forName: suiteName)
-let plain = DYFeedModel()
-precondition(!plain.portraitMix && !plain.landscapeWhenWide, "11-24 起两个筛选默认关")
-plain.pool = (0..<10).map { DYAweme(id: "p\($0)", isTallFrame: $0 % 5 == 0) }
-precondition(plain.targetRatio == nil)
-precondition(plain.fill(6) == 6 && plain.items.map(\.id) == (0..<6).map { "p\($0)" }, "off should keep original order")
-plain.screenWide = true
-precondition(plain.targetRatio == nil, "both off: wide also keeps original order")
-plain.landscapeWhenWide = true
-precondition(plain.targetRatio == 0, "landscape-only still wins when wide")
-print("PASS 70% portrait interleave; toggle off keeps original order; per-orientation order kept; relaxed fallback; landscape-only filter; toggle back; remix; gallery classification")
+precondition(remix.items.map(\.id) == ["current", "upcoming-tall"] && remix.pool.map(\.id) == ["upcoming-wide"])
+print("PASS recommended order; landscape-only when short+wide; portrait-only; pool kept across rotation; remix; gallery classification")
 '''
         scratch = Path(tempfile.gettempdir())
         scratch.mkdir(parents=True, exist_ok=True)
@@ -279,7 +221,7 @@ print("PASS 70% portrait interleave; toggle off keeps original order; per-orient
             hashtags = (ROOT / "DouDuo/DYHashtag.swift").read_text()
             filters = (ROOT / "DouDuo/DYHashtagFilter.swift").read_text()
             fit = (ROOT / "DouDuo/DYVideoFit.swift").read_text()
-            source.write_text(fit + adapters + hashtags + filters + model + clamp + checks)
+            source.write_text(fit + adapters + hashtags + filters + model + checks)
             result = subprocess.run(["swift", str(source)], text=True, capture_output=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         print(result.stdout.strip())

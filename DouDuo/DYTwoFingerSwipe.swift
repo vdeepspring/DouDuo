@@ -8,8 +8,6 @@ import Foundation
 /// - 下滑：主页开着时收起主页；否则进入 / 退出沉浸
 /// - 左滑 / 右滑：在现有分类顺序里切换（左滑去下一个，右滑回上一个，到头不循环）
 ///
-/// 每个方向可以在设置里改成别的动作（见 Choice），默认保持上面的规则。
-///
 /// 识别器挂在窗口上、只认两根手指，单指操作完全不受影响。
 /// 和播放器的双指捏合（铺满 / 适应）共用两根手指：两指间距基本不变、整体平移够远，才算滑动；
 /// 认定是滑动的那一刻，宿主把同一条触摸链上的捏合、分页滚动、单指拖动取消掉（捏合会还原缩放，不提交铺满）。
@@ -63,44 +61,8 @@ enum DYTwoFingerSwipe {
         return nil
     }
 
-    /// 某个方向在设置里选的动作。standard = 上面的默认规则。
-    enum Choice: String, CaseIterable, Identifiable {
-        case standard, comments, author, immersive, none
-        var id: String { rawValue }
-        var title: String {
-            switch self {
-            case .standard: return "默认"
-            case .comments: return "打开评论（再滑收起）"
-            case .author: return "打开 / 收起作者主页"
-            case .immersive: return "进入 / 退出沉浸"
-            case .none: return "不响应"
-            }
-        }
-    }
-
-    static func storageKey(_ dir: Direction) -> String {
-        switch dir {
-        case .up: return "douyin_two_finger_up_v1"
-        case .down: return "douyin_two_finger_down_v1"
-        case .left: return "douyin_two_finger_left_v1"
-        case .right: return "douyin_two_finger_right_v1"
-        }
-    }
-
-    static func choice(for dir: Direction, defaults: UserDefaults = .standard) -> Choice {
-        defaults.string(forKey: storageKey(dir)).flatMap(Choice.init(rawValue:)) ?? .standard
-    }
-
     /// 方向 → 动作。order 是当前界面已有的分类顺序（不改）。
-    static func action<Tab: Equatable>(_ dir: Direction, authorOpen: Bool, current: Tab, order: [Tab],
-                                       choice: Choice = .standard) -> Action<Tab> {
-        switch choice {
-        case .standard: break
-        case .comments: return .toggleComments
-        case .author: return authorOpen ? .closeAuthor : .openAuthor
-        case .immersive: return authorOpen ? .none : .toggleImmersive
-        case .none: return .none
-        }
+    static func action<Tab: Equatable>(_ dir: Direction, authorOpen: Bool, current: Tab, order: [Tab]) -> Action<Tab> {
         if authorOpen { return dir == .down ? .closeAuthor : .none }
         switch dir {
         case .up: return .openAuthor

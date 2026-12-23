@@ -2,14 +2,9 @@ import SwiftUI
 import CoreImage
 import UIKit
 
-/// 视频 / 直播没铺满时的黑边：关 = 纯黑；开 = 封面模糊铺底。
-/// 每条只处理一次封面小图（预热时就算好），之后一帧都不取，屏幕上是一张静止的图。
-/// 跟随画面实时变色的环境光逐帧取图 + 多层合成，播放时发热、掉电快，已去掉。
-enum DYLetterboxFill {
-    static let key = "douyin_letterbox_blur_v1"
-    static let defaultOn = true
-    static var on: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? defaultOn }
-}
+// 视频 / 直播没铺满时，黑边用封面模糊铺底。
+// 每条只处理一次封面小图（预热时就算好），之后一帧都不取，屏幕上是一张静止的图。
+// 跟随画面实时变色的环境光逐帧取图 + 多层合成，播放时发热、掉电快，已去掉。
 
 /// 封面一次性处理出来的模糊小图
 final class DYCoverArt {

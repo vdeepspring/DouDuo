@@ -1613,7 +1613,7 @@ struct DYLiveVideoHost: UIViewRepresentable {
     }
 }
 
-/// 简洁 / 极简模块菜单发给直播页的一次性动作。token 变化才会再次触发。
+/// 直播「更多」菜单发给直播页的一次性动作。token 变化才会再次触发。
 struct DYLiveModuleRequest: Equatable {
     enum Action: Equatable {
         case followedLive
@@ -1621,23 +1621,6 @@ struct DYLiveModuleRequest: Equatable {
     }
     var token: Int
     var action: Action
-}
-
-/// 布局 A 时，把下窗格从直播视图坐标换到 `douduo.feed`，供父级摆模块圆钮。
-struct DYLiveModuleAnchor: Equatable {
-    var active = false
-    var pane = CGRect.zero
-    var compact = false
-    var safeBottom: CGFloat = 0
-    var safeTrailing: CGFloat = 0
-}
-
-struct DYLiveModuleAnchorKey: PreferenceKey {
-    static var defaultValue = DYLiveModuleAnchor()
-    static func reduce(value: inout DYLiveModuleAnchor, nextValue: () -> DYLiveModuleAnchor) {
-        let next = nextValue()
-        if next.active || !value.active { value = next }
-    }
 }
 
 struct DYLiveFeed: View {
@@ -1686,7 +1669,6 @@ struct DYLiveFeed: View {
     @State private var viewportMaxY: CGFloat = 0
     @AppStorage("douyin_danmaku_v1") private var danmakuOn = true
     /// 横屏飞过式弹幕的单独开关：关掉后横屏干脆不显示评论，不退回左侧那一列。
-    @AppStorage(DYLetterboxFill.key) private var letterboxBlur = DYLetterboxFill.defaultOn
     @Environment(\.dyHingeClosed) private var hingeClosedRoot
     /// 系统只通过 onHingeChange 给出开合。没收到回调前保持不支持，继续整屏。
     @State private var hingeStatus: DYLiveHingeStatus = .unsupported
@@ -1730,7 +1712,7 @@ struct DYLiveFeed: View {
                 : shown.video
             ZStack {
                 Color.black
-                if shown.layout == .existing, letterboxBlur {
+                if shown.layout == .existing {
                     DYCoverBackdrop(url: currentRoom?.cover.flatMap(URL.init(string:)))
                         .frame(width: videoFrame.width, height: videoFrame.height)
                         .position(x: videoFrame.midX, y: videoFrame.midY)
@@ -1748,7 +1730,7 @@ struct DYLiveFeed: View {
                                              videoAspect: Double(DYLiveLayoutAVideo.aspect(of: model.playbackVideoSize)),
                                              column: DYSideColumn.width) : nil
                 DYLiveVideoHost(controller: model.vlc, view: model.videoView, fillWidth: fillWidth,
-                                letterbox: shown.layout == .existing ? (letterboxBlur ? .clear : .black) : .black)
+                                letterbox: shown.layout == .existing ? .clear : .black)
                     .frame(width: hostSize.width, height: hostSize.height)
                     .scaleEffect(columnPlace?.scale ?? 1)
                     .position(x: videoFrame.midX + (columnPlace?.x ?? DYDuoMetrics.closedPortraitVideoOffset(
@@ -1819,7 +1801,6 @@ struct DYLiveFeed: View {
                 }.font(.caption2).opacity(0.01).allowsHitTesting(false)
                 #endif
             }
-            .preference(key: DYLiveModuleAnchorKey.self, value: liveModuleAnchor(in: geo, shown: shown))
             .frame(width: geo.size.width, height: geo.size.height)
             .clipped()
             .onAppear { syncViewport(minY: viewport.minY, maxY: viewport.maxY) }
@@ -2032,17 +2013,6 @@ struct DYLiveFeed: View {
                 videoSize: DYLiveAdaptiveLayoutEngine.presentationSize(ready: model.ready, videoSize: model.playbackVideoSize))
         }
         return (shown, stable)
-    }
-
-    /// `shown.interaction` 在直播 GeometryReader 里。换成 `douduo.feed` 后父级才能和自己的坐标相减。
-    private func liveModuleAnchor(in geo: GeometryProxy, shown: DYLiveAdaptiveDecision) -> DYLiveModuleAnchor {
-        let origin = geo.frame(in: .named("douduo.feed")).origin
-        return DYLiveModuleAnchor(
-            active: shown.layout == .layoutA,
-            pane: shown.interaction.offsetBy(dx: origin.x, dy: origin.y),
-            compact: hSize == .compact,
-            safeBottom: inset(geo.safeAreaInsets.bottom, screenInsets.bottom),
-            safeTrailing: inset(geo.safeAreaInsets.trailing, screenInsets.trailing))
     }
 
     private func layoutTogglePlacement(stable: DYLiveAdaptiveDecision, in geo: GeometryProxy) -> DYLiveLayoutTogglePlacement {
@@ -3394,45 +3364,6 @@ enum DYLiveLayoutToggle {
             y: bounds.maxY - bottom - composerHeight,
             width: min(composerMaxWidth, available),
             height: composerHeight)
-    }
-
-    /// 布局 A 的模块圆钮放在下窗格右下。边距沿用分屏按钮的 12pt，再加安全区。
-    /// 窗格太矮、右下角会压住「整屏」或「进入直播间」时，先上移，再改到「整屏」左侧。
-    static func layoutAModuleFrame(
-        interaction: CGRect,
-        button: CGSize,
-        compact: Bool,
-        safeBottom: CGFloat,
-        safeTrailing: CGFloat
-    ) -> CGRect {
-        let margin = spacing
-        let width = max(0, button.width)
-        let height = max(0, button.height)
-        var frame = CGRect(
-            x: interaction.maxX - max(0, safeTrailing) - margin - width,
-            y: interaction.maxY - max(0, safeBottom) - margin - height,
-            width: width,
-            height: height)
-        frame.origin.x = clamped(frame.origin.x, min: interaction.minX + margin, max: interaction.maxX - margin - width)
-        frame.origin.y = clamped(frame.origin.y, min: interaction.minY + margin, max: interaction.maxY - margin - height)
-        let entry = previewEntryFrame(interaction: interaction, safeBottom: safeBottom)
-        if frame.intersects(entry) {
-            let lifted = entry.minY - spacing - height
-            if lifted >= interaction.minY + margin { frame.origin.y = lifted }
-        }
-        let toggle = layoutAFrame(interaction: interaction, compact: compact, safeTrailing: safeTrailing)
-        if frame.intersects(toggle) {
-            let lifted = toggle.minY - spacing - height
-            if lifted >= interaction.minY + margin {
-                frame.origin.y = lifted
-            } else {
-                let beside = toggle.minX - spacing - width
-                if beside >= interaction.minX + margin { frame.origin.x = beside }
-            }
-        }
-        frame.origin.x = clamped(frame.origin.x, min: interaction.minX + margin, max: interaction.maxX - margin - width)
-        frame.origin.y = clamped(frame.origin.y, min: interaction.minY + margin, max: interaction.maxY - margin - height)
-        return frame
     }
 
     private static func clamped(_ value: CGFloat, min lower: CGFloat, max upper: CGFloat) -> CGFloat {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""推荐列表为空时（冷启动 / 下拉刷新）拿到第一条就返回，不为凑满 6 条和竖横比例连拉好几页。"""
+"""推荐列表为空时（冷启动 / 下拉刷新）拿到第一条就返回，不为凑满 6 条连拉好几页。"""
 import pathlib, re, sys
 src = (pathlib.Path(__file__).resolve().parent.parent / "DouDuo/DouyinFeedView.swift").read_text()
 body = src[src.index("func loadMore(_ bridge: DouyinBridge) async {"):]
@@ -8,7 +8,5 @@ errs = []
 if "let firstScreen = items.isEmpty" not in body: errs.append("没有区分首屏")
 if not re.search(r"while added < enough &&", body): errs.append("循环仍按 want 凑满")
 if "let enough = firstScreen ? 1 : want" not in body: errs.append("首屏门槛不是 1 条")
-if not re.search(r"if firstScreen, added == 0, !landscapeOnlyActive \{ added \+= fill\(want, relaxed: true\) \}", body):
-    errs.append("首屏页比例凑不上时没放宽")
 if errs: print("FAIL:", "; ".join(errs)); sys.exit(1)
 print("PASS: first screen returns after the first playable item")

@@ -28,12 +28,6 @@ final class DYSideColumn {
     }
     /// 内屏竖着拿：频道跟右上角的时间同一行。分屏窄窗放不下，照旧排在时间下面
     static func tabsBesideClock(width: CGFloat) -> Bool { shared.barAtBottom && !shared.closed && width >= 560 }
-    /// 外屏横放时导航胶囊整根收起（由首页写入），「更多」面板没处挂：长按中间也回到 2 倍速
-    var navHidden = false
-    /// 长按视频中间 → 打开「更多」面板（面板挂在导航胶囊上，用计数通知它）
-    private(set) var moreTick = 0
-    func openMore() { moreTick += 1 }
-
     nonisolated static var isClosed: Bool { MainActor.assumeIsolated { shared.closed } }
     /// 控件跟着系统那一侧走：系统竖栏在左，控件也放左
     nonisolated static var followsLeft: Bool { MainActor.assumeIsolated { shared.systemEdgeLeft } }
@@ -68,7 +62,7 @@ struct DYSideColumnTabs: View {
     let onTab: (DYTab) -> Void
     let onSearch: () -> Void
     /// 直播频道没有视频可以长按，搜索旁边放「更多」
-    var onMore: (() -> Void)? = nil
+    var more: [DYMoreAction] = []
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
 
@@ -103,8 +97,8 @@ struct DYSideColumnTabs: View {
             .buttonStyle(.plain)
             .accessibilityLabel("搜索")
             .accessibilityIdentifier("douyin.search.top")
-            if let onMore {
-                Button(action: onMore) {
+            if !more.isEmpty {
+                Menu { DYMoreMenuContent(items: more) } label: {
                     Image(systemName: "ellipsis")
                         .font(.headline)
                         .foregroundStyle(fg.opacity(0.85))
@@ -133,20 +127,21 @@ struct DYSideColumnTabs: View {
     }
 }
 
-/// 信息 / 我的页顶上右侧的「更多」：这两页没有视频可以长按
-struct DYSideColumnMoreButton: View {
+/// 我的页右上角的设置
+struct DYSideColumnSettingsButton: View {
     var onLeft = false
+    let action: () -> Void
     var body: some View {
-        Button { DYSideColumn.shared.openMore() } label: {
-            Image(systemName: "ellipsis")
+        Button(action: action) {
+            Image(systemName: "gearshape")
                 .font(.headline)
                 .foregroundStyle(Color.primary)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("更多")
-        .accessibilityIdentifier("douyin.more")
+        .accessibilityLabel("设置")
+        .accessibilityIdentifier("douyin.settings")
         // 内屏竖拿：右上角是时间，按钮放到下面标题那一行
         .padding(onLeft ? .leading : .trailing, DYSideColumn.shared.barAtBottom ? 8 : DYSideColumn.width)
         .padding(.top, DYSideColumn.shared.barAtBottom ? 90 : 8)

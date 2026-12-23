@@ -52,22 +52,6 @@ check(S.action(.right, authorOpen: false, current: T.follow, order: upstream) ==
 check(S.action(.left, authorOpen: false, current: T.follow, order: classic) == .switchTab(.live), "经典：关注左滑→直播")
 check(S.action(.left, authorOpen: false, current: T.live, order: classic) == .switchTab(.recommend), "经典：直播左滑→推荐")
 check(S.action(.right, authorOpen: false, current: T.recommend, order: classic) == .switchTab(.live), "经典：推荐右滑→直播")
-// 自定义：每个方向可改动作
-check(S.action(.up, authorOpen: false, current: T.recommend, order: upstream, choice: .comments) == .toggleComments, "自定义：上滑开关评论")
-check(S.action(.down, authorOpen: true, current: T.recommend, order: upstream, choice: .comments) == .toggleComments, "自定义：主页开着也能开关评论")
-check(S.action(.left, authorOpen: false, current: T.recommend, order: upstream, choice: .immersive) == .toggleImmersive, "自定义：左滑沉浸")
-check(S.action(.right, authorOpen: false, current: T.recommend, order: upstream, choice: .author) == .openAuthor, "自定义：右滑开作者")
-check(S.action(.right, authorOpen: true, current: T.recommend, order: upstream, choice: .author) == .closeAuthor, "自定义：主页开着再滑收起")
-check(S.action(.up, authorOpen: false, current: T.recommend, order: upstream, choice: .none) == .none, "自定义：不响应")
-check(S.action(.left, authorOpen: false, current: T.recommend, order: upstream, choice: .standard) == .switchTab(.live), "自定义：默认等同原规则")
-let d = UserDefaults(suiteName: "two-finger-test")!
-d.removePersistentDomain(forName: "two-finger-test")
-check(S.choice(for: .up, defaults: d) == .standard, "没设置过 = 默认")
-d.set("comments", forKey: S.storageKey(.up))
-check(S.choice(for: .up, defaults: d) == .comments, "读出设置")
-d.set("乱码", forKey: S.storageKey(.up))
-check(S.choice(for: .up, defaults: d) == .standard, "未知值回落默认")
-check(Set([S.Direction.up, .down, .left, .right].map(S.storageKey)).count == 4, "四个方向 key 各不相同")
 print("DYTwoFingerSwipe passed")
 '''
 

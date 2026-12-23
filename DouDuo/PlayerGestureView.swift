@@ -15,7 +15,8 @@ struct PlayerGestureView: UIViewRepresentable {
     var onLongPressLock: () -> Void = {}
     /// 长按后手指上滑一段 → 取消锁定、恢复 1 倍
     var onLongPressUnlock: () -> Void = {}
-    var onContextMenu: (() -> Void)? = nil
+    /// 长按画面中间（左右各 30% 之外）弹的系统菜单
+    var contextMenu: (() -> [DYMoreAction])? = nil
     var onSeekBegan: () -> Void
     var onSeekChanged: (CGFloat, CGFloat) -> Void         // (横向位移, 宽度)
     var onSeekEnded: () -> Void
@@ -85,6 +86,7 @@ struct PlayerGestureView: UIViewRepresentable {
         v.addGestureRecognizer(long)
         v.addGestureRecognizer(pan)
         v.addGestureRecognizer(edge)
+        v.addInteraction(UIContextMenuInteraction(delegate: c))
         return v
     }
 
@@ -92,7 +94,7 @@ struct PlayerGestureView: UIViewRepresentable {
         context.coordinator.parent = self   // 刷新闭包，回调读到最新 @State
     }
 
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate, UIContextMenuInteractionDelegate {
         var parent: PlayerGestureView
         weak var view: UIView?
         weak var pan: UIPanGestureRecognizer?
@@ -105,6 +107,7 @@ struct PlayerGestureView: UIViewRepresentable {
         private var touchDownX: CGFloat?
         private var pressLocked = false
         private var pressOpensMenu = false
+        private var menuPoint: CGPoint = .zero
         private var lastLongEnd = Date.distantPast
         private var longActive = false
         private weak var frozenScroll: UIScrollView?
@@ -133,24 +136,17 @@ struct PlayerGestureView: UIViewRepresentable {
                 longActive = true
                 g.allowableMovement = .greatestFiniteMagnitude
                 pressStartY = g.location(in: view).y; pressLocked = false
+                // 中间留给系统菜单，这里只记着别再当成单击
+                pressOpensMenu = opensMenu(at: g.location(in: view))
+                guard !pressOpensMenu else { return }
                 // 长按期间下滑不能触发外层切视频：先把外层 ScrollView 的滑动关掉，松手再恢复
                 var p = view?.superview
                 while let x = p, !(x is UIScrollView) { p = x.superview }
                 if let sv = p as? UIScrollView { sv.panGestureRecognizer.isEnabled = false; frozenScroll = sv }
-                // The system status column is part of the screen. Its width must
-                // not shift the 30% / 70% boundaries of the video gestures.
-                let coordinateView: UIView? = view?.window ?? view
-                let fraction = g.location(in: coordinateView).x / max(coordinateView?.bounds.width ?? 1, 1)
-                pressOpensMenu = parent.onContextMenu != nil && (0.3...0.7).contains(fraction)
-                if pressOpensMenu {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    parent.onContextMenu?()
-                } else {
-                    #if DEBUG
-                    DYGestureDiagnostics.shared.boostStarts += 1
-                    #endif
-                    parent.onLongPress(true)
-                }
+                #if DEBUG
+                DYGestureDiagnostics.shared.boostStarts += 1
+                #endif
+                parent.onLongPress(true)
             case .changed:
                 guard !pressOpensMenu else { return }
                 let dy = g.location(in: view).y - pressStartY
@@ -169,6 +165,36 @@ struct PlayerGestureView: UIViewRepresentable {
                 pressOpensMenu = false
             default: break
             }
+        }
+
+        /// The system status column is part of the screen. Its width must
+        /// not shift the 30% / 70% boundaries of the video gestures.
+        private func opensMenu(at point: CGPoint) -> Bool {
+            guard parent.contextMenu != nil, let view else { return false }
+            let x = view.convert(point, to: nil).x / max(view.window?.bounds.width ?? view.bounds.width, 1)
+            return (0.3...0.7).contains(x)
+        }
+
+        func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                    configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+            guard let items = parent.contextMenu, opensMenu(at: location) else { return nil }
+            menuPoint = location
+            return UIContextMenuConfiguration(actionProvider: { _ in DYMoreMenu.uiMenu(items()) })
+        }
+
+        /// 默认会把整块视频抬起来当预览；这里只要菜单，从手指的位置弹出
+        func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+                                    highlightPreviewForItemWithIdentifier identifier: any NSCopying) -> UITargetedPreview? { menuAnchor() }
+        func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+                                    dismissalPreviewForItemWithIdentifier identifier: any NSCopying) -> UITargetedPreview? { menuAnchor() }
+
+        private func menuAnchor() -> UITargetedPreview? {
+            guard let view, view.window != nil else { return nil }
+            let dot = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+            let look = UIPreviewParameters()
+            look.backgroundColor = .clear
+            look.shadowPath = UIBezierPath()
+            return UITargetedPreview(view: dot, parameters: look, target: UIPreviewTarget(container: view, center: menuPoint))
         }
 
         @objc func handlePinch(_ gesture: UIPinchGestureRecognizer) {

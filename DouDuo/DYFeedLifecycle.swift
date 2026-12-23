@@ -99,7 +99,7 @@ struct DYFeedLifecycle<Host: DYRecommendFeedHost>: ViewModifier {
                     host.scrollID = host.currentID
                 }
                 // 恢复的会话里「当前条之后」是上次的排法：按现在的方向 / 比例重排（当前这条不动）
-                if host.currentIndex != nil { feed.remix(after: host.currentIndex, keepAll: true) }
+                if host.currentIndex != nil { feed.remix(after: host.currentIndex) }
                 // 冷启动先把缓存里的当前条挂上播放器，联网拉推荐放后台。
                 // 原来 await loadMore 会堵住 focusCurrent：接口没回来连缓存视频都不起播。
                 if host.currentID == nil { host.currentID = feed.items.first?.id }
@@ -203,8 +203,6 @@ struct DYFeedLifecycle<Host: DYRecommendFeedHost>: ViewModifier {
             if DDPlayback.shared.appIsActive { host.saveSession() }
         }
         .onChange(of: feed.items.map(\.id)) { _, _ in host.feedGrew() }
-        .onChange(of: feed.landscapeWhenWide) { _, _ in host.remixUpcoming() }
-        .onChange(of: feed.portraitMix) { _, _ in host.remixUpcoming() }
         // 只刷短视频 / 只放竖屏改变选片口径：后面排好的按新规则重排
         .onChange(of: shortOnlyMax) { _, _ in host.remixUpcoming() }
         .onChange(of: portraitOnly) { _, _ in host.remixUpcoming() }

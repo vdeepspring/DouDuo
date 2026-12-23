@@ -586,14 +586,7 @@ extension DYRecommendFeedHost {
     /// 当前条之后按新的方向/比例重排；不够就接着拉
     func remixUpcoming() {
         guard !feed.offlinePlayback, tab == .recommend || !feed.items.isEmpty else { return }
-        let keepAll: Bool
-        #if DEBUG
-        // 固定播放样本不会补拉推荐，布局切换时要保留后续测试视频。
-        keepAll = ProcessInfo.processInfo.environment["DOUDUO_PLAYBACK_FIXTURE"] == "1"
-        #else
-        keepAll = false
-        #endif
-        feed.remix(after: currentIndex, keepAll: keepAll)
+        feed.remix(after: currentIndex)
         DYLiveModel.log("DDMIX remix wide=\(feed.screenWide) upcoming=\(feed.items.count - (currentIndex ?? -1) - 1)")
         if currentID == nil { currentID = feed.items.first?.id; scrollID = currentID }
         lastFeedPull = .distantPast

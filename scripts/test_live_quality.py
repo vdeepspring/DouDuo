@@ -34,9 +34,9 @@ class UpstreamLiveQualityTests(unittest.TestCase):
     def test_short_video_background_setting_is_separate(self):
         # 短视频「听书模式（后台播放）」在播放页「更多」表层（设置页不重复），跟直播的后台声音是两个独立开关
         feed = (ROOT / "DouDuo/DouyinFeedView.swift").read_text()
-        # 「更多」是概念同款对话框：听书一格直接切 bgPlay
-        self.assertIn('DYConceptMoreItem(id: "douyin.quick.bgplay", title: "听书", icon: "headphones",', feed)
-        self.assertIn("isOn: bgPlay, closes: false) { bgPlay.toggle() }", feed)
+        # 长按视频的菜单里直接切 bgPlay
+        self.assertIn('DYMoreAction(id: "douyin.quick.bgplay", title: "后台播放", icon: "headphones",', feed)
+        self.assertIn("isOn: bgPlay, group: 1) { bgPlay.toggle() }", feed)
         self.assertIn('@AppStorage("douyin_bg_play_v1") private var bgPlay', feed)
         settings = (ROOT / "DouDuo/DYSettingsScreen.swift").read_text()
         self.assertNotIn('"douyin_bg_play_v1"', settings)

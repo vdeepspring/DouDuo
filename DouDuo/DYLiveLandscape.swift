@@ -82,8 +82,6 @@ enum DYOrientationLock: String, CaseIterable, Identifiable {
     var title: String {
         switch self { case .auto: "已解锁 · 自动横竖屏"; case .landscape: "已锁定横屏" }
     }
-    /// 图标格下面的字：开关式，亮起 = 锁着
-    var shortTitle: String { "锁横屏" }
     var icon: String {
         switch self { case .auto: "rotate.right"; case .landscape: "lock.rotation" }
     }
@@ -117,19 +115,6 @@ enum DYOrientationLock: String, CaseIterable, Identifiable {
         case .landscapeRight: return .landscapeLeft
         default: return nil
         }
-    }
-}
-
-/// 列表式「更多」菜单（默认 / 简洁 / 极简 / 经典）里的锁定横屏开关
-struct DYOrientationLockMenu: View {
-    @AppStorage(DYOrientationLock.key) private var raw = DYOrientationLock.auto.rawValue
-    private var lock: DYOrientationLock { DYOrientationLock(rawValue: raw) ?? .auto }
-
-    var body: some View {
-        Toggle(isOn: Binding(get: { lock == .landscape }, set: { DYOrientationLock.set($0 ? .landscape : .auto) })) {
-            Label("锁定横屏", systemImage: "lock.rotation")
-        }
-        .accessibilityIdentifier(DYOrientationLock.moreIdentifier)
     }
 }
 

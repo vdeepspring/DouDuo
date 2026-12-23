@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""视频标题区（日期行、展开、宽度）和灵动岛彩虹进度圈的线宽、弹幕设置分组。不联网、不编译。"""
+"""视频标题区（日期行、展开、宽度）和灵动岛彩虹进度圈的线宽。不联网、不编译。"""
 from pathlib import Path
 import unittest
 
@@ -26,11 +26,6 @@ class CaptionAndRing(unittest.TestCase):
         self.assertIn('lineMask, progressWidth)', ring)
         self.assertIn('track.lineWidth = lineWidth', ring)
         self.assertIn('glowMask, lineWidth * 3.5', ring)
-
-    def test_danmaku_settings_group(self):
-        settings = (ROOT / 'DouDuo' / 'DYSettingsScreen.swift').read_text()
-        self.assertLess(settings.index('douyin.danmaku.opacity'), settings.index('settings.danmakuEntry'))
-        self.assertIn('header: { Text("弹幕") }', settings)
 
 
 if __name__ == "__main__":

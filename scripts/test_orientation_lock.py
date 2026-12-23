@@ -29,7 +29,7 @@ class OrientationLock(unittest.TestCase):
     def test_landscape_lock_has_escape_when_nav_hidden(self):
         # 横屏会收起标签栏，锁横屏时必须留解锁按钮
         i = FEED.index("private var conceptNavDock")
-        block = FEED[i:i + 900]
+        block = FEED[i:i + 1000]
         self.assertIn("DYOrientationLock.landscape.rawValue", block)
         self.assertIn("DYOrientationLock.set(.auto)", block)
         # 解锁按钮常驻，不随播放淡出（横屏播放时也要点得到）
@@ -39,8 +39,8 @@ class OrientationLock(unittest.TestCase):
         self.assertIn("current.mask ?? physicalMask ?? systemDefault", LAND)
 
     def test_every_more_menu_has_it(self):
-        # 首页「更多」一份，半折叠触控板旁的「更多」一份
-        self.assertEqual(FEED.count("id: DYOrientationLock.moreIdentifier"), 2)
+        # 长按视频和半折叠「更多」共用一份菜单
+        self.assertEqual(FEED.count("id: DYOrientationLock.moreIdentifier"), 1)
         self.assertEqual(FEED.count("DYOrientationLockMenu()"), 0)
 
 

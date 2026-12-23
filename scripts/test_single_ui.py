@@ -18,9 +18,9 @@ check("DDPlayback.shared.releaseCover()   // 系统标签栏切页没有 onDismi
 check("seam: true" not in (R / "ShortVideoPlayer.swift").read_text() and "seamWidth" not in col, "过渡只画在画面外面，不盖视频")
 icons = R / "Assets.xcassets/ColumnIcons"
 check(all((icons / f"dy.{n}{s}.imageset/dy.{n}{s}.svg").exists() for n in ("home", "message", "person", "heart", "comment", "star", "share", "people", "eye") for s in ("", ".fill")), "自绘图标描边 / 实心两态齐全")
-check("onContextMenu: onBack == nil" in feed, "没有「更多」键时长按画面中间打开")
-check("不挡画面，只有沉浸才藏\n        return DYImmersiveState.shared.on\n" in feed, "外屏时间 / 信号不藏，沉浸除外")
-check("let actions: AnyView? = entry?.actions" in feed and "columnLiveMoreItems : conceptRailMoreItems" in feed, "直播页没有右侧栏，入口在顶上的更多里")
+check("contextMenu: immersed ? nil : { moreItems }" in feed, "长按画面中间弹系统菜单，沉浸时不弹")
+check("guard immersiveOn, DYDuoMetrics.isDuoHardware else { return false }\n        return DYImmersiveState.shared.on\n" in feed, "外屏时间 / 信号不藏，沉浸除外")
+check("let actions: AnyView? = entry?.actions" in feed and "more: tab == .live ? liveMoreItems : []" in feed, "直播页没有右侧栏，入口在顶上的更多里")
 check("|| commentRailSettle }" in feed, "评论打开时整列收起")
 
 check(".glassEffect(.regular.interactive(), in: .capsule)" in col and chrome.count("DYSideColumnGlass()") == 1, "按钮列跟系统标签栏同一种玻璃")

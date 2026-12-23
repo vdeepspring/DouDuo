@@ -255,7 +255,7 @@ extension PlayerPage {
                          videoAspect: Double = 0,
                          headEndSeconds: Double? = nil, continuationURL: URL? = nil,
                          onSwipeLeft: (() -> Void)? = nil, onSwipeRight: (() -> Void)? = nil,
-                         onContextMenu: (() -> Void)? = nil, boost: DYBoostControl? = nil,
+                         contextMenu: (() -> [DYMoreAction])? = nil, boost: DYBoostControl? = nil,
                          onHorizontalDrag: ((CGFloat, CGFloat) -> Void)? = nil,
                          onHorizontalDragEnd: ((CGFloat, CGFloat, CGFloat, Bool) -> Void)? = nil) -> PlayerPage {
         PlayerPage(id: id, url: url, knownDuration: durationSec, isActive: isActive, bottomInset: bottomInset,
@@ -265,9 +265,9 @@ extension PlayerPage {
                    topInset: topInset, danmaku: danmaku, altURL: altURL, quality: quality, fastURL: fastURL,
                    posterURL: posterURL, headEndSeconds: headEndSeconds,
                    continuationURL: continuationURL, videoAspect: videoAspect, title: title,
-                   navigationSwipes: onSwipeLeft != nil || onSwipeRight != nil || onContextMenu != nil || onHorizontalDrag != nil,
+                   navigationSwipes: onSwipeLeft != nil || onSwipeRight != nil || contextMenu != nil || onHorizontalDrag != nil,
                    onSwipeLeft: onSwipeLeft, onSwipeRight: onSwipeRight,
-                   onContextMenu: onContextMenu, boost: boost,
+                   contextMenu: contextMenu, boost: boost,
                    onHorizontalDrag: onHorizontalDrag, onHorizontalDragEnd: onHorizontalDragEnd)
     }
 }
@@ -468,7 +468,7 @@ struct PlayerPage: View {
     var navigationSwipes = false
     var onSwipeLeft: (() -> Void)? = nil
     var onSwipeRight: (() -> Void)? = nil
-    var onContextMenu: (() -> Void)? = nil
+    var contextMenu: (() -> [DYMoreAction])? = nil
     var boost: DYBoostControl? = nil
     var onHorizontalDrag: ((CGFloat, CGFloat) -> Void)? = nil
     var onHorizontalDragEnd: ((CGFloat, CGFloat, CGFloat, Bool) -> Void)? = nil
@@ -581,7 +581,6 @@ struct PlayerPage: View {
     @State private var playbackID = UUID()
     /// 页面是否还挂着：延后执行的建播放器要先看它（页面被回收后不能再领预热池的播放器）
     @State private var pageLife = PageLife()
-    @AppStorage(DYLetterboxFill.key) private var letterboxBlur = DYLetterboxFill.defaultOn
     @State private var videoScale: CGFloat = 1
     @Environment(\.dyUsesClassicVideoLayout) private var usesClassicVideoLayout
     @Environment(\.dyCommentVideoFrame) private var commentVideoFrame
@@ -657,15 +656,13 @@ struct PlayerPage: View {
             Color.black
             // 黑边填充：封面模糊铺底，只处理一次封面、不取帧（VLC 兜底时也能用）
             // 不等当前条：相邻条挂上就画好（预热池已提前算好），划过来即有填充
-            if letterboxBlur {
-                DYCoverBackdrop(url: posterURL)
-                    // 单列侧栏：模糊底跟画面对齐、两侧镜像接上去，接缝颜色连续
-                    .overlay { if softEdges { DYSideColumnBackdrop(url: posterURL, videoAspect: videoAspect) } }
-                    // 侧栏评论时也铺满上下安全区（左右由外层裁剪），底部不留白边 / 黑边
-                    .ignoresSafeArea(edges: restrictsPlaybackToPane ? .vertical : .all)
-                    .allowsHitTesting(false)
-                    .accessibilityIdentifier("douyin.video.letterbox.cover")
-            }
+            DYCoverBackdrop(url: posterURL)
+                // 单列侧栏：模糊底跟画面对齐、两侧镜像接上去，接缝颜色连续
+                .overlay { if softEdges { DYSideColumnBackdrop(url: posterURL, videoAspect: videoAspect) } }
+                // 侧栏评论时也铺满上下安全区（左右由外层裁剪），底部不留白边 / 黑边
+                .ignoresSafeArea(edges: restrictsPlaybackToPane ? .vertical : .all)
+                .allowsHitTesting(false)
+                .accessibilityIdentifier("douyin.video.letterbox.cover")
             if usesClassicVideoLayout {
                 GeometryReader { geometry in
                     let fitted = DYVideoFit.contentSize(container: geometry.size, videoAspect: videoAspect,
@@ -1272,7 +1269,7 @@ struct PlayerPage: View {
             onLongPressLock: { lockedBoost = true },
             // 上滑：立刻取消倍速，回到设置里的速度
             onLongPressUnlock: { unlockBoost() },
-            onContextMenu: onContextMenu,
+            contextMenu: contextMenu,
             onSeekBegan: { beginSeekGesture() },
             onSeekChanged: { dx, w in changeSeekGesture(dx, w) },
             onSeekEnded: { endSeekGesture() },

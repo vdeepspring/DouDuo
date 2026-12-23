@@ -572,6 +572,15 @@ struct FCFeedbackScreen: View {
         .background(FCFeedbackApp.background)
         .navigationTitle("问题反馈")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if done == nil, !FCFeedbackStore.shared.records.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink { FCMyFeedbackScreen() } label: { Label("我的反馈", systemImage: "tray.full") }
+                        .badge(FCFeedbackStore.shared.unreadCount)
+                        .accessibilityIdentifier("settings.myFeedback")
+                }
+            }
+        }
         .task {
             openedAt = Date()
             logBytes = FCFeedbackApp.logSize

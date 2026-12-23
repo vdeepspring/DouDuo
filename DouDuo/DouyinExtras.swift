@@ -1447,7 +1447,6 @@ struct DYListPlayer: View {
     @State private var scrollEndTask: Task<Void, Never>?
     /// 自己在 DYImmersiveState.listPages 里的登记号
     @State private var pageID = UUID()
-    @AppStorage(DYDuoStatusPrefs.barImmersiveHideKey) private var barImmersiveHide = false
 
     init(bridge: DouyinBridge, title: String, items: [DYAweme], start: Int,
          loadMore: (() async -> [DYAweme])? = nil, onAuthor: @escaping (DYAweme) -> Void,
@@ -1485,8 +1484,7 @@ struct DYListPlayer: View {
 
     /// 双指滑动：上开作者主页，下进出沉浸；这里没有分类，左右不响应
     private func handleTwoFinger(_ dir: DYTwoFingerSwipe.Direction) {
-        let act = DYTwoFingerSwipe.action(dir, authorOpen: false, current: DYTab.recommend, order: [.recommend],
-                                          choice: DYTwoFingerSwipe.choice(for: dir))
+        let act = DYTwoFingerSwipe.action(dir, authorOpen: false, current: DYTab.recommend, order: [.recommend])
         DYLiveModel.log("DDTWO dir=\(dir) act=\(act) screen=list")
         switch act {
         case .openAuthor:
@@ -1499,11 +1497,6 @@ struct DYListPlayer: View {
             if requireConnection() { showComments.toggle() }
         case .closeAuthor, .switchTab, .none: break
         }
-    }
-
-    /// 直板机：设置里打开「沉浸时隐藏时间 / 电池」才藏
-    private var hidesStatusBar: Bool {
-        !DYDuoMetrics.isDuoHardware && barImmersiveHide && DYImmersiveState.shared.listOn && !DYPlaybackVisibility.shared.paused
     }
 
     var body: some View {
@@ -1525,7 +1518,6 @@ struct DYListPlayer: View {
         // 左缘右滑返回上一层（博主主页 / 我的 / 搜索结果 / 消息里点开的视频）
         .dyEdgeBack(enabled: searchSession == nil) { dismiss() }
         .dyTwoFingerSwipe(enabled: twoFingerEnabled) { handleTwoFinger($0) }
-        .statusBarHidden(hidesStatusBar)
         .onAppear {
             DYImmersiveState.shared.listOn = false
             DYImmersiveState.shared.listPages.removeAll { $0 == pageID }
@@ -1678,7 +1670,6 @@ struct DYListPlayer: View {
                 if offlineLibrary { playback.saveOfflineCheckpoint(item.id, seconds: $0) }
             },
             preloader: preloader, bridge: allowsOnlineActions ? bridge : nil, onToast: { show($0) },
-            moreExtras: offlineLibrary ? AnyView(EmptyView()) : AnyView(Section { DYSettingsButton() }),
             onEnded: { playNext(after: item.id) }
         )
         if offlineLibrary {

@@ -56,7 +56,6 @@ struct DYFeedLivePage: View {
     @State private var stallTask: Task<Void, Never>?
     @State private var stallRetries = 0
     /// 黑边填充跟视频共用设置
-    @AppStorage(DYLetterboxFill.key) private var letterboxBlur = DYLetterboxFill.defaultOn
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dyRootRailTab) private var rootRailTab
@@ -84,11 +83,9 @@ struct DYFeedLivePage: View {
         ZStack {
             Color.black
             // 黑边填充：画面没铺满（横屏直播 / 竖屏直播在折叠屏外屏）时用直播封面模糊铺底，只处理一次、不截画面
-            if letterboxBlur {
-                DYCoverBackdrop(url: live.cover.flatMap(URL.init(string:)))
-                    .allowsHitTesting(false)
-                    .accessibilityIdentifier("douyin.feed.live.letterbox.cover")
-            }
+            DYCoverBackdrop(url: live.cover.flatMap(URL.init(string:)))
+                .allowsHitTesting(false)
+                .accessibilityIdentifier("douyin.feed.live.letterbox.cover")
             if isCurrent {
                 // 预热过（上一条时已在后台连上）就用那一路，划到就有画面；否则现连
                 DYFeedLiveVideo(controller: warm?.controller ?? player, warmView: warm?.view, portrait: live.portrait,

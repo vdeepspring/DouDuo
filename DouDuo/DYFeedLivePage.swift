@@ -132,7 +132,7 @@ struct DYFeedLivePage: View {
                 .allowsHitTesting(!immersed)
                 .accessibilityHidden(immersed)
             }
-            .padding(.bottom, max(insets.bottom, 12) + 28)
+            .padding(.bottom, max(insets.bottom, 12) + 12)
             .padding(.bottom, DYSideColumn.liveLift)
             // 侧栏模式由根视图的侧栏放退出键（railEntry），这里只管没有侧栏的界面：
             // 按视频页按钮列的同一套定位放，退出键落在视频页「更多」的位置

@@ -3288,7 +3288,7 @@ struct DYUpstreamVideoPage: View {
                         if edge == .trailing, !capsuleOnLeft { railSpacer }
                     }
                     .padding(.horizontal, chromeSidePadding)
-                    .padding(.bottom, max(insets.bottom, 18) + (item.images.isEmpty ? 16 : 24))
+                    .padding(.bottom, max(insets.bottom, 18))
                     .padding(.bottom, DYSideColumn.bottomLift)
                 }
                 // 长按加速时淡出按钮和信息，画面干净；不禁用点击区，手指按在按钮上也能继续加速。
@@ -3434,7 +3434,7 @@ struct DYUpstreamVideoPage: View {
         } label: {
             Text("关注").font(.caption.weight(.semibold)).foregroundStyle(.white)
                 .padding(.horizontal, 10).frame(height: 24)
-                .ddMediaGlassCapsule()
+                .background(theme.status.danger.color(for: scheme), in: .capsule)
                 .frame(minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(followBusy)

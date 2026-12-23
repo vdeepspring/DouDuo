@@ -594,6 +594,8 @@ struct PlayerPage: View {
     private var softEdges: Bool {
         !fillsVideoPlane && videoScale == 1 && !showsVideoAboveComments && !restrictsPlaybackToPane
     }
+    /// 用户自己暂停了才显示进度条；缓冲、切后台不算
+    private var showsProgress: Bool { isActive && (seeking || userPaused && !cleanScreen) }
     private var fillsVideoPlane: Bool { fillWidth && !showsVideoAboveComments }
     /// 实际播放速度（含按住的临时 2 倍）：播放器、音频引擎、弹幕时钟和倍速角标都认这一个值
     private var actualRate: Double { rateBoost ? 2 : effectiveRate }
@@ -779,8 +781,8 @@ struct PlayerPage: View {
         }
         .overlay { DYInfoScrim(height: infoScrim) }
         .overlay(alignment: .bottom) {
-            // 沉浸模式平时不画进度条；横滑快进期间临时显示一条只读进度，松手即收
-            if isActive && (!cleanScreen || cleanScreen && seeking) {
+            // 平时不画进度条，暂停后才出现，可以拖；拖动 / 快进期间一直显示。沉浸里只在快进时临时显示一条只读进度
+            if showsProgress {
                 DDClockReader(clock: clock) { cur in
                 progressBar(cur)
                     .allowsHitTesting(!cleanScreen)
@@ -791,8 +793,10 @@ struct PlayerPage: View {
                     .padding(chromeInsets)
                     .padding(.bottom, DYDuoMetrics.mediaBottomPadding(bottomInset))
                 }
+                .transition(.opacity)
             }
         }
+        .animation(.easeOut(duration: 0.2), value: showsProgress)
         .clipped()
         .task(id: offlinePosition) {
             offlineBadgeVisible = offlinePosition != nil
@@ -1211,7 +1215,8 @@ struct PlayerPage: View {
     /// 松手：取消还没出来的预览小图（不再占加载线程），跳过去，量「松手 → 真正在播」用了多久
     private func finishSeek() {
         imgGen?.cancelAllCGImageGeneration()
-        let target = seekPreview
+        // 暂停着拖到最末尾：正好停在总时长上没有画面可显示，往前留一点停在最后的画面
+        let target = userPaused ? min(seekPreview, max(0, duration - 0.3)) : seekPreview
         let probe = DDSeekProbe.drain()
         seekTo(target); seeking = false; previewImage = nil
         guard let p = player, vlc == nil else { return }

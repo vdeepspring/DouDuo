@@ -20,8 +20,8 @@ final class DYSideColumn {
     var narrow = false
     /// 标签栏在底部时，文案和进度条往上让这么多，不被栏压住
     nonisolated static var bottomLift: CGFloat { MainActor.assumeIsolated { shared.barAtBottom ? 32 : 0 } }
-    /// 直播卡没有进度条，文案本来就更低，多抬一点
-    nonisolated static var liveLift: CGFloat { bottomLift > 0 ? bottomLift + 24 : 0 }
+    /// 直播卡的文案在底部标签栏上面多抬一点
+    nonisolated static var liveLift: CGFloat { bottomLift > 0 ? bottomLift + 40 : 0 }
     /// 标签栏在底部时，按钮列落到右下角：底边跟标签栏底边齐平（系统标签栏离屏幕底 20）；窄窗放到标签栏上面
     nonisolated static func railBottom(_ normal: CGFloat) -> CGFloat {
         MainActor.assumeIsolated { shared.barAtBottom ? min(normal, shared.narrow ? 90 : 20) : normal }

@@ -2894,7 +2894,7 @@ private struct DYLiveRoomPage: View {
                         .padding(.trailing, hSize == .compact ? 62 : 0)
                     }
                     .padding(.horizontal, 16)
-                    .padding(.bottom, max(geo.safeAreaInsets.bottom, 12) + 28)
+                    .padding(.bottom, max(geo.safeAreaInsets.bottom, 12) + 12)
                     .padding(.bottom, DYSideColumn.liveLift)
                     .background { DYInfoScrim(height: 260) }
                     .overlay(alignment: .topTrailing) {

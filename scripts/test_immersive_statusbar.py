@@ -36,7 +36,7 @@ assert "if !chromeHidden { info(fg).transition(.opacity) }" in feed
 print("ok immersive only while playing")
 
 # 直播卡沉浸：「点击进入直播间」不藏，只藏左下信息；退出键按视频页按钮列占位，落在「更多」位
-body = re.search(r"VStack\(spacing: 14\) \{(.*?)\.padding\(\.bottom, max\(insets\.bottom, 12\) \+ 28\)", live, re.S).group(1)
+body = re.search(r"VStack\(spacing: 14\) \{(.*?)\.padding\(\.bottom, max\(insets\.bottom, 12\) \+ 12\)", live, re.S).group(1)
 enter_at, info_at = body.index("enterButton"), body.index('Text(live.owner)')
 fade_at = body.index(".opacity(immersed ? 0 : 1)")
 assert enter_at < info_at < fade_at, "淡出只挂在左下信息上"

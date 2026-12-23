@@ -40,7 +40,37 @@ enum DYMessageFixture {
         let items = (1...10).map { $0 % 2 == 0 ? notice($0, 41, "赞了你的作品", "") : notice($0, 31, "评论了你的作品", "拍得真好，这是一条用来检查换行的评论。") }
         for g in [700, 2, 3, 401, 961] { cache.store(DYCachedNoticePage(items: g == 961 ? [] : items, maxTime: 0, hasMore: false), group: g) }
     }
+    /// 长会话：本地缓存停在几天前，最新一页跟缓存之间有空档，往上还能翻。用来查「点进去停在中间日期」
+    static var history: Bool { enabled && ProcessInfo.processInfo.environment["DOUDUO_MESSAGE_HISTORY"] == "1" }
+    static let delay = Int(ProcessInfo.processInfo.environment["DOUDUO_MESSAGE_DELAY"] ?? "") ?? 400
+    private static let duplicated = ProcessInfo.processInfo.environment["DOUDUO_MESSAGE_DUP"] == "1"
+    static func page(_ id: String, before index: UInt64) -> [DYIMMessage] {
+        let end = index == 0 ? 240 : Int(index) - 1
+        // 联系人 2：最新一页大多是不显示的消息，只剩两条，页面填不满
+        if index == 0, id.hasSuffix("more-2") { return (239...240).map { historyMessage(id, $0) } }
+        return end < 1 ? [] : (max(1, end - 29)...end).map { historyMessage(id, $0) }
+    }
+    private static let started = UInt64(Date().timeIntervalSince1970 * 1000)
+    /// 每个会话的编号和高低都不一样，换会话时才跟真的一样整页换掉
+    private static func historyMessage(_ id: String, _ i: Int) -> DYIMMessage {
+        let seed = id.utf8.reduce(0) { ($0 * 31 + Int($1)) % 997 }
+        let long = String(repeating: "这一段故意写长，让每条气泡高低不一。", count: (i + seed) % 5)
+        let video = (i + seed) % 3 == 0
+        var m = DYIMMessage(serverID: UInt64(seed * 1000 + i), type: video ? 8 : 7, sender: i % 2 == 0 ? 0 : 7, createdMS: started - UInt64(240 - i) * 2_400_000,
+                            content: video
+                                ? #"{"aweType":800,"itemId":"\#(i)","content_title":"第 \#(i) 条视频","content_name":"假作者","cover_width":9,"cover_height":16,"cover_url":{"url_list":["\#(cover.absoluteString)"]}}"#
+                                : #"{"aweType":700,"text":"第 \#(i) 条：\#(long)"}"#)
+        m.index = UInt64(i)
+        if duplicated, i % 7 == 0 { m.clientID = "same" }
+        return m
+    }
+
     static func messages(_ id: String) -> [DYIMMessage] {
+        // 双数联系人当作第一次打开，没有本地缓存
+        if history { return ["2", "4", "6"].contains { id.hasSuffix("more-" + $0) } ? [] : (121...180).map { historyMessage(id, $0) } }
+        return messagesShort(id)
+    }
+    private static func messagesShort(_ id: String) -> [DYIMMessage] {
         (1...16).map { i in
             var m = DYIMMessage(serverID: UInt64(i), type: 7, sender: i % 2 == 0 ? 0 : 7, createdMS: UInt64(Date().timeIntervalSince1970 * 1000) - UInt64(17 - i) * 90_000,
                                 content: #"{"aweType":700,"text":"第 \#(i) 条：今天的风景很好，想与你分享。"}"#)

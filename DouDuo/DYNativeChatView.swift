@@ -61,15 +61,24 @@ final class DYNativeChatModel: ObservableObject {
 
     private func resolve() async throws -> DYIMConversation? {
         if let conversation { return conversation }
-        let c = try await DYNativeIM.shared.conversation(conversationID)
-        conversation = c
+        let id = conversationID
+        let c = try await DYNativeIM.shared.conversation(id)
+        // 等的时候已经切到别的会话：不能把上一个会话的信息写进来，否则之后拉到的是别人的消息
+        if conversationID == id { conversation = c }
         return c
     }
 
     /// 拉最新一页并与已有消息合并（新消息追加在底部）
     func refreshLatest() async {
         #if DEBUG
-        if DYMessageFixture.enabled { hasMore = false; return }
+        if DYMessageFixture.enabled {
+            guard DYMessageFixture.history else { hasMore = false; return }
+            try? await Task.sleep(for: .milliseconds(DYMessageFixture.delay))
+            let page = DYMessageFixture.page(conversationID, before: 0)
+            merge(page)
+            if oldestIndex == 0 { oldestIndex = page.map(\.index).min() ?? 0 }
+            return
+        }
         #endif
         let id = conversationID
         do {
@@ -96,6 +105,20 @@ final class DYNativeChatModel: ObservableObject {
 
     /// 往上翻：取更早一页
     func loadOlder() async {
+        #if DEBUG
+        if DYMessageFixture.history {
+            guard hasMore, !loadingOlder, oldestIndex > 1 else { return }
+            loadingOlder = true
+            defer { loadingOlder = false }
+            DYLiveModel.log("DDNATIVECHAT older fixture before=\(oldestIndex)")
+            try? await Task.sleep(for: .milliseconds(DYMessageFixture.delay))
+            let page = DYMessageFixture.page(conversationID, before: oldestIndex)
+            merge(page)
+            oldestIndex = page.map(\.index).min() ?? 1
+            hasMore = oldestIndex > 1
+            return
+        }
+        #endif
         guard hasMore, !loadingOlder, oldestIndex > 0, let c = conversation else { return }
         let id = conversationID
         loadingOlder = true
@@ -229,6 +252,9 @@ struct DYNativeChatView: View {
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
 
+    /// 贴着最新一条：打开会话就是，直到用户自己往上滑；滑回底部或自己发消息又恢复
+    @State private var following = true
+
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -255,10 +281,22 @@ struct DYNativeChatView: View {
             // 底部留白用 contentMargins：贴底锚点按「可视区底 = 输入框上沿」算，最后一条不会钻到输入框下面
             .contentMargins(.bottom, bottomInset, for: .scrollContent)
             .contentMargins(.bottom, bottomInset, for: .scrollIndicators)
-            // 首次铺内容、往后补消息、输入框长高：都贴底（往上翻页时 .sizeChanges 不跳，保持当前位置由 loadOlder 前后锚点处理）
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
+            // 上面的锚点在后补一大段消息时不管用，会停在旧缓存结尾那天；图片撑高、输入框长高也会离底。
+            // 所以只要用户没往上翻，一离底就拉回来。按 id 滚：没看过的行只有估算高度，滚到边缘会来回弹
+            .onScrollGeometryChange(for: [Int].self) {
+                [Int(Self.gap($0)), Int($0.contentSize.height)]
+            } action: { _, v in
+                if following, v[0] > 1 { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+            .onScrollPhaseChange { _, phase, context in
+                if phase == .interacting { following = false }
+                else if phase == .idle, !following {
+                    following = Self.gap(context.geometry) < 40
+                }
+            }
             .scrollDismissesKeyboard(.interactively)
             // 消息滑到标题和输入框附近时逐渐变糊变淡，不要硬分隔线
             .scrollEdgeEffectStyle(.soft, for: .vertical)
@@ -269,24 +307,31 @@ struct DYNativeChatView: View {
                     Text(e).font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            .onChange(of: model.messages.last?.rowKey) { old, _ in
-                // 第一次出内容直接跳到底；之后来新消息才动画滚
-                if old == nil { proxy.scrollTo("bottom", anchor: .bottom) }
-                else { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) } }
-                Task { try? await Task.sleep(for: .milliseconds(80)); proxy.scrollTo("bottom", anchor: .bottom) }
+            .onChange(of: model.messages.last?.rowKey) { _, _ in
+                // 自己刚发的消息：正翻着历史也回到底部；别人发来的不打断翻看
+                if following || model.messages.last?.serverID == 0 { follow(proxy) }
             }
-            .task(id: model.conversationID) {
-                try? await Task.sleep(for: .milliseconds(120))
-                proxy.scrollTo("bottom", anchor: .bottom)
-            }
-            .onChange(of: bottomInset) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
         }
+        // 每个会话一个新的滚动视图：共用的话会沿用上一个会话的行高估算和没做完的滚动，停的位置就不对
+        .id(model.conversationID)
+        .onChange(of: model.conversationID) { _, _ in following = true }
         .accessibilityIdentifier("douyin.messages.chat.native")
         .onChange(of: bottomInset, initial: true) { _, v in
             #if DEBUG
             DYLiveModel.log("DDNATIVECHAT inset bottom=\(Int(v)) top=\(Int(topInset))")
             #endif
         }
+    }
+
+    private func follow(_ proxy: ScrollViewProxy) {
+        following = true
+        proxy.scrollTo("bottom", anchor: .bottom)
+    }
+
+    /// 离最底下还差多少
+    private static func gap(_ g: ScrollGeometry) -> CGFloat {
+        // containerSize 已经扣掉上下留白，这里只补上边的
+        g.contentSize.height - g.containerSize.height - g.contentInsets.top - g.contentOffset.y
     }
 
     /// 相邻两条隔 5 分钟以上才插时间

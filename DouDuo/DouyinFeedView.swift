@@ -1641,8 +1641,11 @@ final class DYPreloader {
         guard !disabled, items.indices.contains(index) else { return }
         // 同一条视频上的重复调用什么也不做：分页器每次重算几何都会调到，
         // 以前每帧都重建窗口数组、Set 和播放器字典。
-        if let last, last.index == index, last.items.count == items.count,
-           last.localOnly == localOnly, last.items[index].id == items[index].id { return }
+        // 后面几条也要比：重排（换方向 / 改筛选）可能条数没变、内容换了，只比条数会漏掉新的下一条
+        if let last, last.index == index, last.items.count == items.count, last.localOnly == localOnly {
+            let watched = index...min(items.count - 1, index + Self.maxPlayers)
+            if watched.allSatisfy({ last.items[$0].id == items[$0].id }) { return }
+        }
         let th = ProcessInfo.processInfo.thermalState
         var ahead = th == .critical ? 1 : (th == .serious ? min(2, Self.ahead) : Self.ahead)
         if let until = penaltyUntil, until > Date() { ahead = min(ahead, 2) }
@@ -1983,6 +1986,7 @@ final class DYFeedModel: ObservableObject {
         pool = upcoming + pool
         fill(max(upcoming.count, 6))
         trimPool()
+        resetTopUp()
     }
 
     /// 启动时把本地已缓存、没看过、又不在列表里的放到候选池最前（秒开）
@@ -2000,8 +2004,22 @@ final class DYFeedModel: ObservableObject {
         }
     }
 
-    func loadMore(_ bridge: DouyinBridge) async {
-        guard !offlinePlayback else { return }
+    /// 只放竖屏时约四五条才有一条能用，补得慢：多备一些，快划才不断货
+    var upcomingTarget: Int { portraitOnlyActive ? 20 : 10 }
+    /// 后台补货的刹车：连着没收获就越等越久（10、20、40、60 秒），有收获立刻恢复
+    private var emptyTopUps = 0
+    private(set) var nextTopUp = Date.distantPast
+    func noteTopUp(added: Int, now: Date = Date()) {
+        emptyTopUps = added > 0 ? 0 : emptyTopUps + 1
+        nextTopUp = added > 0 ? now : now.addingTimeInterval(min(60, 10 * pow(2, Double(min(emptyTopUps, 4) - 1))))
+    }
+
+    private func resetTopUp() { emptyTopUps = 0; nextTopUp = .distantPast }
+
+    /// background = 停在一条上时的后台补货：每次最多翻 3 页（刷新要等它结束，不能占太久），凑不到也不弹提示
+    @discardableResult
+    func loadMore(_ bridge: DouyinBridge, background: Bool = false) async -> Int {
+        guard !offlinePlayback else { return 0 }
         #if DEBUG
         if ProcessInfo.processInfo.environment["DOUDUO_HASHTAG_FIXTURE"] == "1" {
             if ProcessInfo.processInfo.environment["DOUDUO_TEST_RECONNECT_AFTER"] != nil {
@@ -2009,10 +2027,10 @@ final class DYFeedModel: ObservableObject {
                 items += allowedRecommendations(Self.hashtagFixtures).filter { !seen.contains($0.id) }
             }
             error = items.isEmpty ? "暂时没有符合屏蔽关键词条件的推荐" : nil
-            return
+            return 0
         }
         #endif
-        guard !loading, hasMore || items.isEmpty || !pool.isEmpty else { return }
+        guard !loading, hasMore || items.isEmpty || !pool.isEmpty else { return 0 }
         loading = true
         defer { loading = false }
         let epoch = offlineEpoch
@@ -2025,10 +2043,10 @@ final class DYFeedModel: ObservableObject {
         do {
             var pages = 0
             // 推荐接口竖屏只占一小部分：只放竖屏时多翻几页
-            let pageLimit = portraitOnlyActive ? 16 : 8
+            let pageLimit = background ? 3 : portraitOnlyActive ? 16 : 8
             while added < enough && pages < pageLimit && (hasMore || items.isEmpty) {
                 let r = try await bridge.fetchFeed()
-                guard !Task.isCancelled, !offlinePlayback, epoch == offlineEpoch else { return }
+                guard !Task.isCancelled, !offlinePlayback, epoch == offlineEpoch else { return added }
                 pages += 1
                 let seen = Set(items.map(\.id)).union(pool.map(\.id))
                 let fresh = unseen(allowedRecommendations(r.items)).filter { a in !seen.contains(a.id) && (a.play != nil || !a.images.isEmpty || a.live != nil) }
@@ -2042,7 +2060,7 @@ final class DYFeedModel: ObservableObject {
                 added += fill(want - added)
             }
             trimPool()
-            if added == 0, portraitOnlyActive, !items.isEmpty { onPortraitShortage?() }
+            if added == 0, !background, portraitOnlyActive, !items.isEmpty { onPortraitShortage?() }
             DYLiveModel.log("DDMIX added=\(added) pool=\(pool.count) landscapeOnly=\(landscapeOnlyActive) wide=\(screenWide) recent=\(items.suffix(20).filter(Self.isPortrait).count)/\(min(20, items.count))")
             error = (items.isEmpty && added == 0) ? (DYHashtagFilter(rawValue: defaults.string(forKey: DYHashtagFilter.storageKey) ?? "").tags.isEmpty
                 ? (portraitOnlyActive ? "暂时没刷到竖屏视频，可稍后重试，或在设置里关掉「竖屏时只放竖屏视频」"
@@ -2051,9 +2069,25 @@ final class DYFeedModel: ObservableObject {
         } catch {
             if !offlinePlayback, epoch == offlineEpoch, items.isEmpty { self.error = error.localizedDescription }
         }
+        return added
     }
 
-    func reset() { items = []; hasMore = true; error = nil; pool = [] }
+    /// 点了「不感兴趣」：后面排好的和候选池里同一作者的也拿掉。返回拿掉的 id
+    func dropUpcoming(sameAuthorAs item: DYAweme, after index: Int) -> [String] {
+        func same(_ a: DYAweme) -> Bool {
+            if let x = item.author.secUid, !x.isEmpty, x == a.author.secUid { return true }
+            if let x = item.author.uid, !x.isEmpty, x != "0", x == a.author.uid { return true }
+            return false
+        }
+        let queued = items.indices.contains(index + 1) ? items[(index + 1)...].filter(same) : []
+        let gone = Set(queued.map(\.id)).union(pool.filter(same).map(\.id))
+        guard !gone.isEmpty else { return [] }
+        items = items.enumerated().filter { $0.offset <= index || !gone.contains($0.element.id) }.map(\.element)
+        pool.removeAll { gone.contains($0.id) }
+        return Array(gone)
+    }
+
+    func reset() { items = []; hasMore = true; error = nil; pool = []; resetTopUp() }
 }
 
 private struct DYFeedHostFrameKey: PreferenceKey {

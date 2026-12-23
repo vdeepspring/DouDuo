@@ -24,7 +24,7 @@ assert LIFE.count("DYOfflineDownloads.shared.$reachabilityTick") == 1
 assert FEED.count(".modifier(DYFeedLifecycle(") == 1
 assert "func reloadIfStalled()" in FEED
 assert "DDPAGE wait-timeout" in FEED
-assert "guard !offlinePlayback else { return }" in FEED  # 有离线视频时仍不打网络
+assert "guard !offlinePlayback else { return 0 }" in FEED  # 有离线视频时仍不打网络
 
 assert "DYOfflineDownloads.shared.recheck()" in APP
 assert "func recheck()" in OFF

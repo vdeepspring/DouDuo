@@ -890,6 +890,19 @@ extension DouyinBridge {
         self.id = id; self.time = time; self.owner = owner
     }
 
+    /// 播完过一遍、还没划走的。单条循环时进度每遍归零，划走那一刻的进度看不出「看完过」
+    private static var finished: [String] = []
+    static func finish(_ id: String) {
+        guard !finished.contains(id) else { return }
+        finished = finished.suffix(19) + [id]
+    }
+    /// 划走时取一次：取走就清掉，下次再划到重新算
+    static func takeFinished(_ id: String) -> Bool {
+        guard let i = finished.firstIndex(of: id) else { return false }
+        finished.remove(at: i)
+        return true
+    }
+
     /// whilePlaying = 当前页还在前台就被拆掉（视图重建）；滑走只清空，不算可接手
     static func release(_ owner: UUID, whilePlaying: Bool) {
         guard self.owner == owner else { return }

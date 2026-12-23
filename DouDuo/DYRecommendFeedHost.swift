@@ -122,6 +122,9 @@ extension DYRecommendFeedHost {
     /// 不感兴趣：立刻从列表拿掉并切到下一条，后台告诉抖音（失败只提示，不把视频塞回来）
     func dislike(_ id: String) {
         guard let i = feed.items.firstIndex(where: { $0.id == id }) else { return }
+        // 同一作者排在后面的也不要了；缓存一起清，免得下次启动又从本地缓存冒出来
+        let dropped = feed.dropUpcoming(sameAuthorAs: feed.items[i], after: i)
+        if !dropped.isEmpty { DYLiveModel.log("DDDISLIKE drop same author n=\(dropped.count)") }
         let next = i + 1 < feed.items.count ? feed.items[i + 1].id : (i > 0 ? feed.items[i - 1].id : nil)
         scrollEndTask?.cancel(); userScrolling = false
         showComments = false
@@ -131,7 +134,7 @@ extension DYRecommendFeedHost {
         saveSession()
         showToast("将减少此类推荐")
         Task {
-            await DYVideoCache.shared.markWatched(id)
+            for gone in [id] + dropped { await DYVideoCache.shared.markWatched(gone) }
             do {
                 switch try await bridge.dislike(id) {
                 case .ok: break
@@ -391,8 +394,8 @@ extension DYRecommendFeedHost {
             await DYVideoCache.shared.markWatched(curID)
             await DYVideoCache.shared.focus(current: currentItem, ahead: ahead)
         }
-        // 后面不足「缓存条数」就继续拉推荐（至少保证 6 条，节流 4 秒一次）
-        let want = max(6, min(DYVideoCache.limit, 60))
+        // 后面不够就继续拉推荐（节流 4 秒一次）；没补满的由 topUp 接着补
+        let want = feed.upcomingTarget
         // 正在拉的时候不重复发起，也不占用节流窗口（否则这一批拉完后要白等 4 秒才接着拉）
         // 后面只剩 3 条以内时节流缩到 1.5 秒：「不再推荐看过的」会筛掉近一半新推的，快划时 4 秒节流跟不上，
         // 新条到了才开始预热，划到时只缓冲了 1 秒多
@@ -404,7 +407,6 @@ extension DYRecommendFeedHost {
                 if !feed.offlinePlayback, let j = currentIndex {
                     preloader.update(feed.items, current: j)
                     await DYVideoCache.shared.focus(current: feed.items[j], ahead: Array(feed.items.dropFirst(j + 1)))
-                    if feed.items.count - j - 1 < want { focusCurrent() }
                 }
             }
         }
@@ -425,6 +427,25 @@ extension DYRecommendFeedHost {
             if currentID == nil { currentID = feed.items.first?.id; scrollID = currentID }
             focusCurrent()
             DYLiveModel.log("DDREFILL done n=\(feed.items.count)")
+        }
+    }
+
+    /// 停在一条上不划时，把后面补满：以前补一次就停在 6 条左右，快划时跟不上。
+    /// 由 2 秒定时器触发；没收获就逐次拉长间隔，不会一直请求。后面快没了的情况归 refillIfStuck。
+    func topUp() {
+        guard initialized, !refreshing, !feed.offlinePlayback, !feed.loading, tab == .recommend,
+              DDPlayback.shared.appIsActive, !DDPlayback.shared.coverHold, let i = currentIndex else { return }
+        let left = feed.items.count - i - 1
+        guard left >= 2, left < feed.upcomingTarget,
+              Date() >= feed.nextTopUp, Date().timeIntervalSince(lastFeedPull) > 2 else { return }
+        lastFeedPull = Date()
+        Task {
+            let added = await feed.loadMore(bridge, background: true)
+            feed.noteTopUp(added: added)
+            DYLiveModel.log("DDTOPUP left=\(left) added=\(added) target=\(feed.upcomingTarget)")
+            // 播放器预热由 feedGrew 接上，这里只补整条缓存
+            guard added > 0, !feed.offlinePlayback, let j = currentIndex else { return }
+            await DYVideoCache.shared.focus(current: feed.items[j], ahead: Array(feed.items.dropFirst(j + 1)))
         }
     }
 
@@ -600,12 +621,14 @@ extension DYRecommendFeedHost {
         guard !feed.offlinePlayback, let new, let item = feed.items.first(where: { $0.id == new }), item.live == nil else { return }
         // 只要划到就算看过：之后推荐再推这条直接跳过
         DYSeenHistory.shared.mark(new)
-        var seen = false
-        if let old, let prev = feed.items.first(where: { $0.id == old }), prev.duration > 0,
+        // 播完过一遍就算看完；没播完的看划走时的进度
+        var seen = old.map(DDNowPlaying.takeFinished) ?? false
+        if !seen, let old, let prev = feed.items.first(where: { $0.id == old }), prev.duration > 0,
            DDNowPlaying.id == old { seen = DDNowPlaying.time / prev.duration >= 0.95 }
         Task {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             guard !feed.offlinePlayback, currentID == new else { return }
+            DYLiveModel.log("DDWATCHED pre=\(old?.suffix(6) ?? "-") seen=\(seen)")
             await bridge.reportWatch(item, preID: old, preSeen: seen)
         }
     }

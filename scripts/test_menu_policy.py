@@ -144,7 +144,7 @@ class MenuPolicyTests(unittest.TestCase):
 
     def test_execute_extracted_swift_model(self):
         # Compile production properties + policy/fill/pick/remix/trim, excluding all network code.
-        model = FEED[FEED.index("final class DYFeedModel:"):FEED.index("    func loadMore(_ bridge:")]
+        model = FEED[FEED.index("final class DYFeedModel:"):FEED.index("    /// background = 停在一条上时的后台补货")]
         model += "}\n"
         adapters = r'''
 import Foundation

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/brand/app-icon.png" width="128" alt="抖多多图标">
+</p>
+
 <h1 align="center">抖多多</h1>
 
 <p align="center">为折叠屏 iPhone Duo 重做界面的第三方抖音客户端。开源免费，非官方。</p>

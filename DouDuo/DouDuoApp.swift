@@ -363,6 +363,7 @@ struct LocalVideoPlaybackView: View {
                                 onSavePosition: { _ in }, onClose: {}, fillWidth: fillWidth,
                                 onFillWidthChange: { fillWidth = $0 },
                                 videoAspect: Double(ProcessInfo.processInfo.environment["DOUDUO_LOCALASPECT"] ?? "") ?? 0)
+                .ignoresSafeArea()   // 跟推荐页一样铺满整屏，位置和留边才对得上
         }
     }
 }

@@ -561,6 +561,8 @@ struct PlayerPage: View {
     @State private var avRetried = false
     /// 首帧看门狗：接管起播后 800ms 没拿到像素帧（解码器解不动）→ 同一条换 VLC 软解，一条只降级一次
     @State private var ffWatch = DDFirstFrameWatch()
+    /// 环境光：留边跟着画面变色
+    @State private var ambient = DYAmbientEngine()
     @State private var ffFellBack = false
     /// 画面卡住（只有声音）已经重建过一次
     @State private var ffRebuilt = false
@@ -591,9 +593,9 @@ struct PlayerPage: View {
     /// 评论打开且外屏要把横屏视频移到评论上方：四种界面都一样
     private var showsVideoAboveComments: Bool { isActive && commentVideoFrame != nil }
 
-    /// 单列侧栏的软边：画面没被放大、没给评论让位时才画
-    private var softEdges: Bool {
-        !fillsVideoPlane && videoScale == 1 && !showsVideoAboveComments && !restrictsPlaybackToPane
+    /// 画面没被放大、没给评论让位、不是看完整画面时才画环境光
+    private var showsAmbient: Bool {
+        videoAspect > 0 && videoScale == 1 && !showsVideoAboveComments && !restrictsPlaybackToPane && !fullPicture
     }
     /// 用户自己暂停了才显示进度条；缓冲、切后台不算。看完整画面时一直显示
     private var showsProgress: Bool { isActive && (seeking || fullPicture || userPaused && !cleanScreen) }
@@ -661,8 +663,6 @@ struct PlayerPage: View {
             // 黑边填充：封面模糊铺底，只处理一次封面、不取帧（VLC 兜底时也能用）
             // 不等当前条：相邻条挂上就画好（预热池已提前算好），划过来即有填充
             DYCoverBackdrop(url: posterURL)
-                // 单列侧栏：模糊底跟画面对齐、两侧镜像接上去，接缝颜色连续
-                .overlay { if softEdges { DYSideColumnBackdrop(url: posterURL, videoAspect: videoAspect) } }
                 // 侧栏评论时也铺满上下安全区（左右由外层裁剪），底部不留白边 / 黑边
                 .ignoresSafeArea(edges: restrictsPlaybackToPane ? .vertical : .all)
                 // 看完整画面时两边纯黑，只看画面本身
@@ -725,6 +725,10 @@ struct PlayerPage: View {
                     .offset(x: lift.offset.width, y: lift.offset.height)
                     .animation(commentReduceMotion ? nil : .snappy, value: showsVideoAboveComments)
                 }
+            }
+            if showsAmbient {
+                DYAmbientStage(engine: ambient, item: vlc == nil ? player?.currentItem : nil, cover: posterURL,
+                               videoAspect: videoAspect, fills: fillsVideoPlane, running: isActive && isPlaying)
             }
             // 弹幕只跟随弹幕开关（danmaku 数组在开关关闭时本来就是空），不跟清屏 / 沉浸走：
             // 沉浸只藏菜单和按钮，弹幕照常显示；弹幕层不吃点击（allowsHitTesting(false)），放开不会挡手势和按钮。
@@ -876,6 +880,7 @@ struct PlayerPage: View {
             // 拆页兜底：teardown 走「还给预热池」分支时不 reset，这里把捕获整页的回调也断掉
             seamAudio.onBackgroundEnded = nil
             ffWatch.detach()
+            ambient.detach()
         }
         // 切后台 / 来电 / 下拉控制中心立刻停声（否则退出 App 声音还在响）
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
@@ -1418,6 +1423,7 @@ struct PlayerPage: View {
         teardownPlayerOnly()
         let np = AVPlayer(playerItem: AVPlayerItem(asset: DYMedia.asset(remote)))
         np.automaticallyWaitsToMinimizeStalling = true
+        ambient.attach(np.currentItem, aspect: videoAspect)
         player = np
         attachObservers(np)
         isPlaying = true
@@ -1436,6 +1442,7 @@ struct PlayerPage: View {
         let src = localFull ?? remote
         let np = AVPlayer(playerItem: AVPlayerItem(asset: DYMedia.asset(src)))
         np.automaticallyWaitsToMinimizeStalling = true
+        ambient.attach(np.currentItem, aspect: videoAspect)
         np.isMuted = true
         // 缓冲就绪后停住；接续点前后各留一点已缓冲数据，切换时 seek 是瞬时的
         np.seek(to: CMTime(seconds: max(0, h - 0.4), preferredTimescale: 600),
@@ -1538,6 +1545,7 @@ struct PlayerPage: View {
         imgGen = gen
         attachObservers(p)
         ffWatch.attach(p.currentItem)   // 还停着时挂取帧输出，起播时不动管线
+        ambient.attach(p.currentItem, aspect: videoAspect)
         if let seconds = initialResumePosition { restorePosition(seconds, using: p) }
         if isActive {
             let src = (p.currentItem?.asset as? AVURLAsset)?.url.scheme ?? "-"
@@ -1652,6 +1660,7 @@ struct PlayerPage: View {
         // 低清：拿到一点数据就开播
         let low = AVPlayer(playerItem: AVPlayerItem(asset: DYMedia.asset(f)))
         low.automaticallyWaitsToMinimizeStalling = false
+        ambient.attach(low.currentItem, aspect: videoAspect)
         if resume.seconds > 1 { low.seek(to: resume) }
         player = low
         attachObservers(low)
@@ -2021,6 +2030,7 @@ struct PlayerPage: View {
         }
         attachObservers(p)
         ffWatch.attach(item)
+        ambient.attach(item, aspect: videoAspect)
         let localResume = rebuildResumePosition
         if let localResume {
             restorePosition(localResume, using: p, exact: exact)
@@ -2439,6 +2449,7 @@ struct PlayerPage: View {
 
     private func teardownPlayerOnly() {
         ffWatch.detach()
+        ambient.detach()
         stallGuard?.invalidate(); stallGuard = nil; stallReasonGuard?.invalidate(); stallReasonGuard = nil
         pictureInPicture.invalidate()
         seamAudio.reset()
@@ -2654,6 +2665,7 @@ struct PlayerPage: View {
         if let np = nextPlayer { np.pause(); np.replaceCurrentItem(with: nil); nextPlayer = nil }
         player?.pause()
         ffWatch.detach()   // 还给预热池前摘掉取帧输出，别跟着 item 回池
+        ambient.detach()
         layerReady = false
         // 还没轮到播就被回收的相邻页：播放器还给预热池接着缓冲，下次滑过来直接用
         if let p = player, returnable, returnPlayer?(p) == true {

@@ -15,7 +15,8 @@ def check(ok, msg):
 
 check("ImageCache.shared.loadThumb(url, maxPixel: 96)" in f and "NSCache<NSURL, DYCoverArt>" in f, "封面只取小图、处理一次并缓存")
 check("CADisplayLink" not in f and "Timer(" not in f and "copyPixelBuffer" not in f, "不跑定时器、不取帧")
-for gone in ("DYVideoAmbient.swift", "DYLiveAmbient.swift", "DYDeskLight.swift"):
+# 视频的环境光已按省电做法重写（底线见 test_video_ambient.py），直播和桌面光不要回来
+for gone in ("DYLiveAmbient.swift", "DYDeskLight.swift"):
     check(not (R / gone).exists(), f"逐帧环境光已删：{gone}")
 allsrc = "".join(p.read_text() for p in R.glob("*.swift"))
 for gone in ("DYAmbientBackdrop(", "DYLiveAmbientBackdrop(", "DYVideoAmbient.", ".dyDeskLight("):

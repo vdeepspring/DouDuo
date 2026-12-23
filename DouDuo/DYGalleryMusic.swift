@@ -61,6 +61,7 @@ final class DYGalleryAudio: ObservableObject {
     func togglePause() {
         guard player != nil else { return }
         userPaused.toggle()
+        DYLiveModel.log("DDGALLERY 单击 paused=\(userPaused)")
         apply()
     }
 
@@ -154,6 +155,66 @@ private struct DYGalleryCommentLight: View {
             guard !Task.isCancelled else { return }
             engine.setCover(art?.bright)
             aspect = image.size.width / image.size.height
+        }
+    }
+}
+
+/// 图集上的点按，和左右翻图同时识别。系统点按允许手指挪几十点仍算「点」，短促地翻一下会同时触发，
+/// 所以挪动超过翻页的起滑距离就作废；翻页还没停稳时按下（为了按停）也不算。
+struct DYStillTap: UIGestureRecognizerRepresentable {
+    let taps: Int
+    let action: () -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+    func makeUIGestureRecognizer(context: Context) -> Recognizer {
+        let tap = Recognizer()
+        tap.numberOfTapsRequired = taps
+        tap.cancelsTouchesInView = false
+        tap.delegate = context.coordinator
+        return tap
+    }
+    func updateUIGestureRecognizer(_ tap: Recognizer, context: Context) { tap.numberOfTapsRequired = taps }
+    func handleUIGestureRecognizerAction(_ tap: Recognizer, context: Context) {
+        if tap.state == .ended { action() }
+    }
+
+    final class Recognizer: UITapGestureRecognizer {
+        static let slop: CGFloat = 8
+        private var start: CGPoint?
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            start = touches.first?.location(in: nil)
+            super.touchesBegan(touches, with: event)
+        }
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+            if moved(touches) { state = .failed } else { super.touchesMoved(touches, with: event) }
+        }
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+            // 极快的一划可能没有 moved，只在抬手时位置变了
+            if moved(touches) { state = .failed } else { super.touchesEnded(touches, with: event) }
+        }
+        private func moved(_ touches: Set<UITouch>) -> Bool {
+            guard let start, let p = touches.first?.location(in: nil) else { return false }
+            return hypot(p.x - start.x, p.y - start.y) > Self.slop
+        }
+        override func reset() { super.reset(); start = nil }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            !(other is Recognizer)
+        }
+        /// 单击要等双击落空
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
+            guard let g = g as? Recognizer, let other = other as? Recognizer else { return false }
+            return g.numberOfTapsRequired < other.numberOfTapsRequired
+        }
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            var view = touch.view
+            while let v = view {
+                if let scroll = v as? UIScrollView, scroll.isDragging || scroll.isDecelerating { return false }
+                view = v.superview
+            }
+            return true
         }
     }
 }
@@ -259,13 +320,10 @@ struct DYImageGallery: View {
                     .allowsHitTesting(false)
             }
         }
-        // simultaneous：不抢 TabView 左右翻图的滑动；双击点赞优先，单击暂停/继续音乐
-        .simultaneousGesture(TapGesture(count: 2).exclusively(before: TapGesture(count: 1)).onEnded { value in
-            switch value {
-            case .first: onDoubleTap?()
-            case .second: audio.togglePause()
-            }
-        })
+        // 双击点赞优先，单击暂停/继续音乐。手指一滑动就不算点，不会一边翻图一边暂停
+        .gesture(DYStillTap(taps: 2) { onDoubleTap?() })
+        .gesture(DYStillTap(taps: 1) { audio.togglePause() })
+        .onChange(of: page) { _, p in DYLiveModel.log("DDGALLERY 翻到 \(p + 1)/\(images.count)") }
         .accessibilityIdentifier("douyin.gallery")
         .onAppear {
             let uncovered = DDPlayback.shared.isUncovered(level: coverLevel)

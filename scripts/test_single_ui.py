@@ -28,7 +28,7 @@ check("view.selectedSegmentTintColor = .black" in col, "频道选中是压暗的
 check("|| commentRailSettle }" in feed, "评论打开时整列收起")
 
 check(".glassEffect(.clear.interactive(), in: .capsule)" in col and ".background(.black.opacity(" not in col and ".shadow: shade" in col and chrome.count("DYSideColumnGlass()") == 1, "按钮列是高透玻璃，下面不垫黑，靠图标和字的淡阴影看清")
-check(feed.count("DYSideColumn.railBottom(") == 2 and feed.count("bottomInset: insets.bottom))\n") == 2 and "tabsBesideClock(width: feedHost.width) ? 26" in feed, "内屏竖拿：按钮列在标签栏上面，频道跟时间同一行")
+check(feed.count("DYSideColumn.railBottom(") == 2 and feed.count("bottomInset: insets.bottom)") == 2 and "tabsBesideClock(width: feedHost.width) ? 26" in feed, "内屏竖拿：按钮列在标签栏上面，频道跟时间同一行")
 check('DYSideColumn.icon("heart", "heart", on: liked)' in feed and 'DYSideColumn.icon("star", "star", on: collected)' in feed, "图标描边，点过才实心")
 check("hingeClosed && feedHost.height > feedHost.width ? DYSideColumn.width : 0" in feed, "顶部频道按画面宽度居中")
 

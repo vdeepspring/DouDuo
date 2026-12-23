@@ -20,6 +20,36 @@ final class DYSideColumn {
     var narrow = false
     /// 内屏竖拿：竖视频默认铺满，双指捏拢看完整画面（同时收起界面），不写进「铺满」偏好
     static var fillsByDefault: Bool { shared.barAtBottom && !shared.closed && !shared.narrow }
+    /// 系统竖栏里状态栏下面能放按钮的起点（离窗口顶）；没有竖栏时为 0。由根视图写入
+    private(set) var barTop: CGFloat = 0
+    func setBarTop(_ top: CGFloat) {
+        var top = top
+        #if DEBUG
+        // 模拟器显示不出静音图标：手动加长状态栏
+        if top > 0, let extra = ProcessInfo.processInfo.environment["DOUDUO_BAR_EXTRA"].flatMap(Double.init) { top += extra }
+        #endif
+        guard abs(top - barTop) > 0.5 else { return }
+        DYLiveModel.log("DDCOLUMN barTop=\(Int(top)) was=\(Int(barTop))")
+        barTop = top
+    }
+
+    /// 系统的 bar 区域在外屏横放时不算摄像头，这里再让开同一列上半截的遮挡区（系统给的框已含留白）
+    nonisolated static func clearTop(bar: CGRect, blocked: [CGRect]) -> CGFloat {
+        blocked.filter { $0.maxX > bar.minX && $0.minX < bar.maxX && $0.midY < bar.midY && $0.maxY > bar.minY }
+            .reduce(max(0, bar.minY)) { max($0, $1.maxY) }
+    }
+
+    /// 单独打开的视频：点赞列上面还有返回键，整组顶部要停在状态栏下面。
+    /// 先保持原来的位置，会碰到状态栏才往下让；让到底边留白还不够，再把点赞列收小。
+    nonisolated static func belowStatus(height h: CGFloat, barTop: CGFloat, above: CGFloat, bottom: CGFloat,
+                                        layout: DYConceptRailLayout) -> (layout: DYConceptRailLayout, bottom: CGFloat) {
+        guard barTop > 0 else { return (layout, bottom) }
+        let floor = min(bottom, DYConceptMetrics.bottom)
+        let room = h - barTop - above
+        let fitted = layout.height <= room - floor ? layout : DYConceptRailLayout.fitting(room - floor, avatar: layout.showsAvatar)
+        return (fitted, max(floor, min(bottom, room - fitted.height)))
+    }
+
     /// 标签栏在底部时，文案和进度条往上让这么多，不被栏压住
     nonisolated static var bottomLift: CGFloat { MainActor.assumeIsolated { shared.barAtBottom ? 32 : 0 } }
     /// 操作结果提示（「链接已复制」等）离屏幕底多远：外屏窄，停在左下角作者和文案上面；
@@ -213,12 +243,80 @@ private struct DYChannelPicker: UIViewRepresentable {
 /// 根视图读一次系统竖栏在哪侧，写给 DYSideColumn
 struct DYSystemEdgeProbe: ViewModifier {
     @Environment(\.toolbarVerticalEdge) private var edge
+    @State private var blocked: [CGRect] = []
     func body(content: Content) -> some View {
         content.onChange(of: edge, initial: true) { _, e in
             DYLiveModel.log("DDCOLUMN systemEdge=\(e.map { "\($0)" } ?? "nil")")
             DYSideColumn.shared.systemEdgeLeft = e == .leading
             DYSideColumn.shared.barAtBottom = e == nil
             DYWindowInsets.shared.refresh()
+        }
+        .background {
+            DYBarTopProbe(edge: edge, blocked: blocked)
+                // 遮挡区比布局晚一拍才报上来，几何变化里读会自动重算
+                .onGeometryChange(for: [CGRect].self) { g in
+                    let o = g.frame(in: .global).origin
+                    return g.reservedRegions(kind: .occlusion, layoutDirectionBehavior: .fixed).filter(\.isActive).map { $0.frame.offsetBy(dx: o.x, dy: o.y) }
+                } action: { blocked = $0 }
+                .ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
+}
+
+/// 系统竖栏里，状态栏（时间、信号、静音等图标）下面从哪开始能放自己的按钮。
+/// 用系统的 bar 布局区域量，图标增减、灵动岛变长时自动更新。放在根视图：视频页会上下滑，在页里量会跟着跳。
+private struct DYBarTopProbe: UIViewRepresentable {
+    let edge: HorizontalEdge?
+    let blocked: [CGRect]
+
+    func makeUIView(context: Context) -> Probe { Probe() }
+    func updateUIView(_ view: Probe, context: Context) { view.pin(edge); view.block(blocked) }
+
+    final class Probe: UIView {
+        private let marker = Marker()
+        private var edge: HorizontalEdge?
+        private var pins: [NSLayoutConstraint] = []
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            marker.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(marker)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+
+        func block(_ rects: [CGRect]) {
+            guard rects != marker.blocked else { return }
+            marker.blocked = rects
+            marker.setNeedsLayout()
+        }
+        func pin(_ edge: HorizontalEdge?) {
+            guard edge != self.edge || pins.isEmpty else { return }
+            self.edge = edge
+            NSLayoutConstraint.deactivate(pins)
+            marker.active = edge != nil
+            let guide = layoutGuide(for: .bar(onEdge: edge == .leading ? NSDirectionalRectEdge.leading : .trailing, extent: DYConceptMetrics.width))
+            pins = [marker.topAnchor.constraint(equalTo: guide.topAnchor), marker.bottomAnchor.constraint(equalTo: guide.bottomAnchor),
+                    marker.leadingAnchor.constraint(equalTo: guide.leadingAnchor), marker.trailingAnchor.constraint(equalTo: guide.trailingAnchor)]
+            NSLayoutConstraint.activate(pins)
+            marker.setNeedsLayout()
+        }
+    }
+
+    final class Marker: UIView {
+        var active = false
+        var blocked: [CGRect] = []
+        override var frame: CGRect { didSet { if frame != oldValue { setNeedsLayout() } } }
+        override var center: CGPoint { didSet { if center != oldValue { setNeedsLayout() } } }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            DispatchQueue.main.async { [weak self] in self?.report() }
+        }
+        private func report() {
+            guard let window else { return }
+            guard active else { return DYSideColumn.shared.setBarTop(0) }
+            let bar = convert(bounds, to: window)
+            DYSideColumn.shared.setBarTop(DYSideColumn.clearTop(bar: bar, blocked: blocked))
         }
     }
 }

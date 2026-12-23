@@ -3495,7 +3495,13 @@ struct DYUpstreamVideoPage: View {
     private func conceptStandaloneRail(_ fg: Color) -> some View {
         GeometryReader { screen in
             let h = screen.size.height
-            let layout = DYConceptRailLayout.forScreen(height: h, avatar: false, items: 3)
+            let base = DYConceptRailLayout.forScreen(height: h, avatar: false, items: 3)
+            let above = CGFloat((onBack == nil ? 0 : 1) + (immersed ? 1 : 0)) * (DDRailMetrics.entryDiameter + theme.media.actionGroupSpacing)
+            let place = DYSideColumn.belowStatus(
+                height: h, barTop: DYSideColumn.shared.barTop, above: above,
+                bottom: DYSideColumn.railBottom(DYConceptMetrics.centeredRailBottom(screenHeight: h, railHeight: base.height, items: 3), bottomInset: insets.bottom),
+                layout: base)
+            let layout = place.layout
             VStack(spacing: theme.media.actionGroupSpacing) {
                 if immersed { DYImmersiveExitButton(tint: fg, hidesWhilePlaying: !fullPicture) { setImmersed(false) }.themeShadow(.mediaLabel) }
                 // 看完整画面时只剩退出键，跟首页一样落到右下角
@@ -3511,10 +3517,11 @@ struct DYUpstreamVideoPage: View {
             .environment(\.dyConceptRailLayout, layout)
             .padding(capsuleOnLeft ? .leading : .trailing,
                      DYConceptMetrics.edge - (DYRailCapsule.columnWidth - DYConceptMetrics.width) / 2)
-            .padding(.bottom, fullPicture ? 34 : DYSideColumn.railBottom(DYConceptMetrics.centeredRailBottom(screenHeight: h, railHeight: layout.height, items: 3), bottomInset: insets.bottom))
+            .padding(.bottom, fullPicture ? 34 : place.bottom)
             .frame(maxWidth: .infinity, maxHeight: .infinity,
                    alignment: capsuleOnLeft ? .bottomLeading : .bottomTrailing)
             .animation(.easeOut(duration: 0.2), value: layout)
+            .animation(.easeOut(duration: 0.2), value: place.bottom)
         }
         // 跟首页 conceptTopRail 一样让开右侧时间 / 电池那一列；要加在忽略安全区之前，加在外面会挪过头
         .modifier(DYStatusColumnAlign(enabled: alignsToStatusColumn, tag: "standalone", onLeft: capsuleOnLeft))
@@ -4891,6 +4898,9 @@ extension DYFeedModel {
         let offlineFixture = ProcessInfo.processInfo.environment["DOUDUO_OFFLINE_FIXTURE_URL"]
         let playable = ProcessInfo.processInfo.environment["DOUDUO_PLAYBACK_FIXTURE"] == "1" || offlineFixture != nil
         let regionFixture = ProcessInfo.processInfo.environment["DOUDUO_REGION_FIXTURE"] == "1"
+        let gallery = ProcessInfo.processInfo.environment["DOUDUO_GALLERY_IMAGE"]
+        let blank = "data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%271%27 height=%271%27/%3E"
+        let images: [String] = gallery.map { photo in (0..<6).map { "\(photo)?p=\($0)" } } ?? (grid ? [blank] : [])
         let video = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("search-playback-fixture.mp4")
         return [("hashtag-cat", "日常 #猫咪 #旅行\n" + String(repeating: "这段简介用于检查展开后的标签点击与换行。", count: 8) + " #摄影"),
@@ -4901,10 +4911,14 @@ extension DYFeedModel {
                     desc: text, width: playable ? (portrait ? 360 : 640) : 1080,
                     height: playable ? (portrait ? 640 : 360) : 1920, duration: playable ? 60 : 0,
                     play: offlineFixture ?? (playable ? video.absoluteString : nil),
-                    cover: nil, images: grid ? ["data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%271%27 height=%271%27/%3E"] : [], author: .init(name: "标签功能测试", avatar: nil, secUid: nil),
+                    cover: nil, images: images, author: .init(name: "标签功能测试", avatar: nil, secUid: nil),
                     stats: .init(digg: 0, comment: 0, collect: 0, share: 0), music: "",
                     userDigged: nil, isCollect: nil, publishedAt: 1,
                     hashtagNames: id == "hashtag-cat" ? ["猫咪", "旅行", "摄影", "美食", "科技", "自然", "城市漫步", "运动"] : nil)
+            // 图集翻页 / 单击暂停测试：几张图（同一个地址重复）加一段音乐
+            if gallery != nil {
+                item.musicURL = ProcessInfo.processInfo.environment["DOUDUO_GALLERY_MUSIC"]
+            }
             if regionFixture {
                 item.publicationCityCode = id == "hashtag-cat" ? "440300" : id == "hashtag-plain" ? "2197820" : nil
                 item.publicationCountry = id == "hashtag-cat" ? "CN" : id == "hashtag-plain" ? "FJ" : nil

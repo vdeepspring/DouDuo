@@ -32,7 +32,7 @@ check("authorPane: (id: authorInPane ? authorFullTarget?.id : nil," in host
       "宽屏（Duo 内屏）右侧作者栏，从右滑入，关注 / ✕ 在栏顶")
 check("onExpand: { authorExpanded = true })" in host and "authorExpanded = false }" in host,
       "侧栏「进入主页」切成整页，关掉时复位")
-check("minColumns: inlineChrome ? 3 : 2)" in extras, "侧栏作品至少 3 列")
+check("count: 3)" in extras and extras.count("LazyVGrid(columns: Self.columns") == 2, "作品网格固定 3 列")
 check(host.count(".dySwipeRightToClose { closeAuthorFull() }") == 2, "侧栏和整页作者页都能任意位置右滑关闭")
 check("publisher(for: DYCurrentVideo.changed)" in host
       and "guard authorInPane, !authorWorkOpen, let shown = authorFullTarget," in host,

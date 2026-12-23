@@ -1172,15 +1172,10 @@ struct DYGrid: View {
     var selection: Binding<Set<String>>? = nil
     /// 搜索用：只有用户手指拖动过、且底部进入可视区才翻页（不在列表刚出来时自动拉下一页）
     var loadOnlyOnUserScroll = false
-    /// 最少列数（内屏右侧作者栏要 3 列）
-    var minColumns = 2
     /// 外层已经是滚动页（「我的」整页一起滚）：只出格子和尾部，不再套一层 ScrollView
     var inline = false
-    /// 列数：同 adaptive(minimum: 140)，但至少两列（内屏右侧 1/3 作者栏只有 200 多 pt，不兜底就成一列）
-    private func cols(_ width: CGFloat) -> [GridItem] {
-        let n = max(minColumns, Int((width + 2) / 142))
-        return Array(repeating: GridItem(.flexible(), spacing: 2), count: n)
-    }
+    /// 作品固定 3 列，外屏、内屏横竖都一样
+    private static let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
     @State private var focusVisible = false
     @State private var userScrolled = false
 
@@ -1223,7 +1218,7 @@ struct DYGrid: View {
 
     /// 放在外层的惰性容器里，尾部快滚到时才 onAppear；加载中换成转圈，拉完再出现，页面没填满会接着拉
     @ViewBuilder private var inlineBody: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 2)], spacing: 2) {
+        LazyVGrid(columns: Self.columns, spacing: 2) {
             ForEach(Array(items.enumerated()), id: \.element.id) { i, a in
                 gridButton(i, a)
             }
@@ -1249,7 +1244,7 @@ struct DYGrid: View {
         GeometryReader { outer in
           ScrollViewReader { proxy in
             ScrollView {
-                LazyVGrid(columns: cols(outer.size.width), spacing: 2) {
+                LazyVGrid(columns: Self.columns, spacing: 2) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { i, a in
                         gridButton(i, a)
                     }
@@ -3360,7 +3355,7 @@ struct DYAuthorScreen: View {
             DYGrid(items: posts, hasMore: hasMore, loading: loading || !postsSettled, error: postErr, onLoadMore: { requestMore() }, onOpen: { i in
                 onWorkPresentationChange?(true)
                 player = DYAuthorPlay(playback: DYListPlayback(items: posts, start: i))
-            }, focusID: recentID, minColumns: inlineChrome ? 3 : 2)
+            }, focusID: recentID)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityIdentifier("douyin.author.works")
         }

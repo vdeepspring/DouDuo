@@ -210,29 +210,6 @@ private struct DYChannelPicker: UIViewRepresentable {
     }
 }
 
-/// 我的页右上角的设置
-struct DYSideColumnSettingsButton: View {
-    var onLeft = false
-    let action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: "gearshape")
-                .font(.headline)
-                .dyMediaTypeLimit()
-                .foregroundStyle(Color.primary)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("设置")
-        .accessibilityIdentifier("douyin.settings")
-        // 内屏竖拿：右上角是时间，按钮放到下面标题那一行
-        .padding(onLeft ? .leading : .trailing, DYSideColumn.shared.barAtBottom ? 8 : DYSideColumn.width)
-        .padding(.top, DYSideColumn.shared.barAtBottom ? 90 : 8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: onLeft ? .topLeading : .topTrailing)
-    }
-}
-
 /// 根视图读一次系统竖栏在哪侧，写给 DYSideColumn
 struct DYSystemEdgeProbe: ViewModifier {
     @Environment(\.toolbarVerticalEdge) private var edge

@@ -2505,13 +2505,14 @@ struct FlowLayout: Layout {
 
 struct DYMineScreen: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.appTheme) private var theme
     @Environment(\.dyMineVisible) private var mineVisible
     let bridge: DouyinBridge
     let onLogin: () -> Void
     let onAuthor: (DYAweme) -> Void
     /// 嵌在信息页里（跟信息共用右侧栏）：不画自己的返回键、不做左缘返回
     var embedded = false
+    /// 底部 Tab 里的「我的」：右上角的设置
+    var onSettings: (() -> Void)?
     /// 内存缓存：「我的」被重建（切 Tab / 经典模式底栏切换）时直接用上次的资料和列表，先出画面再后台刷新。
     /// 换账号时清空（accountChanged）。
     @MainActor static var cachedUser: DYUser?
@@ -2546,12 +2547,18 @@ struct DYMineScreen: View {
             content
                 // 左缘右滑返回（和左上「返回」同条件：经典模式下「我的」是底部 Tab，没有上一层）
                 .dyEdgeBack(enabled: !embedded) { dismiss() }
-                .navigationTitle(user?.name ?? "我的")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar(embedded ? .hidden : .automatic, for: .navigationBar)
+                .navigationTitle(embedded ? "我的" : user?.name ?? "我的")
+                // 跟信息页一样：大标题和设置按钮同一行；外屏按钮由系统放进右侧栏
+                .toolbarTitleDisplayMode(embedded ? .inlineLarge : .inline)
                 .toolbar {
                     if !embedded {
                         ToolbarItem(placement: .navigation) { Button("返回", systemImage: "chevron.backward") { dismiss() } }
+                    }
+                    if let onSettings {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("设置", systemImage: "gearshape", action: onSettings)
+                                .accessibilityIdentifier("douyin.settings")
+                        }
                     }
                     // 嵌在信息页（简洁 / 极简）时「账号」在右侧栏，顶栏不放，免得跟返回键挤在一起
                     if !embedded {
@@ -2644,19 +2651,12 @@ struct DYMineScreen: View {
         .padding(.vertical, -8)   // 点按区加高，不撑高这一行
     }
 
+    /// 系统大标题的左边距：页面内容跟「我的」标题左边对齐，跟信息页一致
+    private static let titleInset: CGFloat = 20
+
     private var content: some View {
         VStack(spacing: 0) {
-            if embedded {
-                // 跟信息页「消息」标题同字号、同高度、同位置
-                HStack {
-                    Text("我的").font(.title.weight(.bold)).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 16)
-                .frame(height: theme.messages.headerHeight)
-                .accessibilityIdentifier("douyin.mine.title")
-            }
-            header.padding(.horizontal, 16).padding(.bottom, 12)
+            header.padding(.horizontal, Self.titleInset).padding(.bottom, 12)
             if user != nil {
                 Button { showUpload = true } label: {
                     Label("发布作品", systemImage: "plus.circle.fill")
@@ -2665,14 +2665,14 @@ struct DYMineScreen: View {
                 }
                 .buttonStyle(.bordered)
                 .tint(.pink)
-                .padding(.horizontal, 16).padding(.bottom, 8)
+                .padding(.horizontal, Self.titleInset).padding(.bottom, 8)
                 .accessibilityIdentifier("douyin.mine.upload")
             }
 
             // 放不下（窄栏、系统字调大）就横向滑，不挤出左右边距
             ViewThatFits(in: .horizontal) {
-                kindTabs.padding(.horizontal, 16)
-                ScrollView(.horizontal, showsIndicators: false) { kindTabs.padding(.horizontal, 16) }
+                kindTabs.padding(.horizontal, Self.titleInset)
+                ScrollView(.horizontal, showsIndicators: false) { kindTabs.padding(.horizontal, Self.titleInset) }
             }
             .padding(.bottom, 8)
 
@@ -2689,7 +2689,7 @@ struct DYMineScreen: View {
                             .accessibilityIdentifier("douyin.mine.collect.\(c.rawValue)")
                         }
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, Self.titleInset)
                 }
                 .padding(.bottom, 8)
             }
@@ -2719,7 +2719,7 @@ struct DYMineScreen: View {
                             .accessibilityIdentifier("douyin.mine.history.clear")
                     }
                 }
-                .padding(.horizontal, 16).padding(.bottom, 8)
+                .padding(.horizontal, Self.titleInset).padding(.bottom, 8)
             }
 
             if kind == .collect && collectSub != .video {

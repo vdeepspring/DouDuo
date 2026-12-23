@@ -2304,10 +2304,10 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                 DYMineScreen(bridge: bridge,
                              onLogin: { reloadAfterLogin() },
                              onAuthor: { a in showMessages = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { openAuthorPage(a.author) } },
-                             embedded: true)
+                             embedded: true,
+                             onSettings: { showSettings = true })
                     .environment(\.dyMineVisible, showMessages && messagesStartOnMine)
                     .tint(nil)
-                    .overlay { DYSideColumnSettingsButton(onLeft: capsuleOnLeft) { showSettings = true }.ignoresSafeArea() }
             } label: { columnLabel("我的", "dy.person", .mine) }
         }
         // 选中图标用黑 / 白，不用系统蓝；页面内容里再还原

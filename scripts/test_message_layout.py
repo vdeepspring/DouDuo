@@ -38,4 +38,5 @@ check("DDAppearance.key" not in every and "douyin_appearance_v1" not in every, "
 feed = (R / "DouyinFeedView.swift").read_text()
 check("private var hidesSystemBar: Bool {\n        guard !showMessages else { return false }" in feed, "首页的隐藏规则不影响信息 / 我的：内屏打开再合上标签栏还在")
 check(".onChange(of: singleColumn) { _, single in if single { refoldChat() } }" in screen and "navigation.isChat && !refoldingChat ? .detail : .sidebar" in screen, "内屏开着聊天合上，外屏有返回键也能右滑返回")
+check("autoLoginShown" not in every and 'Button("去登录") { showLogin = true }' in every, "未登录进「我的」不自动弹登录，点「去登录」才弹")
 sys.exit(1 if fails else 0)

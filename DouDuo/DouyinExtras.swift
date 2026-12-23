@@ -2527,7 +2527,7 @@ struct DYMineScreen: View {
     @State private var manageMsg: String?
     @State private var confirmClearHistory = false
     @State private var clearingHistory = false
-    /// App 内登录页（DYAppLoginScreen）；检测到未登录时进「我的」先弹它
+    /// App 内登录页（DYAppLoginScreen）：只在点「去登录」或添加账号时打开，不自动弹
     @State private var showLogin = false
     @State private var showAccounts = false
     /// 发布作品：开抖音创作者中心的上传页（DYUploadScreen），关掉后刷新作品列表
@@ -2540,13 +2540,6 @@ struct DYMineScreen: View {
     @State private var moveTarget: [String]?
     /// 「收藏」下的分类（网页版同款：收藏夹 / 视频 / 音乐 / 合集 / 短剧）
     @State private var collectSub: DYCollectSub = .video
-    /// 这次打开期间已经自动弹过登录：放在静态里——简洁 / 极简模式在信息 ⇄ 我的之间切换会重建「我的」，
-    /// @State 会被重置，导致每切回来一次就再弹一次登录
-    private static var autoLoginShownAt: Date?
-    private var autoLoginShown: Bool {
-        get { Self.autoLoginShownAt.map { Date().timeIntervalSince($0) < 120 } ?? false }
-        nonmutating set { Self.autoLoginShownAt = newValue ? Date() : nil }
-    }
 
     var body: some View {
         NavigationStack {
@@ -2770,25 +2763,7 @@ struct DYMineScreen: View {
             }
             #endif
             DYLiveModel.log("DDMINE appear cachedUser=\(user != nil) lists=\(models.count)")
-            // 未登录：进「我的」先弹登录。看共享 cookie 有没有 sessionid，不等资料接口——
-            // 真机上签名页没加载好时接口报的是「页面还没加载好 / 被拦截」，不是「未登录」，以前因此不弹
-            #if DEBUG
-            let selfFixture = ProcessInfo.processInfo.environment["DOUDUO_SELF_FIXTURE"] == "1"
-            #else
-            let selfFixture = false
-            #endif
-            if !selfFixture, !autoLoginShown, !(await DYLoginState.hasSession()) {
-                autoLoginShown = true
-                DYLiveModel.log("DDAPPLOGIN auto-show (no sessionid)")
-                showLogin = true
-            }
             await loadSelf()
-            // cookie 还在但会话已失效（抖音侧退出 / 过期）：资料接口说未登录，也弹
-            if user == nil, !autoLoginShown, userErr?.contains("未登录") == true {
-                autoLoginShown = true
-                DYLiveModel.log("DDAPPLOGIN auto-show (profile 未登录)")
-                showLogin = true
-            }
         }
         .sheet(isPresented: $showLogin, onDismiss: {
             // 网页登录组件把登录态写进共享 cookie：签名页重载后再读一次资料

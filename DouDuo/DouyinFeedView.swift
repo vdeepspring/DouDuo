@@ -2225,7 +2225,9 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             if !(tab == .live && (live.clean || live.entered)), !commentChromeHidden, authorFullTarget == nil,
                !DYImmersiveState.shared.on || DYPlaybackVisibility.shared.paused && !DYImmersiveState.shared.fullPicture {
                 DYSideColumnTabs(tab: tab, onTab: { tapChannel($0, switchTab: selectTab) }, onSearch: { openSearch() })
-                    .padding(.top, DYSideColumn.tabsBesideClock(width: feedHost.width) ? 24 : hingeClosed ? 12 : 4)
+                    // 内屏竖拿跟时间中线对齐；横拿和外屏离顶边 12；分屏窄窗排在时间下面，贴近一点
+                    .padding(.top, DYSideColumn.tabsBesideClock(width: feedHost.width) ? 26
+                             : hingeClosed || !DYSideColumn.shared.barAtBottom ? 12 : 4)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .padding(capsuleOnLeft ? .leading : .trailing,
                              hingeClosed && feedHost.height > feedHost.width ? DYSideColumn.width : 0)

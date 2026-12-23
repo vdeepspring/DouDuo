@@ -73,7 +73,7 @@ class LiveClosePlacementTests(unittest.TestCase):
         # 底部一排对齐官方：礼物（打开官网直播间，App 不代发）· 转发 · 更多，底对齐不让按钮随表情面板飘
         self.assertIn('accessibilityIdentifier("live.room.gift")', page)
         self.assertIn('accessibilityIdentifier("live.room.share")', page)
-        self.assertIn("HStack(alignment: .bottom, spacing: 10)", page)
+        self.assertIn("HStack(alignment: .bottom, spacing: 12)", page)
         # 铺满按钮：进房后紧挨关闭键（右上、右下两种位置），预览一处（简洁/极简由右侧胶囊接管），共用 fillButton
         self.assertEqual(page.count("fillButton"), 4)
         self.assertIn("fillButton\n                    closeX(action: model.leaveRoom", page)

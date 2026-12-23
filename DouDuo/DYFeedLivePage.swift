@@ -99,7 +99,7 @@ struct DYFeedLivePage: View {
             if isCurrent, room.isAudioOnly, !ended { DYLiveAudioOnlyCover(room: room) }
             DYInfoScrim(height: immersed ? 0 : 260)
             // 同抖音 App：「点击进入直播间」放在下方居中、紧挨左下信息上面，不挡画面中间
-            VStack(spacing: 14) {
+            VStack(spacing: 16) {
                 Spacer()
                 if !ended {
                     enterButton
@@ -110,12 +110,12 @@ struct DYFeedLivePage: View {
                     HStack(spacing: 8) {
                         if !ended {
                             Text("直播中")
-                                .font(.caption2.weight(.semibold))
+                                .font(.dyBadge)
                                 .foregroundStyle(fg)
-                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .padding(.horizontal, 8).padding(.vertical, 2)
                                 .background(theme.status.danger.color(for: scheme), in: .rect(cornerRadius: 4))
                         }
-                        Text(live.owner).font(.subheadline.weight(.semibold)).foregroundStyle(fg).lineLimit(1)
+                        Text(live.owner).font(.dyMediaName).foregroundStyle(fg).lineLimit(1)
                     }
                     Text(live.title.isEmpty ? "\(live.owner) 正在直播" : live.title)
                         .font(.subheadline).foregroundStyle(fg)
@@ -131,6 +131,7 @@ struct DYFeedLivePage: View {
                 .allowsHitTesting(!immersed)
                 .accessibilityHidden(immersed)
             }
+            .dyMediaTypeLimit()
             .padding(.bottom, max(insets.bottom, 12) + 12)
             .padding(.bottom, DYSideColumn.bottomLift)
             // 侧栏模式由根视图的侧栏放退出键（railEntry），这里只管没有侧栏的界面：
@@ -286,7 +287,7 @@ struct DYFeedLivePage: View {
 
     private var enterButton: some View {
         Button(action: enter) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Image(systemName: "chart.bar.fill")
                 Text(failed ? "直播加载失败，点击进入直播间" : (live.viewers.isEmpty ? "点击进入直播间" : "点击进入直播间 · \(live.viewers)人在看"))
             }

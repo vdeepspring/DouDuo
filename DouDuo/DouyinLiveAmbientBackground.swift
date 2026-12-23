@@ -750,7 +750,7 @@ private struct DYLiveAmbientPreview: View {
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             DouyinLiveAmbientBackground(axis: axis, artwork: artwork)
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text("主播名称").font(.headline)
                 Text("评论在封面上保持可读").font(.subheadline)
             }

@@ -144,7 +144,7 @@ struct DYLiveLandscapeButton: View {
         } label: {
             Image(systemName: isLandscape ? "rectangle.portrait.arrowtriangle.2.inward"
                                           : "rectangle.landscape.rotate")
-                .font(.system(size: 14, weight: .bold))
+                .font(.dyMediaName).dyMediaTypeLimit()
                 .foregroundStyle(tint)
                 .frame(width: 34, height: 34)
                 .background(Circle().fill(.black.opacity(0.28)))

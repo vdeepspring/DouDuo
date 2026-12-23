@@ -2140,9 +2140,8 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     @State private var showMine = false
     /// 顶栏「我的」按钮用的账号头像
     @State private var myUser: DYUser?
-    @State private var authorTarget: DYAweme.Author?
-    /// 视频上左滑打开的作者主页（点头像打开的 authorTarget 仍是半屏弹出）：
-    /// 内屏等宽屏 = 右侧 1/3 栏，视频照播；外屏等窄屏 = 从右侧推入的整页
+    /// 作者主页。点头像 = 内外屏都是从右侧推入的整页；
+    /// 视频上左滑 = 内屏等宽屏开右侧 1/3 栏、视频照播，外屏等窄屏也是整页
     @State private var authorFullTarget: DYAweme.Author?
     /// 当前宽度放得下右侧作者栏
     @State private var authorMeasuredSide = false
@@ -2165,7 +2164,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     /// 先弹页面、动画走完再让视频页退场；弹出时外层视频已经由 pauseAll(.cover) 暂停，不会漏声。
     @State private var messagesCovering = false
     /// 盖在视频上的页面（我的/信息/搜索/作者）打开时，所有视频和直播都停
-    private var overlayOpen: Bool { hashtagFilterPresented || (showSearch && (!searchIsSplit || searchSession?.presentsVideo == true)) || showMine || messagesCovering || authorTarget != nil || authorCovers || (authorWorkOpen && authorFullTarget != nil) }
+    private var overlayOpen: Bool { hashtagFilterPresented || (showSearch && (!searchIsSplit || searchSession?.presentsVideo == true)) || showMine || messagesCovering || authorCovers || (authorWorkOpen && authorFullTarget != nil) }
     /// 设置「胶囊靠左」：概念模式的两根胶囊（按钮列 + 导航胶囊）和直播信息块换到左缘
     private var capsuleOnLeft: Bool { DYSideColumn.followsLeft }
     /// 单列侧栏（自改，见 DYSideColumn）
@@ -2304,7 +2303,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             Tab(value: DYMainTab.mine) {
                 DYMineScreen(bridge: bridge,
                              onLogin: { reloadAfterLogin() },
-                             onAuthor: { a in showMessages = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { authorTarget = a.author } },
+                             onAuthor: { a in showMessages = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { openAuthorPage(a.author) } },
                              embedded: true)
                     .environment(\.dyMineVisible, showMessages && messagesStartOnMine)
                     .tint(nil)
@@ -2343,7 +2342,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     private func debugOpen(_ o: String) {
         switch o {
         case "mine": showMine = true
-        case "author": authorTarget = current?.author
+        case "author": if let a = current?.author { openAuthorPage(a) }
         case "messages": showMessages = true
         case "login": web = DYWebTarget(url: URL(string: "https://www.douyin.com/?recommend=1")!)
         default: break
@@ -2362,7 +2361,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     var body: some View {
         loadedFeed
         .dyTwoFingerSwipe(enabled: twoFingerEnabled) { handleTwoFinger($0) }
-        .dyGestureGuide(eligible: twoFingerEnabled && authorTarget == nil, channels: DYTab.allCases.map(\.title))
+        .dyGestureGuide(eligible: twoFingerEnabled && !authorCovers, channels: DYTab.allCases.map(\.title))
         .modifier(DYSearchPresentation(bridge: bridge, session: $searchSession, isSplit: $searchIsSplit,
                                       onOpen: { showComments = false }))
         .environment(\.dyOpenLiveRoom, { room in
@@ -2377,7 +2376,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                 settleCommentRail()
             }
         }
-        .environment(\.dyOpenCommentAuthor, { a in showComments = false; authorTarget = a })
+        .environment(\.dyOpenCommentAuthor, { a in openAuthorPage(a) })
         .environment(\.dyOpenSettings, { showSettings = true })
         .sheet(isPresented: $showSettings, onDismiss: {
             DDPlayback.shared.endSettingsCover(settingsCoverID)
@@ -2482,11 +2481,11 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
 
     private var horizontalCommentStatus: Bool {
         (bookFoldComments || (duoLandscapeWindow && showComments))
-            && !showSearch && authorTarget == nil && tab != .live && commentItem != nil
+            && !showSearch && !authorCovers && tab != .live && commentItem != nil
     }
     private var hidesCommentStatus: Bool {
         (hingeClosed || stacksLandscapeComments) && showComments && !showSearch
-            && authorTarget == nil && tab != .live && commentItem != nil
+            && !authorCovers && tab != .live && commentItem != nil
     }
     /// 评论打开 → 顶栏、右侧栏、模块圆钮、视频上的按钮全部收起，评论在最顶层
     /// 评论打开或半折常驻 → 菜单和视频上的按钮全部收起，评论在最顶层（与经典 hidesVideoChrome 同口径）
@@ -2537,7 +2536,6 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                            if authorInPane, let a = authorFullTarget {
                                NavigationStack {
                                    DYAuthorScreen(bridge: bridge, author: a,
-                                                  onWeb: { u in closeAuthorFull(); web = DYWebTarget(url: u) },
                                                   onClose: { closeAuthorFull() },
                                                   onWorkPresentationChange: { authorWorkOpen = $0 },
                                                   inlineChrome: true,
@@ -2565,15 +2563,14 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     }
 
     private func handleTwoFinger(_ dir: DYTwoFingerSwipe.Direction) {
-        let act = DYTwoFingerSwipe.action(dir, authorOpen: authorTarget != nil, current: tab, order: DYTab.allCases)
+        let act = DYTwoFingerSwipe.action(dir, authorOpen: authorCovers, current: tab, order: DYTab.allCases)
         DYLiveModel.log("DDTWO dir=\(dir) tab=\(tab) act=\(act) screen=upstream")
         switch act {
         case .openAuthor:
             guard tab != .live, let a = (tab == .recommend ? current?.author : DYTwoFingerCurrentVideo.author) else { return }
-            showComments = false
-            authorTarget = a
+            openAuthorPage(a)
         case .closeAuthor:
-            authorTarget = nil
+            closeAuthorFull()
         case .toggleImmersive:
             guard tab != .live else { return }
             withAnimation(.easeOut(duration: 0.2)) { DYImmersiveState.shared.on.toggle() }
@@ -2581,7 +2578,6 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             guard tab != .live else { return }
             if !showComments, tab == .follow { followCommentItem = DYTwoFingerCurrentVideo.video }
             guard commentItem != nil else { return }
-            authorTarget = nil
             showComments.toggle()
         case .switchTab(let t):
             showComments = false
@@ -2617,7 +2613,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             } else if tab == .follow {
                 DYFollowFeed(bridge: bridge, insets: insets, active: tab == .follow && web == nil && !overlayOpen,
                              sharedPreloader: preloader,
-                             onAuthor: { a in authorTarget = a.author },
+                             onAuthor: { a in openAuthorPage(a.author) },
                              onAuthorFull: { a in openAuthorFull(a.author) },
                              onLogin: { showAppLogin = true },
                              onToast: { showToast($0) }, onComments: { item in
@@ -2630,7 +2626,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             }
             if let t = feed.toast {
                 Text(t).font(.footnote.weight(.medium)).foregroundStyle(.white)
-                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .padding(.horizontal, 16).padding(.vertical, 8)
                     .background(Capsule().fill(.black.opacity(0.62)))
                     // 跟 DYActionHUD 同一位置
                     .padding(.bottom, DYSideColumn.noticeBottom)
@@ -2697,22 +2693,17 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
         .fullScreenCover(isPresented: $showMine, onDismiss: { DDPlayback.shared.releaseCover() }) {
             DYMineScreen(bridge: bridge,
                          onLogin: { reloadAfterLogin() },
-                         onAuthor: { a in authorTarget = a.author })
+                         onAuthor: { a in
+                             showMine = false
+                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { openAuthorPage(a.author) }
+                         })
                 .onAppear { DDPlayback.shared.pauseAll(reason: .cover) }
         }
-        .sheet(item: $authorTarget) { a in
-            NavigationStack {
-                DYAuthorScreen(bridge: bridge, author: a, onWeb: { u in web = DYWebTarget(url: u) })
-            }
-                .presentationDetents([.medium, .large])
-                .presentationBackground(Color.ddBackground)
-        }
-        // 左滑进作者主页：从右侧推入，跟手势方向一致（fullScreenCover 只能从底部弹，所以用覆盖层）
+        // 点头像 / 左滑进作者主页：从右侧推入，跟手势方向一致（fullScreenCover 只能从底部弹，所以用覆盖层）
         .overlay {
             if !authorInPane, let a = authorFullTarget {
                 NavigationStack {
                     DYAuthorScreen(bridge: bridge, author: a,
-                                   onWeb: { u in closeAuthorFull(); web = DYWebTarget(url: u) },
                                    onClose: { closeAuthorFull() })
                 }
                 .background(Color.ddBackground.ignoresSafeArea())
@@ -2749,6 +2740,8 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     }
 
     private func openAuthorFull(_ a: DYAweme.Author) { showComments = false; authorFullTarget = a }
+    /// 点头像：内外屏都直接进整页，不经过右侧作者栏
+    private func openAuthorPage(_ a: DYAweme.Author) { authorExpanded = true; openAuthorFull(a) }
     /// 关左滑打开的作者页：动画交给上面的 .animation(value:)，向右退出
     private func closeAuthorFull() { authorFullTarget = nil; authorExpanded = false }
     /// 只在侧栏里跟随：整页盖着时视频划不动；作者栏里点开了作品时，当前条是作者自己的作品，不跟
@@ -2817,7 +2810,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             if conceptOrientation == DYOrientationLock.landscape.rawValue {
                 Button { DYOrientationLock.set(.auto) } label: {
                     Image(systemName: "lock.rotation")
-                        .font(.system(size: 17, weight: .semibold, design: .rounded))
+                        .font(.headline)
                         .foregroundStyle(theme.media.onMedia.color(for: scheme))
                         .frame(width: DYRailCapsule.width, height: DYRailCapsule.width)
                         .contentShape(Circle())
@@ -2934,14 +2927,14 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                            onDoubleTap: { toggleLike(item.id, force: true) },
                            onComments: { showComments.toggle() },
                            onSearch: { openSearch() },
-                           onAuthor: { authorTarget = item.author },
+                           onAuthor: { openAuthorPage(item.author) },
                            onSavePosition: { resume[item.id] = $0; saveSession() },
                            preloader: preloader,
                            bridge: bridge,
                            onToast: { showToast($0) },
                            onDislike: { dislike(item.id) },
                            onEnded: { playNext(after: item.id) },
-                           // 左滑：打开作者主页（点头像仍是半屏弹出）
+                           // 左滑：打开作者主页（内屏先开右侧作者栏）
                            onNavigateLeft: { openAuthorFull(item.author) })
             .environment(\.dyOfflineVideoPlayback, offlinePlaybackContext(for: item))
             .environment(\.dyPiPChain, DYPiPChain.Hooks(next: { await pipNext(after: $0) }, settle: { pipSettle($0, $1) }))
@@ -3401,7 +3394,7 @@ struct DYUpstreamVideoPage: View {
                     // 直板机横屏时这一行贴左缘，正好压在灵动岛上：相交就整行往屏内让开
                     .modifier(DYIslandSideAvoid())
             }
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 Button(action: { if !boost.blocksTap { onAuthor() } }) {
                     HStack(spacing: 8) {
                         CachedAsyncImage(url: item.author.avatar.flatMap(URL.init(string:))) { img in
@@ -3409,7 +3402,7 @@ struct DYUpstreamVideoPage: View {
                         } placeholder: { theme.media.chromeFill.color(for: scheme) }
                         .frame(width: 30, height: 30)
                         .clipShape(Circle())
-                        Text(item.author.name).font(.subheadline.weight(.semibold)).foregroundStyle(fg).lineLimit(1)
+                        Text(item.author.name).font(.dyMediaName).foregroundStyle(fg).lineLimit(1)
                     }
                 }
                 .buttonStyle(.plain)
@@ -3435,6 +3428,7 @@ struct DYUpstreamVideoPage: View {
             // 不放音乐行：同款音乐的作品列表接口（music/aweme）被风控拦着，点了也去不了
         }
         .themeShadow(.mediaLabel)
+        .dyMediaTypeLimit()
         .onChange(of: isCurrent) { _, current in if !current { captionExpanded = false } }
     }
 
@@ -3451,7 +3445,7 @@ struct DYUpstreamVideoPage: View {
             }
         } label: {
             Text("关注").font(.caption.weight(.semibold)).foregroundStyle(.white)
-                .padding(.horizontal, 10).frame(height: 24)
+                .padding(.horizontal, 12).frame(height: 24)
                 .background(theme.status.danger.color(for: scheme), in: .capsule)
                 .frame(minHeight: 44).contentShape(Rectangle())
         }
@@ -3682,8 +3676,13 @@ enum DYFormat {
         return i >= 3600 ? String(format: "%d:%02d:%02d", i / 3600, i % 3600 / 60, i % 60) : String(format: "%d:%02d", i / 60, i % 60)
     }
     static func count(_ n: Int) -> String {
-        if n >= 100_000_000 { return String(format: "%.1f亿", Double(n) / 1e8) }
-        if n >= 10_000 { return String(format: "%.1fw", Double(n) / 1e4) }
+        // 10.7万、3万、383万、1.2亿：整数不带「.0」，过百万不留小数，按钮列放得下
+        func short(_ v: Double, _ unit: String) -> String {
+            let s = String(format: v >= 100 ? "%.0f" : "%.1f", v)
+            return (s.hasSuffix(".0") ? String(s.dropLast(2)) : s) + unit
+        }
+        if n >= 100_000_000 { return short(Double(n) / 1e8, "亿") }
+        if n >= 10_000 { return short(Double(n) / 1e4, "万") }
         return "\(n)"
     }
     static func time(_ ts: Double) -> String {
@@ -3964,7 +3963,7 @@ struct DYCommentPanel: View {
                                     .frame(maxWidth: .infinity)
                             }
                             ForEach(items) { c in
-                                VStack(alignment: .leading, spacing: 10) {
+                                VStack(alignment: .leading, spacing: 12) {
                                     row(c, parent: nil)
                                     if c.replies > 0 || !(replies[c.id] ?? []).isEmpty { replyBlock(c) }
                                 }
@@ -4058,7 +4057,7 @@ struct DYCommentPanel: View {
 
 
     private var inputBar: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             if showAt { atPanel }
             if let r = replyTo {
                 HStack {
@@ -4072,14 +4071,14 @@ struct DYCommentPanel: View {
                 DYSignWaitHint(bridge: bridge, color: theme.status.danger.color(for: scheme))
                     .accessibilityIdentifier("douyin.comment.sendErr")
             } else if let e = sendErr {
-                Text(e).font(.caption2)
+                Text(e).font(.dyNote)
                     .foregroundStyle(e == Self.signDoneText ? theme.status.success.color(for: scheme) : theme.status.danger.color(for: scheme))
                     .accessibilityIdentifier("douyin.comment.sendErr")
             }
             if imageLoading {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.mini)
-                    Text("处理图片…").font(.caption2).foregroundStyle(.themeTextSecondary)
+                    Text("处理图片…").font(.caption).foregroundStyle(.themeTextSecondary)
                 }
             } else if let img = imageDraft {
                 ZStack(alignment: .topTrailing) {
@@ -4096,7 +4095,7 @@ struct DYCommentPanel: View {
                     .accessibilityLabel("移除图片")
                     .accessibilityIdentifier("douyin.comment.image.remove")
                 }
-                .padding(.top, 6)
+                .padding(.top, 8)
                 .accessibilityIdentifier("douyin.comment.image.preview")
             }
             HStack(spacing: 8) {
@@ -4151,7 +4150,7 @@ struct DYCommentPanel: View {
                 }
                 Button { Task { await send() } } label: {
                     if sending { ProgressView().controlSize(.small) }
-                    else { Image(systemName: "paperplane.fill").font(.body.weight(.semibold)) }
+                    else { Image(systemName: "paperplane.fill").font(.headline) }
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(hasCommentContent ? theme.accent.color(for: scheme) : Color.secondary)
@@ -4162,12 +4161,12 @@ struct DYCommentPanel: View {
                 if emojis.isEmpty {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.mini)
-                        Text("加载表情…").font(.caption2).foregroundStyle(.themeTextSecondary)
+                        Text("加载表情…").font(.caption).foregroundStyle(.themeTextSecondary)
                     }
                     .frame(height: 60)
                 } else {
                     ScrollView {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 8), spacing: 8) {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 8), spacing: 8) {
                             ForEach(emojis) { e in
                                 Button { draft += e.displayName } label: {
                                     CachedAsyncImage(url: e.url.flatMap(URL.init(string:))) { img in
@@ -4185,7 +4184,7 @@ struct DYCommentPanel: View {
                 }
             }
         }
-        .padding(.horizontal, 12).padding(.top, 6)
+        .padding(.horizontal, 12).padding(.top, 8)
         .padding(.bottom, max(18, bottomSafeArea + 4))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("douyin.comments.composer")
@@ -4236,30 +4235,30 @@ struct DYCommentPanel: View {
         // 跟抖音一致：输入框上方一排头像 + 昵称，横滑
         VStack(alignment: .leading, spacing: 4) {
             if atLoading {
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     ProgressView().controlSize(.mini)
-                    Text("加载朋友…").font(.caption2).foregroundStyle(.themeTextSecondary)
+                    Text("加载朋友…").font(.caption).foregroundStyle(.themeTextSecondary)
                 }
                 .padding(.vertical, 8)
             } else if people.isEmpty {
-                Text(atError ?? "没有可 @ 的人").font(.caption2).foregroundStyle(.themeTextSecondary)
+                Text(atError ?? "没有可 @ 的人").font(.caption).foregroundStyle(.themeTextSecondary)
                     .padding(.vertical, 8)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 18) {
+                    HStack(alignment: .top, spacing: 16) {
                         ForEach(people, id: \.id) { u in
                             Button {
                                 draft += "@\(u.name) "
                                 showAt = false
                                 inputFocused = true
                             } label: {
-                                VStack(spacing: 5) {
+                                VStack(spacing: 4) {
                                     CachedAsyncImage(url: u.avatar.flatMap(URL.init(string:))) { img in
                                         img.resizable().scaledToFill()
                                     } placeholder: { Color.primary.opacity(0.08) }
                                     .frame(width: 50, height: 50).clipShape(Circle())
                                     Text(u.name)
-                                        .font(.system(size: 11))
+                                        .font(.dyMeta)
                                         .foregroundStyle(.themeTextPrimary)
                                         .lineLimit(1)
                                         .frame(width: 56)
@@ -4269,9 +4268,9 @@ struct DYCommentPanel: View {
                         }
                     }
                     .padding(.horizontal, 2)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 8)
                 }
-                .frame(height: 92)
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.top, 2)
@@ -4434,7 +4433,7 @@ struct DYCommentPanel: View {
     @ViewBuilder
     private func row(_ c: DYComment, parent: String?) -> some View {
         if let job = pending[c.id] {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 rowBody(c).opacity(job.state == .sending ? 0.6 : 1)
                 pendingStatus(c.id, job)
             }
@@ -4467,7 +4466,7 @@ struct DYCommentPanel: View {
         }
         .font(.caption)
         .buttonStyle(.borderless)
-        .padding(.leading, 42)
+        .padding(.leading, 44)
     }
 
     private func sentRow(_ c: DYComment, parent: String?) -> some View {
@@ -4577,7 +4576,7 @@ struct DYCommentPanel: View {
     }
 
     private func rowBody(_ c: DYComment) -> some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: 12) {
             authorLink(c) {
                 CachedAsyncImage(url: c.avatar.flatMap(URL.init(string:))) { img in img.resizable().scaledToFill() }
                     placeholder: { Color.primary.opacity(0.08) }
@@ -4585,17 +4584,17 @@ struct DYCommentPanel: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 4) {
-                    authorLink(c) { Text(c.name).font(.caption.weight(.semibold)).lineLimit(1) }
+                    authorLink(c) { Text(c.name).font(.dyCommentName).lineLimit(1) }
                     if isVideoAuthor(c) {
-                        Text("作者").font(.system(size: 11, weight: .semibold))
+                        Text("作者").font(.dyBadge)
                             .foregroundStyle(.white)
-                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .padding(.horizontal, 4).padding(.vertical, 1)
                             .background(Capsule().fill(theme.status.danger.color(for: scheme)))
                             .accessibilityIdentifier("douyin.comment.authorBadge")
                     }
                     if let to = replyTargetName(c) {
-                        Image(systemName: "arrowtriangle.right.fill").font(.system(size: 7))
-                        Text(to).font(.caption.weight(.semibold)).lineLimit(1)
+                        Image(systemName: "arrowtriangle.right.fill").font(.caption2).imageScale(.small)
+                        Text(to).font(.dyCommentName).lineLimit(1)
                             .accessibilityIdentifier("douyin.comment.replyto")
                     }
                 }
@@ -4604,7 +4603,7 @@ struct DYCommentPanel: View {
                     DYEmojiStore.shared.rich(translated[c.id] ?? c.text).font(.subheadline).foregroundStyle(.themeTextPrimary)
                         .fixedSize(horizontal: false, vertical: true)
                     if translated[c.id] != nil {
-                        Text("已翻译 · 长按查看原文").font(.caption2).foregroundStyle(.themeTextSecondary)
+                        Text("已翻译 · 长按查看原文").font(.caption).foregroundStyle(.themeTextSecondary)
                             .accessibilityIdentifier("douyin.comment.translated")
                     }
                 }
@@ -4613,7 +4612,7 @@ struct DYCommentPanel: View {
                     Text(DYFormat.time(c.time))
                     if let ip = c.ip, !ip.isEmpty { Text(ip) }
                 }
-                .font(.caption2).foregroundStyle(.themeTextSecondary)
+                .font(.dyMeta).foregroundStyle(.themeTextSecondary)
             }
             Spacer(minLength: 4)
             if !DYPendingSend.isLocal(c.id) { commentDigg(c) }
@@ -4625,8 +4624,8 @@ struct DYCommentPanel: View {
         let n = diggShown[c.id] ?? c.digg
         return Button { Task { await toggleDigg(c) } } label: {
             VStack(spacing: 2) {
-                Image(systemName: on ? "heart.fill" : "heart").font(.caption)
-                Text(DYFormat.count(max(0, n))).font(.caption2)
+                Image(systemName: on ? "heart.fill" : "heart").font(.footnote)
+                Text(DYFormat.count(max(0, n))).font(.dyMeta)
             }
             .foregroundStyle(on ? theme.status.danger.color(for: scheme) : Color.themeTextSecondary)
             .frame(minWidth: 32, minHeight: 36)
@@ -4666,30 +4665,30 @@ struct DYCommentPanel: View {
     @ViewBuilder
     private func replyBlock(_ c: DYComment) -> some View {
         let got = replies[c.id] ?? []
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             ForEach(got) { r in row(r, parent: c.id).id(r.id) }
             if replyErr[c.id] != nil {
                 Button { replyErr[c.id] = nil; Task { await loadReplies(c) } } label: {
-                    Text("回复加载失败，点此重试").font(.caption).foregroundStyle(.themeTextSecondary)
+                    Text("回复加载失败，点此重试").font(.dyNote).foregroundStyle(.themeTextSecondary)
                 }
                 .buttonStyle(.plain)
                 .padding(.top, 12)
             } else if replies[c.id] == nil || (replyMore[c.id] ?? false) {
                 Button { Task { await loadReplies(c) } } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         Rectangle().fill(Color.secondary.opacity(0.5)).frame(width: 18, height: 1)
                         Text(replies[c.id] == nil ? "展开 \(c.replies) 条回复" : "展开更多回复")
                         if replyLoading.contains(c.id) { ProgressView().controlSize(.mini) }
                     }
-                    .font(.caption.weight(.medium)).foregroundStyle(.themeTextSecondary)
+                    .font(.dyCommentName).foregroundStyle(.themeTextSecondary)
+                    // 往上靠自己那条评论，跟下一条拉开（归属看得出来）；点按区往下补，不误点到上一条
+                    .padding(.bottom, 8).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                // 和上方回复拉开距离，避免误点到回复评论
-                .padding(.top, 12)
                 .accessibilityIdentifier("douyin.replies")
             }
         }
-        .padding(.leading, 42)
+        .padding(.leading, 44)
     }
 
     /// insert_ids 回来后：一级评论已在第一条；楼中楼挂在它的 pinned 里，先塞进回复区再高亮
@@ -4814,7 +4813,7 @@ struct DYCommentMedia: View {
     }
 
     private var content: some View {
-        VStack(alignment: .leading, spacing: 6) { media }
+        VStack(alignment: .leading, spacing: 8) { media }
     }
 
     @ViewBuilder
@@ -4826,12 +4825,12 @@ struct DYCommentMedia: View {
                 .accessibilityIdentifier("douyin.comment.sticker")
         }
         if !pics.isEmpty {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 ForEach(Array(pics.prefix(3).enumerated()), id: \.offset) { i, img in
                     thumb(img, maxSide: pics.count == 1 ? 160 : 96)
                         .overlay(alignment: .bottomTrailing) {
                             if i == 2, pics.count > 3 {
-                                Text("+\(pics.count - 3)").font(.caption.weight(.bold)).foregroundStyle(.white)
+                                Text("+\(pics.count - 3)").font(.caption.weight(.semibold)).foregroundStyle(.white)
                                     .padding(4).background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 4))
                                     .padding(4)
                             }
@@ -5176,10 +5175,10 @@ struct DYSignWaitHint: View {
     let color: Color
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { ctx in
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 ProgressView().controlSize(.mini)
                 Text(Self.text(left: bridge.signSecondsLeft(now: ctx.date)))
-                    .font(.caption2).foregroundStyle(color)
+                    .font(.caption).foregroundStyle(color)
                     .monospacedDigit()
             }
         }

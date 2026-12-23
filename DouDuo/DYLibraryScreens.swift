@@ -81,7 +81,7 @@ private struct DYPagerFooter: View {
         Group {
             if let error { Text(error).font(.footnote).foregroundStyle(.secondary).padding() }
             else if loading { ProgressView().padding() }
-            else if empty { Text(emptyText).font(.footnote).foregroundStyle(.secondary).padding(30) }
+            else if empty { Text(emptyText).font(.footnote).foregroundStyle(.secondary).padding(24) }
             else if hasMore { Color.clear.frame(height: 30).onAppear(perform: onMore) }
         }
         .frame(maxWidth: .infinity)
@@ -127,11 +127,11 @@ struct DYCollectsFoldersScreen: View {
 
     private var content: some View {
             List {
-                if let message { Text(message).font(.caption).foregroundStyle(.orange) }
+                if let message { Text(message).font(.dyNote).foregroundStyle(.orange) }
                 if embedded {
                     Button { editing = DYFolderEdit(folder: nil) } label: {
                         Label("创建收藏夹", systemImage: "plus").font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity).padding(.vertical, 6)
+                            .frame(maxWidth: .infinity).padding(.vertical, 8)
                     }
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("douyin.folders.new")
@@ -180,9 +180,9 @@ struct DYCollectsFoldersScreen: View {
             CachedAsyncImage(url: f.cover.flatMap(URL.init(string:))) { $0.resizable().scaledToFill() }
                 placeholder: { Color.primary.opacity(0.08).overlay(Image(systemName: "folder").foregroundStyle(.secondary)) }
                 .frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 8))
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(f.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(f.name).font(.dyListName).lineLimit(1)
                     if f.secret == 1 { Image(systemName: "lock.fill").font(.caption2).foregroundStyle(.secondary) }
                 }
                 Text("\(f.total) 个视频").font(.caption).foregroundStyle(.secondary)
@@ -266,7 +266,7 @@ struct DYCollectsFolderPicker: View {
     var body: some View {
         NavigationStack {
             List {
-                if let error { Text(error).font(.caption).foregroundStyle(.orange) }
+                if let error { Text(error).font(.dyNote).foregroundStyle(.orange) }
                 ForEach(pager.items) { f in
                     Button { Task { await move(f) } } label: {
                         HStack {
@@ -363,7 +363,7 @@ struct DYCollectedMixesScreen: View {
 
     private var content: some View {
             List {
-                if let message { Text(message).font(.caption).foregroundStyle(.orange) }
+                if let message { Text(message).font(.dyNote).foregroundStyle(.orange) }
                 if embedded, !pager.items.isEmpty {
                     HStack {
                         Spacer()
@@ -385,7 +385,7 @@ struct DYCollectedMixesScreen: View {
                             CachedAsyncImage(url: m.cover.flatMap(URL.init(string:))) { $0.resizable().scaledToFill() }
                                 placeholder: { Color.primary.opacity(0.08) }
                                 .frame(width: 56, height: 74).clipShape(RoundedRectangle(cornerRadius: 6))
-                            VStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: 4) {
                                 Text(m.name).font(.subheadline.weight(.semibold)).lineLimit(2)
                                 Text([m.author, m.episodes > 0 ? "更新至第 \(m.episodes) 集" : nil].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                                     .font(.caption).foregroundStyle(.secondary)
@@ -408,7 +408,7 @@ struct DYCollectedMixesScreen: View {
                 if managing {
                     Button("取消收藏（\(picked.count)）", role: .destructive) { confirm = true }
                         .buttonStyle(.bordered).disabled(picked.isEmpty)
-                        .frame(maxWidth: .infinity).padding(.vertical, 10).background(.bar)
+                        .frame(maxWidth: .infinity).padding(.vertical, 8).background(.bar)
                 }
             }
             .alert("取消收藏 \(picked.count) 个\(noun)？", isPresented: $confirm) {
@@ -465,13 +465,13 @@ struct DYCollectedMusicScreen: View {
 
     private var content: some View {
             List {
-                if let message { Text(message).font(.caption).foregroundStyle(.orange) }
+                if let message { Text(message).font(.dyNote).foregroundStyle(.orange) }
                 ForEach(pager.items) { m in
                     HStack(spacing: 12) {
                         CachedAsyncImage(url: m.cover.flatMap(URL.init(string:))) { $0.resizable().scaledToFill() }
                             placeholder: { Color.primary.opacity(0.08).overlay(Image(systemName: "music.note").foregroundStyle(.secondary)) }
                             .frame(width: 48, height: 48).clipShape(RoundedRectangle(cornerRadius: 6))
-                        VStack(alignment: .leading, spacing: 3) {
+                        VStack(alignment: .leading, spacing: 4) {
                             Text(m.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                             Text([m.author, m.duration > 0 ? String(format: "%d:%02d", m.duration / 60, m.duration % 60) : nil]
                                 .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
@@ -633,7 +633,7 @@ struct DYCollectPromptHost: ViewModifier {
         content
             .overlay(alignment: .bottom) {
                 if (prompt.awemeID != nil && prompt.owner == owner) || done != nil {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 12) {
                         Image(systemName: "checkmark.circle.fill").foregroundStyle(.primary)
                         Text(done ?? "收藏成功").font(.subheadline.weight(.medium))
                         Spacer(minLength: 8)
@@ -646,10 +646,10 @@ struct DYCollectPromptHost: ViewModifier {
                             .accessibilityIdentifier("douyin.collect.addToFolder")
                         }
                     }
-                    .padding(.horizontal, 16).frame(height: 48)
+                    .padding(.horizontal, 16).frame(minHeight: 48)
                     .frame(maxWidth: 520)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-                    .padding(.horizontal, 20).padding(.bottom, 90)
+                    .padding(.horizontal, 16).padding(.bottom, 90)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .accessibilityIdentifier("douyin.collect.prompt")
                 }

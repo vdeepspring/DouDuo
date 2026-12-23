@@ -129,6 +129,7 @@ struct DYSideColumnTabs: View {
             Button(action: onSearch) {
                 Image(systemName: "magnifyingglass")
                     .font(.headline)
+                    .dyMediaTypeLimit()   // 圆圈大小固定，图标不能撑满
                     .foregroundStyle(theme.media.onMedia.color(for: scheme))
                     .frame(width: 44, height: 44)
                     .contentShape(Circle())
@@ -154,7 +155,9 @@ private struct DYChannelPicker: UIViewRepresentable {
         view.backgroundColor = .clear
         // 选中是压暗的一块，跟底部标签栏一样；系统默认的浅灰在亮画面上看不清白字
         view.selectedSegmentTintColor = .black.withAlphaComponent(0.4)
-        let body = UIFont.preferredFont(forTextStyle: .headline)
+        // 每段宽度固定，系统字再大也封顶在 xxLarge，不然标题会变成「…」
+        let size = min(UITraitCollection.current.preferredContentSizeCategory, .extraExtraLarge)
+        let body = UIFont.preferredFont(forTextStyle: .headline, compatibleWith: UITraitCollection(preferredContentSizeCategory: size))
         let shade = NSShadow()
         shade.shadowColor = UIColor.black.withAlphaComponent(DYSideColumnGlass.shade.opacity)
         shade.shadowBlurRadius = DYSideColumnGlass.shade.radius
@@ -215,6 +218,7 @@ struct DYSideColumnSettingsButton: View {
         Button(action: action) {
             Image(systemName: "gearshape")
                 .font(.headline)
+                .dyMediaTypeLimit()
                 .foregroundStyle(Color.primary)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())

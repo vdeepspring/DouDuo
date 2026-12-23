@@ -21,13 +21,13 @@ struct DYConversationCell: View {
         } title: {
             // 名字优先：放不下时省掉火花
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) { name; streak }
+                HStack(spacing: 8) { name; streak }
                 name
             }
         }
     }
 
-    private var name: some View { Text(row.name).font(.headline).lineLimit(1) }
+    private var name: some View { Text(row.name).font(.dyListName).lineLimit(1) }
     @ViewBuilder private var streak: some View { if let streak = row.streak { DYStreakBadge(streak: streak) } }
 }
 
@@ -45,19 +45,19 @@ private struct DYConversationLabel<Avatar: View, Title: View>: View {
         HStack(spacing: 12) {
             avatar
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     title
                     Spacer(minLength: 0)
                     if pinned { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.secondary).accessibilityLabel("已置顶") }
-                    Text(time).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                    Text(time).font(.dyMeta).foregroundStyle(.secondary).lineLimit(1).fixedSize()
                 }
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     Text(preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     Spacer(minLength: 0)
                     if muted { Image(systemName: "bell.slash.fill").font(.caption2).foregroundStyle(.secondary).accessibilityLabel("免打扰") }
                     if !badge.isEmpty {
                         Text(badge).font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(.white)
-                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .padding(.horizontal, 4).padding(.vertical, 2).frame(minWidth: 20)
                             .background(muted ? AnyShapeStyle(.gray) : AnyShapeStyle(.red), in: .capsule)
                             .accessibilityLabel("\(badge) 条未读")
                     }
@@ -134,9 +134,9 @@ struct DYRelationTag: View {
     var body: some View {
         let tint = label == .mutual ? theme.status.danger.color(for: scheme) : Color.secondary
         Text(label.text)
-            .font(.caption2.weight(.medium))
+            .font(.dyBadge)
             .foregroundStyle(tint)
-            .padding(.horizontal, 5).padding(.vertical, 1.5)
+            .padding(.horizontal, 4).padding(.vertical, 2)
             .background(RoundedRectangle(cornerRadius: 3).fill(tint.opacity(0.12)))
             .fixedSize()
             .accessibilityIdentifier("douyin.conversation.relation")
@@ -149,7 +149,7 @@ struct DYFollowingHeart: View {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         Image(systemName: "heart.fill")
-            .font(.system(size: 9, weight: .bold))
+            .font(.caption2.weight(.semibold)).imageScale(.small).dynamicTypeSize(.large)
             .foregroundStyle(theme.media.onMedia.color(for: scheme))
             .frame(width: 18, height: 18)
             .background(Circle().fill(theme.status.danger.color(for: scheme)))

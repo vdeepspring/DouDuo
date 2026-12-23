@@ -165,12 +165,7 @@ struct DYSharedLinkOpener: ViewModifier {
         let author = DYAweme.Author(name: "", avatar: nil, secUid: sec)
         present { close in
             NavigationStack {
-                DYAuthorScreen(bridge: bridge, author: author, onWeb: { url in
-                    close()
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        present { _ in DouyinWebScreen(start: url) }
-                    }
-                }, onClose: close)
+                DYAuthorScreen(bridge: bridge, author: author, onClose: close)
             }
         }
         DYLiveModel.log("DDSHARELINK presented user")

@@ -50,6 +50,8 @@ struct DYConceptRailLabel: View {
     var iconScale: CGFloat = 1
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
+    /// 数字跟系统文字大小变，最多放大两成，多出来的几 pt 占行距；矮屏整列收紧时没有余量，不放大
+    @ScaledMetric(relativeTo: .caption) private var typeScale: CGFloat = 1
     var body: some View {
         let k = scale
         VStack(spacing: 1) {
@@ -65,9 +67,10 @@ struct DYConceptRailLabel: View {
                 .foregroundStyle(tint)
                 .frame(width: 34 * k, height: 34 * k)
             if !text.isEmpty {
-                Text(text).font(.system(size: number, weight: .medium)).monospacedDigit()
+                Text(text).font(.system(size: number * (k > 0.85 ? min(max(typeScale, 1), 1.2) : 1), weight: .medium)).monospacedDigit()
                     .foregroundStyle(theme.media.onMedia.color(for: scheme))
                     .lineLimit(1).minimumScaleFactor(0.7)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         // 没有文字的格子高度不变，图标居中，整列位置不受影响

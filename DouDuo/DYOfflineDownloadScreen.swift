@@ -40,7 +40,7 @@ struct DYOfflineDownloadScreen: View {
 
             if !downloading, let result = downloads.result, !result.success {
                 Section {
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: 4) {
                         Text(result.title).font(.subheadline.weight(.semibold))
                         Text(result.message).font(.footnote).foregroundStyle(.secondary)
                     }

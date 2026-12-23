@@ -518,7 +518,7 @@ struct DYDMBannerCard: View {
                         .accessibilityHidden(true)
                 } else {
                     Image(systemName: symbolName)
-                        .font(.body.weight(.semibold))
+                        .font(.headline)
                         .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 2) {

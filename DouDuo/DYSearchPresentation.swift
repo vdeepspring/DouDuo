@@ -181,24 +181,24 @@ struct DYHotSearchRow: View {
                         .resizable().scaledToFit()
                         .foregroundStyle(LinearGradient(colors: [accent.mix(with: .white, by: 0.4), accent],
                                                         startPoint: .topLeading, endPoint: .bottomTrailing))
-                    Text(rank, format: .number).font(.footnote.bold().italic()).foregroundStyle(.white)
+                    Text(rank, format: .number).font(.footnote.weight(.semibold).italic()).foregroundStyle(.white)
                 } else if rank <= 0 {
-                    Image(systemName: "arrow.up.to.line").font(.footnote.bold()).foregroundStyle(accent)
+                    Image(systemName: "arrow.up.to.line").font(.footnote.weight(.semibold)).foregroundStyle(accent)
                 } else {
-                    Text(rank, format: .number).font(.footnote.bold()).foregroundStyle(accent)
+                    Text(rank, format: .number).font(.footnote.weight(.semibold)).foregroundStyle(accent)
                 }
             }
             .frame(width: badgeSize, height: badgeSize)
             .accessibilityHidden(true)
-            Text(item.word).font(.footnote).foregroundStyle(.primary)
+            Text(item.word).font(.subheadline).foregroundStyle(.primary)
                 .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if item.hot > 0 {
-                Text(heat).font(.caption2).monospacedDigit().foregroundStyle(.secondary)
+                Text(heat).font(.caption).monospacedDigit().foregroundStyle(.secondary)
                     .fixedSize()
             }
         }
-        .padding(.horizontal, 10).padding(.vertical, 8)
+        .padding(.horizontal, 12).padding(.vertical, 8)
         .frame(minHeight: 44)
         .background {
             RoundedRectangle(cornerRadius: 10)
@@ -439,10 +439,10 @@ struct DYSearchTabBar: View {
     let tabs: [DYSearchTab]
     @Binding var selected: DYSearchTab
     var body: some View {
-        HStack(spacing: 26) {
+        HStack(spacing: 24) {
             ForEach(tabs) { t in
                 Button { selected = t } label: {
-                    VStack(spacing: 5) {
+                    VStack(spacing: 4) {
                         Text(t.rawValue)
                             .font(.body.weight(t == selected ? .semibold : .regular))
                             .foregroundStyle(t == selected ? Color.primary : Color.primary.opacity(0.55))
@@ -456,7 +456,7 @@ struct DYSearchTabBar: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 16)
     }
 }
 
@@ -477,7 +477,7 @@ struct DYSearchChips: View {
         Button(action: action) {
             Text(title).font(.subheadline.weight(on ? .semibold : .regular))
                 .foregroundStyle(Color.primary.opacity(on ? 1 : 0.7))
-                .padding(.horizontal, 12).padding(.vertical, 6)
+                .padding(.horizontal, 12).padding(.vertical, 8)
                 .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(on ? 0.16 : 0.07)))
         }
         .buttonStyle(.plain)
@@ -494,32 +494,29 @@ struct DYSearchUserRow: View {
                 .frame(width: 56, height: 56).clipShape(Circle())
                 .overlay(alignment: .bottom) {
                     if !user.liveRoomID.isEmpty && user.liveRoomID != "0" {
-                        Text("直播中").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
+                        Text("直播中").font(.dyBadge).foregroundStyle(.white)
                             .padding(.horizontal, 4).padding(.vertical, 1)
                             .background(Capsule().fill(Color.pink)).offset(y: 4)
                     }
                 }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(user.name).font(.body.weight(.semibold)).foregroundStyle(Color.primary).lineLimit(1)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(user.name).font(.dyListName).foregroundStyle(Color.primary).lineLimit(1)
                 if !user.verify.isEmpty {
-                    Text(user.verify).font(.caption).foregroundStyle(Color.primary.opacity(0.6)).lineLimit(1)
+                    Text(user.verify).font(.dyNote).foregroundStyle(Color.primary.opacity(0.6)).lineLimit(1)
                 }
-                Text(fansLine).font(.caption).foregroundStyle(Color.primary.opacity(0.55)).lineLimit(1)
+                Text(fansLine).font(.dyNote).foregroundStyle(Color.primary.opacity(0.55)).lineLimit(1)
                 if !user.signature.isEmpty {
-                    Text(user.signature).font(.caption).foregroundStyle(Color.primary.opacity(0.45)).lineLimit(1)
+                    Text(user.signature).font(.dyNote).foregroundStyle(Color.primary.opacity(0.45)).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 16).padding(.vertical, 10)
+        .padding(.horizontal, 16).padding(.vertical, 8)
         .contentShape(Rectangle())
     }
     private var fansLine: String {
-        let fans = user.followersText.isEmpty ? DYSearchUserRow.count(user.followers) : user.followersText
+        let fans = user.followersText.isEmpty ? DYFormat.count(user.followers) : user.followersText
         return user.uniqueId.isEmpty ? "粉丝 \(fans)" : "粉丝 \(fans)  ·  抖音号 \(user.uniqueId)"
-    }
-    static func count(_ n: Int) -> String {
-        n >= 10_000 ? String(format: "%.1fw", Double(n) / 10_000) : "\(n)"
     }
 }
 
@@ -566,10 +563,10 @@ struct DYSearchLiveList: View {
     @ObservedObject var pager: DYSearchPager<DYLiveRoom>
     let onOpen: (DYLiveRoom) -> Void
     @State private var lastVisible = false
-    private let cols = [GridItem(.adaptive(minimum: 160), spacing: 6)]
+    private let cols = [GridItem(.adaptive(minimum: 160), spacing: 8)]
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: cols, spacing: 6) {
+            LazyVGrid(columns: cols, spacing: 8) {
                 ForEach(pager.items) { room in
                     Button { onOpen(room) } label: { cell(room) }
                         .buttonStyle(.plain)
@@ -578,7 +575,7 @@ struct DYSearchLiveList: View {
                         .onDisappear { if room.id == pager.items.last?.id { lastVisible = false } }
                 }
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 8)
             DYSearchFooter(loading: pager.loading, error: pager.error, empty: pager.items.isEmpty)
         }
         .modifier(DYLoadOnScrollBottom(lastVisible: lastVisible) { Task { await pager.loadMore() } })
@@ -590,14 +587,14 @@ struct DYSearchLiveList: View {
             .overlay { CachedAsyncImage(url: room.cover.flatMap(URL.init(string:))) { $0.resizable().scaledToFill() } placeholder: { Color.white.opacity(0.06) } }
             .clipped()
             .overlay(alignment: .topLeading) {
-                Text("直播中").font(.caption2.weight(.bold)).foregroundStyle(.white)
-                    .padding(.horizontal, 6).padding(.vertical, 3)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(Color.pink)).padding(6)
+                Text("直播中").font(.dyBadge).foregroundStyle(.white)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(RoundedRectangle(cornerRadius: 4).fill(Color.pink)).padding(8)
             }
             .overlay(alignment: .bottomLeading) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(room.title.isEmpty ? room.owner : room.title).font(.caption.weight(.semibold)).lineLimit(2)
-                    Text(room.viewers.isEmpty ? room.owner : "\(room.owner) · \(room.viewers)人在看").font(.caption2).opacity(0.8).lineLimit(1)
+                    Text(room.viewers.isEmpty ? room.owner : "\(room.owner) · \(room.viewers)人在看").font(.caption).opacity(0.8).lineLimit(1)
                 }
                 .foregroundStyle(.white).padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)

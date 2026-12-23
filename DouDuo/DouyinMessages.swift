@@ -792,9 +792,9 @@ struct DYMessagesScreen: View {
                 DYChatWorkPlayer(bridge: bridge, play: p, chat: nativeChat)
             }
         }
-        .sheet(item: $chatAuthor) { author in
+        .fullScreenCover(item: $chatAuthor) { author in
             NavigationStack {
-                DYAuthorScreen(bridge: bridge, author: author, onWeb: onWeb)
+                DYAuthorScreen(bridge: bridge, author: author)
             }
         }
         .task {
@@ -1715,7 +1715,7 @@ struct DYMessagesScreen: View {
         .overlay(alignment: .center) {
             if let tip = videoTip {
                 Text(tip).font(.footnote.weight(.medium)).foregroundStyle(.white)
-                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .padding(.horizontal, 16).padding(.vertical, 8)
                     .background(Capsule().fill(.black.opacity(0.7)))
                     .allowsHitTesting(false)
             }
@@ -2054,11 +2054,10 @@ struct DYNoticeListScreen: View {
             activationGeneration += 1
             if !active { replyFocused = false }
         }
-        .sheet(item: $author) { a in
+        .fullScreenCover(item: $author) { a in
             NavigationStack {
-                DYAuthorScreen(bridge: bridge, author: a, onWeb: onWeb)
+                DYAuthorScreen(bridge: bridge, author: a)
             }
-            .presentationDetents([.medium, .large])
             .presentationBackground(Color.ddBackground)
         }
         .sheet(item: Binding(get: { diggList.map { DYMoveRequest(ids: [$0]) } }, set: { diggList = $0?.ids.first })) { r in
@@ -2072,7 +2071,7 @@ struct DYNoticeListScreen: View {
         .overlay(alignment: .bottom) {
             if let t = toast {
                 Text(t).font(.footnote.weight(.medium)).foregroundStyle(.white)
-                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .padding(.horizontal, 16).padding(.vertical, 8)
                     .background(Capsule().fill(.black.opacity(0.7)))
                     .padding(.bottom, replying == nil ? 40 : 120)
                     .allowsHitTesting(false)
@@ -2083,9 +2082,9 @@ struct DYNoticeListScreen: View {
     // MARK: 直接回复评论
 
     private var replyBar: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             if let n = replying {
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     Text("回复 @\(n.name.isEmpty ? "抖音用户" : n.name)").font(.caption).foregroundStyle(Color.primary.opacity(0.6)).lineLimit(1)
                     Spacer()
                     Button { closeReply() } label: { Image(systemName: "xmark.circle.fill").font(.caption) }
@@ -2101,7 +2100,7 @@ struct DYNoticeListScreen: View {
                         Task { @MainActor in try? await Task.sleep(for: .seconds(3)); if replyErr == DYCommentPanel.signDoneText { replyErr = nil } }
                     }
             } else if let e = replyErr {
-                Text(e).font(.caption2).foregroundStyle(e == DYCommentPanel.signDoneText ? .green : .red).accessibilityIdentifier("douyin.notice.reply.err")
+                Text(e).font(.dyNote).foregroundStyle(e == DYCommentPanel.signDoneText ? .green : .red).accessibilityIdentifier("douyin.notice.reply.err")
             }
             HStack(spacing: 8) {
                 TextField("回复评论…", text: $replyDraft, axis: .vertical)
@@ -2121,7 +2120,7 @@ struct DYNoticeListScreen: View {
                 let empty = replyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 Button { Task { await sendReply() } } label: {
                     if replySending { ProgressView().controlSize(.small).tint(.primary) }
-                    else { Image(systemName: "paperplane.fill").font(.body.weight(.semibold)) }
+                    else { Image(systemName: "paperplane.fill").font(.headline) }
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(empty ? Color.primary.opacity(0.35) : Color.primary)
@@ -2129,7 +2128,7 @@ struct DYNoticeListScreen: View {
                 .accessibilityIdentifier("douyin.notice.reply.send")
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
+        .padding(.horizontal, 16).padding(.vertical, 8)
         .background(.ultraThinMaterial)
 
     }
@@ -2230,7 +2229,7 @@ struct DYNoticeListScreen: View {
                         if (n.diggCount ?? 0) > 1, let aid = n.awemeID, !aid.isEmpty {
                             Button { diggList = aid } label: {
                                 Label("查看全部 \(n.diggCount ?? 0) 个赞", systemImage: "person.2")
-                                    .font(.caption).padding(.leading, 54).padding(.vertical, 8)
+                                    .font(.caption).padding(.leading, 56).padding(.vertical, 8)
                             }
                             .buttonStyle(.plain)
                             .foregroundStyle(.secondary)
@@ -2271,7 +2270,7 @@ struct DYNoticeListScreen: View {
 
     private func row(_ n: DYNotice) -> some View {
         let rel = noticeRelation(n)
-        return HStack(alignment: .top, spacing: 10) {
+        return HStack(alignment: .top, spacing: 12) {
             ZStack(alignment: .topTrailing) {
                 CachedAsyncImage(url: n.avatar.flatMap(URL.init(string:))) { img in
                     img.resizable().scaledToFill()
@@ -2285,19 +2284,19 @@ struct DYNoticeListScreen: View {
                     Circle().fill(Color.red).frame(width: 8, height: 8).offset(x: 2, y: -2)
                 }
             }
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
                     Text(n.name.isEmpty ? "抖音用户" : n.name)
-                        .font(.subheadline.weight(.semibold)).lineLimit(1)
+                        .font(.dyListName).lineLimit(1)
                     if let label = rel.label { DYRelationTag(label: label) }
                 }
                 if n.isComment || n.isMention {
-                    Text(n.action).font(.caption).foregroundStyle(Color.primary.opacity(0.5))
+                    Text(n.action).font(.dyNote).foregroundStyle(Color.primary.opacity(0.5))
                     commentText(n)
                     if let q = n.quote, !q.isEmpty {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 8) {
                             Rectangle().fill(Color.primary.opacity(0.25)).frame(width: 2)
-                            emojiStore.rich(q).font(.caption).foregroundStyle(Color.primary.opacity(0.5)).lineLimit(2)
+                            emojiStore.rich(q).font(.dyNote).foregroundStyle(Color.primary.opacity(0.5)).lineLimit(2)
                         }
                         .fixedSize(horizontal: false, vertical: true)
                     }
@@ -2317,7 +2316,7 @@ struct DYNoticeListScreen: View {
                     .padding(.top, 2)
                     .accessibilityIdentifier("douyin.notice.commentImages")
                 }
-                Text(DYFormat.time(n.time)).font(.caption2).foregroundStyle(Color.primary.opacity(0.45))
+                Text(DYFormat.time(n.time)).font(.dyMeta).foregroundStyle(Color.primary.opacity(0.45))
             }
             Spacer(minLength: 8)
             if let c = n.cover, let u = URL(string: c) {
@@ -2416,12 +2415,12 @@ struct DYNoticeListScreen: View {
             Spacer(minLength: 0)
         }
         .font(.caption)
-        .padding(.leading, 54).padding(.bottom, 8)
+        .padding(.leading, 56).padding(.bottom, 8)
     }
 
     /// 评论下方：展开/收起 + 回复
     private func commentActions(_ n: DYNotice) -> some View {
-        HStack(spacing: 18) {
+        HStack(spacing: 16) {
             if truncated.contains(n.id) {
                 let open = expanded.contains(n.id)
                 Button {
@@ -2429,7 +2428,7 @@ struct DYNoticeListScreen: View {
                 } label: {
                     Label(open ? "收起" : "展开", systemImage: open ? "chevron.up" : "chevron.down")
                         .labelStyle(.titleAndIcon)
-                        .padding(.vertical, 10).padding(.trailing, 8)
+                        .padding(.vertical, 8).padding(.trailing, 8)
                         .contentShape(Rectangle())
                 }
                 .accessibilityIdentifier("douyin.notice.expand")
@@ -2439,7 +2438,7 @@ struct DYNoticeListScreen: View {
                     Image(systemName: "arrowshape.turn.up.left")
                     Text(replied.contains(n.id) ? "已回复" : "回复")
                 }
-                    .padding(.vertical, 10).padding(.trailing, 8)
+                    .padding(.vertical, 8).padding(.trailing, 8)
                     .contentShape(Rectangle())
             }
             .accessibilityIdentifier("douyin.notice.reply")
@@ -2448,7 +2447,7 @@ struct DYNoticeListScreen: View {
         .buttonStyle(.plain)
         .font(.caption.weight(.medium))
         .foregroundStyle(Color.primary.opacity(0.7))
-        .padding(.leading, 54)
+        .padding(.leading, 56)
         // 按钮自己带了上下 10pt 点按区，外边距相应收一点，整行视觉间距比原来宽松但不至于空
         .padding(.top, 0)
         .padding(.bottom, 4)
@@ -3228,7 +3227,7 @@ struct DYForwardScreen: View {
                             .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 12).frame(height: 40)
+                .padding(.horizontal, 12).frame(minHeight: 40)
                 .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10))
                 .contentShape(Rectangle())
                 .onAppear { DYLiveModel.log("DDFWDSEARCH sheet-appear contacts=\(model.contacts.count)") }
@@ -4712,7 +4711,7 @@ private struct DYChatWorkPlayer: View {
                          onAuthor: { _ in }, hardStopOnDismiss: true, presentsAuthor: true)
             if let toast {
                 Text(toast).font(.footnote.weight(.medium)).foregroundStyle(.white)
-                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .padding(.horizontal, 16).padding(.vertical, 8)
                     .background(Capsule().fill(.black.opacity(0.62)))
                     .padding(.bottom, DYSideColumn.noticeBottom)
                     .frame(maxHeight: .infinity, alignment: .bottom)

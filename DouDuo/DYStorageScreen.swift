@@ -97,7 +97,7 @@ struct DYStorageScreen: View {
     }
 
     private func overview(_ usage: DYStorageFiles.Usage) -> some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 16) {
             DYStorageRing(usage: usage, totalLabel: size(usage.total), clearing: clearing)
             VStack(spacing: 8) {
                 if let capacity = usage.deviceCapacity, capacity > 0 {
@@ -132,12 +132,12 @@ struct DYStorageScreen: View {
         let ratio = Double(bytes) / Double(max(total, 1))
         let labelLayout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-            : AnyLayout(HStackLayout(spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 8))
         return LabeledContent {
             Text(size(bytes))
                 .monospacedDigit()
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 Circle()
                     .fill(color)
                     .frame(width: 9, height: 9)

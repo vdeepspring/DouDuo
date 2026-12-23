@@ -37,7 +37,7 @@ struct DYHashtagFilterScreen: View {
                 } header: {
                     Text("添加关键词")
                 } footer: {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 8) {
                         if let feedback {
                             Text(feedback)
                                 .accessibilityIdentifier("douyin.hashtags.feedback")

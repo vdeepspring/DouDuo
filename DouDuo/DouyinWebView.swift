@@ -103,9 +103,9 @@ struct DouyinWebScreen: View {
                 HStack(spacing: 8) {
                     Button { dismiss() } label: {
                         Label("返回", systemImage: "chevron.backward")
-                            .font(.system(size: theme.typography.pointSize(.headline), weight: .semibold))
+                            .font(.headline)
                             .foregroundStyle(theme.media.onMedia.color(for: scheme))
-                            .padding(.horizontal, 14).frame(height: 40)
+                            .padding(.horizontal, 16).frame(minHeight: 40)
                             .background(Capsule().fill(theme.media.chromeFill.color(for: scheme)))
                     }
                     .buttonStyle(.plain)
@@ -113,7 +113,7 @@ struct DouyinWebScreen: View {
                     handle
                 }
                 .themeShadow(.floatingPanel)
-                .padding(.leading, 10)
+                .padding(.leading, 12)
                 .padding(.top, 4)
             }
         }
@@ -143,7 +143,7 @@ struct DouyinWebScreen: View {
             }
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: theme.typography.pointSize(.headline), weight: .semibold))
+                .font(.headline)
                 .foregroundStyle(theme.media.onMedia.color(for: scheme))
                 .frame(width: 40, height: 40)
                 .background(Circle().fill(theme.media.chromeFill.color(for: scheme)))

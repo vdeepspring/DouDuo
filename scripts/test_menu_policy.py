@@ -71,7 +71,7 @@ class MenuPolicyTests(unittest.TestCase):
         self.assertIn("followStrip", preview)
         self.assertLess(preview.index("railFollowDismiss"), preview.index("followStrip(scrollTail:"))
         strip = preview.split("followStrip(scrollTail:", 1)[1]
-        self.assertLess(strip.index(".padding(.top, 10)"), strip.index("if showDiscover"))
+        self.assertLess(strip.index(".padding(.top, 8)"), strip.index("if showDiscover"))
         dismiss = block(room, "private var railFollowDismiss")
         self.assertIn("DYLivePreviewChrome.minTapHeight", dismiss)
         self.assertNotIn("ddGlassCapsule", dismiss)

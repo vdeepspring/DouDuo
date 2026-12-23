@@ -1773,7 +1773,7 @@ struct DYLiveFeed: View {
                                     followStrip(scrollTail: chrome.stripTail)
                                 }
                             }
-                            .padding(.top, 10)
+                            .padding(.top, 8)
                             .padding(.trailing, chrome.stripTrailing)
                             .transition(.opacity.combined(with: .move(edge: .top)))
                         }
@@ -1963,12 +1963,9 @@ struct DYLiveFeed: View {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
-        .sheet(item: $liveAuthor, onDismiss: { DDPlayback.shared.releaseCover() }) { author in
+        .fullScreenCover(item: $liveAuthor, onDismiss: { DDPlayback.shared.releaseCover() }) { author in
             NavigationStack {
-                DYAuthorScreen(bridge: bridge, author: author, onWeb: { url in
-                    liveAuthor = nil
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { onWeb(url) }
-                })
+                DYAuthorScreen(bridge: bridge, author: author)
             }
             // 主页里可能点开作品播放：先把直播停住，关掉主页再接上
             .onAppear { DDPlayback.shared.pauseAll(reason: .cover) }
@@ -2112,7 +2109,7 @@ struct DYLiveFeed: View {
 
 
     private var discoverPanel: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) { showDiscover = false }
             } label: {
@@ -2143,7 +2140,7 @@ struct DYLiveFeed: View {
                             Text(c.name)
                                 .font(.subheadline.weight(selectedCategory == c.id ? .semibold : .regular))
                                 .foregroundStyle(foreground)
-                                .padding(.horizontal, 14).frame(height: 34)
+                                .padding(.horizontal, 16).frame(minHeight: 34)
                                 .background(Capsule().fill(selectedCategory == c.id
                                     ? foreground.opacity(0.22)
                                     : theme.media.chromeFill.color(for: scheme)))
@@ -2237,7 +2234,7 @@ struct DYLiveFeed: View {
 
     private func followStrip(scrollTail: CGFloat) -> some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 14) {
+            HStack(spacing: 16) {
                 ForEach(model.followLive) { r in
                     Button {
                         followStripExpanded = false
@@ -2250,12 +2247,12 @@ struct DYLiveFeed: View {
                                 .padding(3)
                                 .overlay(Circle().stroke(theme.status.danger.color(for: scheme), lineWidth: 2.5))
                                 .overlay(alignment: .bottom) {
-                                    Text("直播中").font(.caption2.weight(.bold)).foregroundStyle(foreground)
-                                        .padding(.horizontal, 6).padding(.vertical, 2)
+                                    Text("直播中").font(.dyBadge).foregroundStyle(foreground)
+                                        .padding(.horizontal, 8).padding(.vertical, 2)
                                         .background(Capsule().fill(theme.status.danger.color(for: scheme)))
                                         .offset(y: 6)
                                 }
-                            Text(r.owner).font(.caption2).foregroundStyle(foreground).lineLimit(1).frame(width: 68)
+                            Text(r.owner).font(.caption).foregroundStyle(foreground).lineLimit(1).frame(width: 68)
                                 .padding(.top, 4)
                         }
                     }
@@ -2269,6 +2266,7 @@ struct DYLiveFeed: View {
         }
         .scrollIndicators(.hidden)
         .themeShadow(.mediaLabel)
+        .dyMediaTypeLimit()
         .accessibilityIdentifier("live.follow.strip")
     }
 
@@ -2289,9 +2287,9 @@ struct DYLiveFeed: View {
 
     /// 没有可展示的主播时，说明落在头像条同一条上，不开整页列表。
     private var railFollowNote: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(followStripNote)
-                .font(.caption)
+                .font(.dyNote)
                 .foregroundStyle(foreground)
                 .accessibilityIdentifier("live.follow.strip.empty")
             if model.followLiveKind == .notLoggedIn {
@@ -2467,14 +2465,14 @@ struct DYLiveFeed: View {
                         inputFocused = false
                         withAnimation(.easeOut(duration: 0.2)) { emojiOpen.toggle() }
                     } label: {
-                        Image(systemName: emojiOpen ? "keyboard" : "face.smiling").font(.system(size: 20, weight: .regular))
+                        Image(systemName: emojiOpen ? "keyboard" : "face.smiling").font(.title3)
                             .frame(width: 36, height: 40).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(emojiOpen ? "收起表情" : "表情")
                     .accessibilityIdentifier("live.chat.emoji")
                 }
-                .padding(.leading, 14).padding(.trailing, 4).frame(height: 44).ddMediaGlassCapsule()
+                .padding(.leading, 16).padding(.trailing, 4).frame(minHeight: 44).ddMediaGlassCapsule()
                 if !draft.isEmpty {
                     Button(action: sendComment) {
                         if sending { ProgressView() } else { Text(sendLabel).font(.subheadline.weight(.semibold)) }
@@ -2544,7 +2542,7 @@ struct DYLiveFeed: View {
 private struct DYLiveEmojiPanel: View {
     @ObservedObject private var store = DYEmojiStore.shared
     let insert: (String) -> Void
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 8)
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 8)
 
     var body: some View {
         ScrollView {
@@ -2559,7 +2557,7 @@ private struct DYLiveEmojiPanel: View {
                     .accessibilityLabel(name)
                 }
             }
-            .padding(10)
+            .padding(8)
         }
         .frame(height: 168)
         .overlay { if store.names.isEmpty { ProgressView() } }
@@ -2722,7 +2720,7 @@ private struct DYLiveRoomPage: View {
                     .accessibilityIdentifier("live.room.doubleTapLike")
                 }
                 if isCurrent, !model.ready || model.playbackError != nil {
-                    VStack(spacing: 10) {
+                    VStack(spacing: 12) {
                         if let error = model.playbackError {
                             Text(error).font(.footnote).multilineTextAlignment(.center)
                             Button("重试", action: model.retry).buttonStyle(.bordered)
@@ -2789,11 +2787,11 @@ private struct DYLiveRoomPage: View {
                                     DYLiveChatOverlay(messages: floatDanmaku ? [] : messages, ticker: ticker, rows: floatDanmaku ? 1 : 8)
                                 }
                                 // 底部一排（官方同款）：输入框（表情在框里）· 礼物 · 转发 · 更多。底对齐：表情面板展开时别的按钮不跟着飘上去
-                                HStack(alignment: .bottom, spacing: 10) {
+                                HStack(alignment: .bottom, spacing: 12) {
                                     input
                                     // 送礼物要花抖币：打开这一间的官网页面，用抖音自己的送礼和支付确认流程，App 不代发
                                     Button { onWeb(room.webURL) } label: {
-                                        Image(systemName: "gift.fill").font(.system(size: 19, weight: .semibold))
+                                        Image(systemName: "gift.fill").font(.title3.weight(.semibold))
                                             .foregroundStyle(Color(red: 1.0, green: 0.36, blue: 0.55))
                                             .frame(width: 44, height: 44).ddMediaGlassCircle()
                                     }
@@ -2802,7 +2800,7 @@ private struct DYLiveRoomPage: View {
                                     .accessibilityIdentifier("live.room.gift")
                                     ShareLink(item: room.webURL, subject: Text(room.owner),
                                               message: Text(room.title.isEmpty ? "\(room.owner) 正在直播" : "\(room.owner) 正在直播：\(room.title)")) {
-                                        Image(systemName: "arrowshape.turn.up.right.fill").font(.system(size: 18, weight: .semibold))
+                                        Image(systemName: "arrowshape.turn.up.right.fill").font(.title3.weight(.semibold))
                                             .frame(width: 44, height: 44).ddMediaGlassCircle()
                                     }
                                     .buttonStyle(.plain)
@@ -2865,10 +2863,10 @@ private struct DYLiveRoomPage: View {
                 } else {
                     // 与推荐流里的直播卡同一套：下方居中「点击进入直播间」
                     // 左下「直播中」小标签 + @主播 + 标题；不挡画面中间。
-                    VStack(spacing: 14) {
+                    VStack(spacing: 16) {
                         Spacer()
                         Button(action: model.enterRoom) {
-                            HStack(spacing: 6) {
+                            HStack(spacing: 8) {
                                 Image(systemName: "chart.bar.fill")
                                 Text(room.viewers.isEmpty ? "点击进入直播间" : "点击进入直播间 · \(room.viewers)人在看")
                             }
@@ -2885,9 +2883,9 @@ private struct DYLiveRoomPage: View {
                             HStack(spacing: 8) {
                                 Text("直播中")
                                     .font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .padding(.horizontal, 8).padding(.vertical, 2)
                                     .background(theme.status.danger.color(for: scheme), in: .rect(cornerRadius: 4))
-                                Text(room.owner).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                Text(room.owner).font(.dyMediaName).lineLimit(1)
                             }
                             Text(room.title.isEmpty ? "\(room.owner) 正在直播" : room.title)
                                 .font(.subheadline)
@@ -2897,6 +2895,7 @@ private struct DYLiveRoomPage: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.trailing, hSize == .compact ? 62 : 0)
                     }
+                    .dyMediaTypeLimit()
                     .padding(.horizontal, 16)
                     .padding(.bottom, max(geo.safeAreaInsets.bottom, 12) + 12)
                     .padding(.bottom, DYSideColumn.liveLift)
@@ -2946,14 +2945,14 @@ private struct DYLiveRoomPage: View {
             .overlay(alignment: .topLeading) {
                 // 横屏挂机只留观看人数：主播名、点赞、输入框、返回键都收起来，弹幕照飞。
                 if chromeDimmed {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         if stats.online != nil {
                             viewerStrip(avatars: false)
                         } else if !room.viewers.isEmpty {
                             // 弱网还没收到在线人数消息时，退回列表页带来的「xx 在看」
                             Text("\(room.viewers)人在看")
                                 .font(.footnote.weight(.semibold)).monospacedDigit()
-                                .padding(.horizontal, 10).frame(height: 30)
+                                .padding(.horizontal, 12).frame(height: 30)
                                 .background(Capsule().fill(.black.opacity(0.28)))
                         }
                     }
@@ -2978,7 +2977,7 @@ private struct DYLiveRoomPage: View {
                 if let likeToast {
                     Text(likeToast)
                         .font(.footnote.weight(.medium)).foregroundStyle(.white)
-                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .padding(.horizontal, 16).padding(.vertical, 8)
                         .background(Capsule().fill(.black.opacity(0.6)))
                         .padding(.top, topInsetForToast(geo))
                         .transition(.opacity)
@@ -3014,17 +3013,18 @@ private struct DYLiveRoomPage: View {
             headerRow(showsClose: showsClose, viewers: hasViewers ? .avatars : .none)
             if hasViewers { headerRow(showsClose: showsClose, viewers: .countOnly) }
             // 竖屏窄屏：主播名较长时一行放不下，在线人数 / 观众头像换到第二行，不再整个消失
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 headerRow(showsClose: showsClose, viewers: .none)
                 if hasViewers { viewerStrip(avatars: true) }
             }
         }
+        .dyMediaTypeLimit()
     }
 
     private enum HeaderViewers { case none, countOnly, avatars }
 
     private func headerRow(showsClose: Bool, viewers: HeaderViewers) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             ownerBlock
             Spacer(minLength: 8)
             switch viewers {
@@ -3050,10 +3050,10 @@ private struct DYLiveRoomPage: View {
                     HStack(spacing: 8) {
                         avatar
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(room.owner).font(.system(size: 16, weight: .semibold)).lineLimit(1)
+                            Text(room.owner).font(.dyMediaName).lineLimit(1)
                             // 官方：进房后名字下面写「本场点赞」；还没收到时先用列表里的在看人数
                             Text(stats.likeTotal.map { "\(DYLiveRoomStats.short($0))本场点赞" } ?? "\(room.viewers) 在看")
-                                .font(.caption2).monospacedDigit().lineLimit(1).fixedSize()
+                                .font(.caption).monospacedDigit().lineLimit(1).fixedSize()
                                 .contentTransition(.numericText())
                                 .accessibilityIdentifier("live.room.likes")
                         }
@@ -3083,7 +3083,7 @@ private struct DYLiveRoomPage: View {
             .padding(.trailing, room.ownerAuthor != nil && !ownerFollowed ? 4 : 12).padding(.leading, 4).padding(.vertical, 4)
             .foregroundStyle(.primary).ddMediaGlassCapsule()
             if let followMsg {
-                Text(followMsg).font(.caption2).foregroundStyle(theme.status.warning.color(for: scheme))
+                Text(followMsg).font(.dyNote).foregroundStyle(theme.status.warning.color(for: scheme))
                     .themeShadow(.mediaLabel)
             }
         }
@@ -3103,7 +3103,7 @@ private struct DYLiveRoomPage: View {
         if followMsg == failure { followMsg = nil }
     }
     private func viewerStrip(avatars: Bool) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             if avatars, let tops = stats.topViewers, !tops.isEmpty {
                 HStack(spacing: -8) {
                     ForEach(Array(tops.prefix(3).enumerated()), id: \.offset) { _, url in
@@ -3119,7 +3119,7 @@ private struct DYLiveRoomPage: View {
                 Text(DYLiveRoomStats.short(n))
                     .font(.footnote.weight(.semibold)).monospacedDigit()
                     .contentTransition(.numericText())
-                    .padding(.horizontal, 10).frame(height: 30)
+                    .padding(.horizontal, 12).frame(height: 30)
                     .background(Capsule().fill(.black.opacity(0.28)))
                     .accessibilityLabel("\(n) 人在线")
                     .accessibilityIdentifier("live.room.online")
@@ -3137,7 +3137,7 @@ private struct DYLiveRoomPage: View {
     private var fillButton: some View {
         Button { withAnimation(.easeInOut(duration: 0.2)) { model.fillScreen.toggle() } } label: {
             Image(systemName: model.fillScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                .font(.system(size: 14, weight: .bold))
+                .font(.dyMediaName)
                 .foregroundStyle(theme.media.onMedia.color(for: scheme))
                 .frame(width: 34, height: 34)
                 .background(Circle().fill(.black.opacity(0.28)))
@@ -3153,7 +3153,7 @@ private struct DYLiveRoomPage: View {
     private func closeX(action: @escaping () -> Void, id: String) -> some View {
         Button(action: action) {
             Image(systemName: "xmark")
-                .font(.system(size: 15, weight: .bold))
+                .font(.dyMediaName)
                 .foregroundStyle(theme.media.onMedia.color(for: scheme))
                 .frame(width: 34, height: 34)
                 .background(Circle().fill(.black.opacity(0.28)))
@@ -3441,7 +3441,7 @@ private struct DYLiveCategories: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 130))], spacing: 14) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 130))], spacing: 16) {
                     ForEach([nil] + DYLiveZone.all.map(Optional.some), id: \.self) { zone in
                         Button { onSelect(zone) } label: {
                             HStack {
@@ -3453,7 +3453,7 @@ private struct DYLiveCategories: View {
                             .ddGlassCapsule()
                         }.buttonStyle(.plain)
                     }
-                }.padding(20)
+                }.padding(16)
             }
             .navigationTitle("直播分类").navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -3736,14 +3736,14 @@ private struct DYFollowLiveSheet: View {
                             liveAvatar(room, side: side)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(room.owner.isEmpty ? "未命名主播" : room.owner)
-                                    .font(.body.weight(.semibold))
+                                    .font(.headline)
                                     .lineLimit(1)
                                     .truncationMode(.tail)
                                 HStack(spacing: 8) {
                                     Text("直播中")
-                                        .font(.caption2.weight(.bold))
+                                        .font(.caption2.weight(.semibold))
                                         .foregroundStyle(Color.primary)
-                                        .padding(.horizontal, 6)
+                                        .padding(.horizontal, 8)
                                         .padding(.vertical, 2)
                                         .background(Capsule().fill(theme.status.danger.color(for: scheme)))
                                     if !room.viewers.isEmpty {

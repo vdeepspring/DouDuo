@@ -199,7 +199,7 @@ struct ODNoticePopup: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 8) {
                 Image(systemName: "bell.badge.fill").foregroundStyle(.orange)
                 Text("通知").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
@@ -213,14 +213,14 @@ struct ODNoticePopup: View {
             }
             HStack(spacing: 12) {
                 Button { ODNoticeStore.shared.markRead(notice); dismiss() } label: {
-                    Text("知道了").font(.body.weight(.semibold)).frame(maxWidth: .infinity).frame(height: 46)
+                    Text("知道了").font(.headline).frame(maxWidth: .infinity).frame(height: 46)
                         .background(Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("notice.ok")
                 if notice.link != nil {
                     Button { dismiss(); ODNoticeStore.shared.open(notice) } label: {
-                        Text(notice.action ?? "去看看").font(.body.weight(.bold)).foregroundStyle(.white)
+                        Text(notice.action ?? "去看看").font(.headline).foregroundStyle(.white)
                             .frame(maxWidth: .infinity).frame(height: 46)
                             .background(accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
@@ -229,7 +229,7 @@ struct ODNoticePopup: View {
                 }
             }
         }
-        .padding(22)
+        .padding(24)
         .frame(maxWidth: 640, maxHeight: .infinity, alignment: .topLeading)
         .frame(maxWidth: .infinity)
         // 划掉也算看过
@@ -250,8 +250,8 @@ struct ODNoticesScreen: View {
         List {
             if store.items.isEmpty {
                 Section {
-                    VStack(spacing: 10) {
-                        Image(systemName: "bell.slash").font(.system(size: 30)).foregroundStyle(subtitleColor)
+                    VStack(spacing: 12) {
+                        Image(systemName: "bell.slash").font(.title).foregroundStyle(subtitleColor)
                         Text(loading ? "正在获取…" : "暂时没有通知").foregroundStyle(subtitleColor)
                         Text("新功能、使用教程会在这里发").font(.footnote).foregroundStyle(subtitleColor.opacity(0.8))
                     }
@@ -291,7 +291,7 @@ struct ODNoticesScreen: View {
                 Button { store.open(n) } label: {
                     HStack(spacing: 4) {
                         Text(n.action ?? "去看看").font(.subheadline.weight(.semibold))
-                        Image(systemName: "arrow.up.right").font(.caption.weight(.bold))
+                        Image(systemName: "arrow.up.right").font(.caption.weight(.semibold))
                     }
                     .foregroundStyle(accent)
                 }

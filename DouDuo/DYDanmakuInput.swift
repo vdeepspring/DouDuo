@@ -85,7 +85,7 @@ struct DYDanmakuBar: View {
                 .focused(focused)
                 .submitLabel(.send)
                 .onSubmit(onSend)
-                .padding(.horizontal, 14).frame(height: 40)
+                .padding(.horizontal, 16).frame(minHeight: 40)
                 .background(Capsule().fill(.black.opacity(0.6)))
                 .accessibilityIdentifier("douyin.danmaku.input")
             Button(action: onSend) {
@@ -93,7 +93,7 @@ struct DYDanmakuBar: View {
                 else { Text("发送").font(.subheadline.weight(.semibold)) }
             }
             .foregroundStyle(.white)
-            .padding(.horizontal, 14).frame(height: 40)
+            .padding(.horizontal, 16).frame(minHeight: 40)
             .background(Capsule().fill(theme.accent.color(for: scheme)))
             .disabled(model.draft.trimmingCharacters(in: .whitespaces).isEmpty || model.sending)
             .accessibilityIdentifier("douyin.danmaku.send")

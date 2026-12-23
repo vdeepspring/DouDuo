@@ -193,12 +193,12 @@ struct ODDouyinAccountRow: View {
 
     var body: some View {
         Button { ODDouyinAccount.open(uid: item.uid, secUID: item.sec_uid) } label: {
-            HStack(spacing: 14) {
+            HStack(spacing: 16) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.black)
-                    Image(systemName: "music.note").font(.system(size: 16, weight: .heavy))
+                    Image(systemName: "music.note").font(.headline)
                         .foregroundStyle(Color(red: 0.15, green: 0.95, blue: 0.93)).offset(x: -1, y: -1)
-                    Image(systemName: "music.note").font(.system(size: 16, weight: .heavy))
+                    Image(systemName: "music.note").font(.headline)
                         .foregroundStyle(Color(red: 1.0, green: 0.17, blue: 0.33)).offset(x: 1, y: 1).blendMode(.screen)
                 }
                 .frame(width: 29, height: 29)
@@ -212,8 +212,8 @@ struct ODDouyinAccountRow: View {
                 }
                 Spacer(minLength: 6)
                 if let b = item.button, !b.isEmpty {
-                    Text(b).font(.footnote.weight(.bold)).foregroundStyle(.white)
-                        .padding(.horizontal, 11).padding(.vertical, 5)
+                    Text(b).font(.footnote.weight(.semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 12).padding(.vertical, 4)
                         .background(Color(red: 1.0, green: 0.17, blue: 0.33), in: Capsule())
                 }
             }
@@ -247,7 +247,7 @@ struct ODLinkRow: View {
 
     var body: some View {
         Button { if let u = item.linkURL { openURL(u) } } label: {
-            HStack(spacing: 14) {
+            HStack(spacing: 16) {
                 icon
                     .frame(width: 29, height: 29)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))

@@ -396,7 +396,7 @@ struct FCAttachmentSection: View {
 
     var body: some View {
         Section {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: tile, maximum: tile), spacing: 10, alignment: .leading)], alignment: .leading, spacing: 10) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: tile, maximum: tile), spacing: 12, alignment: .leading)], alignment: .leading, spacing: 12) {
                 ForEach(draft.shots) { s in
                     Color.clear
                         .overlay { Image(uiImage: s.image).resizable().scaledToFill() }
@@ -411,7 +411,7 @@ struct FCAttachmentSection: View {
                                  photoLibrary: .shared()) {
                         VStack(spacing: 4) {
                             Image(systemName: "plus").font(.title3.weight(.semibold))
-                            Text("添加").font(.caption2)
+                            Text("添加").font(.caption)
                         }
                         .foregroundStyle(FCFeedbackApp.textSecondary)
                         .frame(width: tile, height: tile)
@@ -452,13 +452,13 @@ struct FCAttachmentSection: View {
             } else {
                 VStack {
                     Spacer()
-                    HStack(spacing: 3) {
-                        Image(systemName: "video.fill").font(.system(size: 9))
+                    HStack(spacing: 4) {
+                        Image(systemName: "video.fill").imageScale(.small)
                         Text(fcDuration(v.duration)).font(.caption2.monospacedDigit())
                         Spacer(minLength: 0)
                     }
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 6).padding(.vertical, 4)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
                     .background(LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom))
                 }
             }
@@ -472,7 +472,7 @@ struct FCAttachmentSection: View {
     @ViewBuilder
     private func videoStatus(_ v: FCFeedbackDraft.Video) -> some View {
         let bad = v.error != nil || draft.videoTooBig
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Image(systemName: v.progress != nil ? "arrow.down.right.and.arrow.up.left" : (bad ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"))
                 .foregroundStyle(bad ? .orange : (v.progress != nil ? FCFeedbackApp.textSecondary : .green))
             Group {
@@ -500,10 +500,10 @@ struct FCAttachmentSection: View {
             Image(systemName: "xmark.circle.fill")
                 .symbolRenderingMode(.palette)
                 .foregroundStyle(.white, .black.opacity(0.6))
-                .font(.system(size: 20))
+                .font(.title3)
         }
         .buttonStyle(.plain)
-        .padding(3)
+        .padding(4)
     }
 }
 
@@ -535,7 +535,7 @@ struct FCSubmitBar: View {
         .buttonStyle(.plain)
         .disabled(!enabled)
         .accessibilityIdentifier("fc.feedback.submit")
-        .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8)
+        .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 8)
         .background(FCFeedbackApp.background)
     }
 }
@@ -738,7 +738,7 @@ struct FCLogRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: "doc.text.magnifyingglass")
-                .font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
                 .frame(width: 29, height: 29)
                 .background(Color.indigo.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
@@ -761,7 +761,7 @@ private struct FCFeedbackDone: View {
     let onClose: () -> Void
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 16) {
             Spacer()
             Image(systemName: "checkmark.circle.fill").font(.system(size: 56)).foregroundStyle(.green)
             Text("已提交").font(.title2.weight(.semibold)).foregroundStyle(FCFeedbackApp.textPrimary)
@@ -776,7 +776,7 @@ private struct FCFeedbackDone: View {
                     .foregroundStyle(FCFeedbackApp.onAccent)
             }
             .accessibilityIdentifier("fc.feedback.openMine")
-            Button("完成", action: onClose).foregroundStyle(FCFeedbackApp.textSecondary).frame(height: 40)
+            Button("完成", action: onClose).foregroundStyle(FCFeedbackApp.textSecondary).frame(minHeight: 40)
         }
         .padding(.horizontal, 24).padding(.bottom, 12)
         .frame(maxWidth: 520)
@@ -797,7 +797,7 @@ struct FCMyFeedbackScreen: View {
                         Image(systemName: "tray").font(.title).foregroundStyle(FCFeedbackApp.textTertiary)
                         Text("还没有反馈过问题").foregroundStyle(FCFeedbackApp.textSecondary)
                     }
-                    .frame(maxWidth: .infinity).padding(.vertical, 30)
+                    .frame(maxWidth: .infinity).padding(.vertical, 24)
                 }
                 .listRowBackground(FCFeedbackApp.surface)
             } else {
@@ -825,8 +825,8 @@ struct FCMyFeedbackScreen: View {
     }
 
     private func row(_ r: FCFeedbackRecord) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
                 if let st = r.stage { FCFeedbackStagePill(stage: st) } else { FCFeedbackStatusPill(status: r.status) }
                 if r.unread == true { Circle().fill(FCFeedbackApp.accent).frame(width: 8, height: 8) }
                 Spacer()
@@ -857,7 +857,7 @@ struct FCFeedbackStageTrack: View {
     var body: some View {
         let stage = record.stage ?? "review"
         let idx = FCFeedbackStage.main.firstIndex(of: stage)
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             ZStack(alignment: .top) {
                 GeometryReader { g in
                     let n = CGFloat(FCFeedbackStage.main.count), col = g.size.width / n
@@ -875,7 +875,7 @@ struct FCFeedbackStageTrack: View {
                         let done = idx.map { i <= $0 } ?? false
                         let cur = i == idx
                         let tint = done ? FCFeedbackStage.tint(stage) : FCFeedbackApp.textTertiary
-                        VStack(spacing: 6) {
+                        VStack(spacing: 8) {
                             ZStack {
                                 if cur { Circle().fill(tint.opacity(0.25)).frame(width: 20, height: 20) }
                                 Circle().fill(done ? tint : FCFeedbackApp.surface).frame(width: cur ? 12 : 10, height: cur ? 12 : 10)
@@ -890,7 +890,7 @@ struct FCFeedbackStageTrack: View {
                     }
                 }
             }
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 FCFeedbackStagePill(stage: stage)
                 Text(FCFeedbackStage.hint(stage)).font(.footnote).foregroundStyle(FCFeedbackApp.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)

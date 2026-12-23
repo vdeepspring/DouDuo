@@ -80,7 +80,7 @@ struct DYAppLoginScreen: View {
 
     private var form: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 16) {
                 Picker("登录方式", selection: $mode) {
                     Text("验证码登录").tag(Mode.code)
                     Text("扫码登录").tag(Mode.qr)
@@ -104,7 +104,7 @@ struct DYAppLoginScreen: View {
                 Text("登录走的是抖音网页版自己的登录，账号密码不经过本 App。登录即代表同意抖音《用户协议》和《隐私政策》。")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            .padding(20)
+            .padding(16)
             .frame(maxWidth: 460)
             .frame(maxWidth: .infinity)
         }
@@ -118,7 +118,7 @@ struct DYAppLoginScreen: View {
 
     private var codeForm: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 Text("+86").foregroundStyle(.secondary)
                 TextField("手机号", text: $phone)
                     .keyboardType(.numberPad).textContentType(.telephoneNumber)
@@ -127,7 +127,7 @@ struct DYAppLoginScreen: View {
             }
             .padding(12).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: WuWeiDesign.Spacing.md))
 
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 TextField("验证码", text: $code)
                     .keyboardType(.numberPad).textContentType(.oneTimeCode)
                     .focused($focus, equals: .code)
@@ -158,7 +158,7 @@ struct DYAppLoginScreen: View {
                 else { page.login(phone: digits(phone), code: digits(code)) }
             } label: {
                 Group { if smsBusy { ProgressView() } else { Text("登录").bold() } }
-                    .frame(maxWidth: .infinity).padding(.vertical, 6)
+                    .frame(maxWidth: .infinity).padding(.vertical, 8)
             }
             .buttonStyle(.borderedProminent)
             .disabled(digits(phone).count != 11 || digits(code).count < 4 || smsBusy)
@@ -171,11 +171,11 @@ struct DYAppLoginScreen: View {
     private var smsBusy: Bool { Self.nativeAvailable ? nativeLogin.smsBusy : page.busy }
 
     private var qrForm: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 16) {
             if let img = page.qr {
                 Image(uiImage: img).interpolation(.none).resizable().scaledToFit()
                     .frame(width: 240, height: 240)
-                    .padding(10).background(Color.white, in: RoundedRectangle(cornerRadius: WuWeiDesign.Spacing.lg))
+                    .padding(8).background(Color.white, in: RoundedRectangle(cornerRadius: WuWeiDesign.Spacing.lg))
                     .accessibilityIdentifier("douyin.login.qr")
                 Text(page.qrStatus ?? "用另一台手机扫码登录")
                     .font(.headline).multilineTextAlignment(.center)

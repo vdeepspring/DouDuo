@@ -27,24 +27,24 @@ struct DYPlaybackBadge: View {
         ZStack(alignment: .leading) {
             if !showsLockInstructions {
                 VStack(alignment: .leading, spacing: 2) {
-                    Self.offlineTitle.font(.caption.weight(.bold))
-                    Text("下滑锁定倍速").font(.system(size: 11))
+                    Self.offlineTitle.font(.caption.weight(.semibold))
+                    Text("下滑锁定倍速").font(.dyMeta)
                 }
                 .hidden()
                 .accessibilityHidden(true)
             }
 
             VStack(alignment: .leading, spacing: 2) {
-                titleContent.font(.caption.weight(.bold)).monospacedDigit()
+                titleContent.font(.caption.weight(.semibold)).monospacedDigit()
                 if let detail {
-                    Text(detail).font(.system(size: 11)).monospacedDigit().opacity(0.85)
+                    Text(detail).font(.dyMeta).monospacedDigit().opacity(0.85)
                 }
             }
         }
         .fixedSize()
         .foregroundStyle(.white)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
         .background(.black.opacity(0.45), in: .capsule)
     }
 

@@ -39,7 +39,7 @@ struct DYStorageRing: View {
                 }
             }
             Text(totalLabel)
-                .font(.title3.weight(.bold).monospacedDigit())
+                .font(.title3.weight(.semibold).monospacedDigit())
                 .lineLimit(1)
                 .minimumScaleFactor(0.55)
                 .frame(width: diameter - 2 * lineWidth - 8)

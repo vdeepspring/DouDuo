@@ -74,7 +74,7 @@ struct DYForwardSuccessBanner: View {
 
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             CachedAsyncImage(url: receipt.contact.avatar.flatMap(URL.init(string:))) {
                 $0.resizable().scaledToFill()
             } placeholder: {
@@ -82,7 +82,7 @@ struct DYForwardSuccessBanner: View {
                     .resizable().foregroundStyle(.secondary)
             }
             .frame(width: 36, height: 36).clipShape(.circle).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 Label("分享成功", systemImage: "checkmark.circle.fill")
                     .font(.headline)
                 Text("已私信给 \(receipt.contact.name)")
@@ -101,7 +101,7 @@ struct DYForwardSuccessBanner: View {
             .accessibilityLabel("去聊天框看看")
             .accessibilityIdentifier("douyin.forward.success.open")
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
+        .padding(.horizontal, 16).padding(.vertical, 8)
         .foregroundStyle(.white)
         .background {
             RoundedRectangle(cornerRadius: 18).fill(Color(uiColor: .secondarySystemBackground))

@@ -689,23 +689,24 @@ struct DYLiveChatOverlay: View {
     private static let giftColor = Color(red: 1.0, green: 0.82, blue: 0.45)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 4) {
             ForEach(messages.suffix(rows + 4)) { m in
                 row(m)
-                    .padding(.horizontal, 9).padding(.vertical, 4)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
                     .background(Capsule().fill(.black.opacity(m.kind == .member || m.kind == .like ? 0.22 : 0.32)))
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .accessibilityIdentifier("live.chat.\(m.kind.rawValue)")
             }
             if let t = ticker {
                 row(t)
-                    .padding(.horizontal, 9).padding(.vertical, 3)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
                     .background(Capsule().fill(.black.opacity(0.18)))
                     .id(t.id)
                     .transition(.opacity)
                     .accessibilityIdentifier("live.chat.ticker")
             }
         }
+        .dyMediaTypeLimit()
         .frame(maxWidth: 320, alignment: .leading)
         // 固定高度、底对齐：多出来的往上被裁掉，上沿 30% 渐隐（官方同款「虚化隐藏」）
         .frame(height: CGFloat(rows) * Self.rowHeight, alignment: .bottom)
@@ -726,7 +727,7 @@ struct DYLiveChatOverlay: View {
     /// 昵称前的徽章（等级 / 粉丝团 / 管理），官方下发的图片，按宽高比排成 16pt 高
     @ViewBuilder private func badges(_ m: DYLiveIMEvent) -> some View {
         if !m.badges.isEmpty {
-            HStack(spacing: 3) {
+            HStack(spacing: 4) {
                 ForEach(m.badges, id: \.self) { b in
                     CachedAsyncImage(url: URL(string: b.url)) { $0.resizable().scaledToFit() } placeholder: { Color.clear }
                         .frame(width: 16 * min(max(b.aspect, 0.5), 4), height: 16)
@@ -742,34 +743,34 @@ struct DYLiveChatOverlay: View {
             HStack(spacing: 4) {
                 badges(m)
                 (name(m) + Text(m.text).foregroundStyle(Self.giftColor))
-                    .font(.system(size: 15)).lineLimit(1)
+                    .font(.subheadline).lineLimit(1)
                 if let s = m.image, let url = URL(string: s) {
                     CachedAsyncImage(url: url) { $0.resizable().scaledToFit() } placeholder: { Color.clear }
                         .frame(width: 24, height: 24)
                 }
                 if m.count > 1 {
-                    Text("×\(m.count)").font(.system(size: 15, weight: .heavy).italic()).foregroundStyle(Self.giftColor)
+                    Text("×\(m.count)").font(.subheadline.weight(.semibold).italic()).foregroundStyle(Self.giftColor)
                         .contentTransition(.numericText())
                 }
             }
         case .emoji:
             HStack(spacing: 4) {
-                name(m).font(.system(size: 15))
+                name(m).font(.subheadline)
                 if let s = m.image, let url = URL(string: s) {
                     CachedAsyncImage(url: url) { $0.resizable().scaledToFit() } placeholder: { Color.clear }
                         .frame(width: 40, height: 40)
                 } else {
-                    emoji.rich(m.text).foregroundStyle(.white).font(.system(size: 15))
+                    emoji.rich(m.text).foregroundStyle(.white).font(.subheadline)
                 }
             }
         case .member, .like, .social, .ended:
             (name(m) + Text(m.text).foregroundStyle(.white.opacity(0.75)))
-                .font(.system(size: 14)).lineLimit(1)
+                .font(.subheadline).lineLimit(1)
         case .chat:
             HStack(alignment: .top, spacing: 4) {
                 badges(m).padding(.top, 1)
                 (name(m) + emoji.rich(m.text).foregroundStyle(.white))
-                    .font(.system(size: 15))
+                    .font(.subheadline)
                     .lineLimit(2)
             }
         }

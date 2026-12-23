@@ -232,7 +232,7 @@ struct DYNativeChatView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 10) {
+                LazyVStack(spacing: 12) {
                     if model.hasMore, !model.messages.isEmpty {
                         ProgressView()
                             .frame(maxWidth: .infinity).padding(.vertical, 8)
@@ -241,8 +241,8 @@ struct DYNativeChatView: View {
                     ForEach(Array(model.messages.enumerated()), id: \.element.rowKey) { i, m in
                         if showsTime(at: i) {
                             Text(DYNativeChatView.timeLabel(m.createdMS))
-                                .font(.caption2).foregroundStyle(.secondary)
-                                .padding(.top, 6)
+                                .font(.caption).foregroundStyle(.secondary)
+                                .padding(.top, 8)
                         }
                         // 左边 20 = 系统标题的左边距，消息头像跟标题头像对齐。
                         // 边距加在行里：加在整个列表上左右不等，滚到底时会横着偏 4pt
@@ -352,7 +352,7 @@ struct DYNativeChatView: View {
                 .font(.body)
                 .foregroundStyle(mine ? Color.white : Color.primary)
                 .textSelection(.enabled)
-                .padding(.horizontal, 12).padding(.vertical, 9)
+                .padding(.horizontal, 12).padding(.vertical, 8)
                 .background(mine ? theme.accent.color(for: scheme) : Color(.secondarySystemBackground),
                             in: .rect(cornerRadius: 16))
         case .sticker(let url, let w, let h):
@@ -376,7 +376,7 @@ struct DYNativeChatView: View {
                     .overlay(alignment: .bottomLeading) {
                         VStack(alignment: .leading, spacing: 2) {
                             if !title.isEmpty { Text(title).font(.footnote.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading) }
-                            if !author.isEmpty { Text("@" + author).font(.caption2).lineLimit(1).opacity(0.85) }
+                            if !author.isEmpty { Text("@" + author).font(.caption).lineLimit(1).opacity(0.85) }
                         }
                         .foregroundStyle(.white)
                         .padding(8)
@@ -397,7 +397,7 @@ struct DYNativeChatView: View {
         case .unsupported:
             Text("[暂不支持的消息类型，请到抖音查看]")
                 .font(.footnote).foregroundStyle(.secondary)
-                .padding(.horizontal, 12).padding(.vertical, 9)
+                .padding(.horizontal, 12).padding(.vertical, 8)
                 .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 16))
         }
     }
@@ -534,7 +534,7 @@ struct DYSendStateBadge: View {
         Group {
             if status == DYIMMessage.sendUnconfirmed {
                 Image(systemName: "exclamationmark.circle.fill")
-                    .font(.system(size: 16)).foregroundStyle(.red)
+                    .font(.callout).dynamicTypeSize(.large).foregroundStyle(.red)
                     .accessibilityLabel("发送结果未确认")
             } else if status == DYIMMessage.sending, slow {
                 ProgressView().controlSize(.mini)

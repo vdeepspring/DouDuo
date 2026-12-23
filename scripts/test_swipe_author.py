@@ -39,5 +39,13 @@ check("publisher(for: DYTwoFingerCurrentVideo.changed)" in host
       "侧栏开着时换视频，作者栏跟着换成新作者（作品播放器开着时不跟）")
 check(".padding(.trailing, inlineChrome ? DYDuoMetrics.windowRightInset : 0)" in extras,
       "侧栏资料头部整块让开右侧状态栏列")
-check(".sheet(item: $authorTarget)" in host and ".presentationDetents([.medium, .large])" in host, "点头像仍是半屏弹出")
+check("authorTarget" not in feed and "onAuthor: { openAuthorPage(item.author) }" in host
+      and "private func openAuthorPage(_ a: DYAweme.Author) { authorExpanded = true; openAuthorFull(a) }" in host,
+      "点头像直接进整页作者主页，没有半屏卡片")
+others = extras + (R / "DouyinMessages.swift").read_text() + (R / "DouyinLiveRoom.swift").read_text()
+check(not any(f".sheet(item: ${n}" in others for n in ("authorSheet", "chatAuthor", "author)", "liveAuthor")),
+      "作品播放器 / 私信 / 通知 / 直播间点头像也不弹卡片")
+author_screen = extras[extras.index("struct DYAuthorScreen: View"):]
+check('Text("网页版")' not in author_screen and "onWeb" not in feed[feed.index("struct DYUpstreamFeedScreen"):].split("DYAuthorScreen(")[1].split(")")[0],
+      "作者页没有「网页版」入口")
 sys.exit(1 if fails else 0)

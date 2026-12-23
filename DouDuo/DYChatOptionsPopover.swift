@@ -36,7 +36,7 @@ struct DYChatOptionsPopover: View {
                                 }
                             }
                             .frame(minHeight: 48)
-                            .padding(.horizontal, 18)
+                            .padding(.horizontal, 16)
                             .disabled(working != nil || option.disabled)
                         }
                         if let error {

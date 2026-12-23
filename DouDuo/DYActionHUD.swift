@@ -82,11 +82,11 @@ struct DYActionHUDView: View {
             Color.clear
             if model.visible {
                 HStack(spacing: 8) {
-                    Image(systemName: model.icon).font(.system(size: 16, weight: .semibold))
-                    Text(model.text).font(.system(size: 15, weight: .semibold)).lineLimit(2)
+                    Image(systemName: model.icon).font(.dyMediaName)
+                    Text(model.text).font(.dyMediaName).lineLimit(2)
                 }
                 .foregroundStyle(theme.media.onMedia.color(for: scheme))
-                .padding(.horizontal, 18).padding(.vertical, 11)
+                .padding(.horizontal, 16).padding(.vertical, 12)
                 .background(Capsule().fill(.black.opacity(0.72)))
                 .themeShadow(.mediaLabel)
                 .id(model.tick)

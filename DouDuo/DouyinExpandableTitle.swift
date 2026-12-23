@@ -184,7 +184,7 @@ struct DYVideoCaptionHeader: View {
 
     private var authorName: some View {
         Text(aweme.author.name)
-            .font(.subheadline.weight(.semibold))
+            .font(.dyMediaName)
             .lineLimit(1)
             .accessibilityIdentifier("douyin.description.author")
     }
@@ -194,7 +194,7 @@ struct DYVideoCaptionHeader: View {
         if aweme.author.uid?.isEmpty == false || aweme.author.secUid?.isEmpty == false {
             Button { Task { await follow() } } label: {
                 Text(isFollowed ? "已关注" : "关注")
-                    .font(stacksAuthorInfo ? .caption.weight(.semibold) : .subheadline.bold())
+                    .font(stacksAuthorInfo ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
                     .frame(minWidth: stacksAuthorInfo ? 44 : nil, minHeight: stacksAuthorInfo ? 28 : 44,
@@ -210,13 +210,13 @@ struct DYVideoCaptionHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 if closeAtLeading { closeButton }
                 CachedAsyncImage(url: aweme.author.avatar.flatMap(URL.init(string:))) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     Image(systemName: "person.crop.circle.fill")
-                        .font(.system(size: 30)).foregroundStyle(.themeTextSecondary)
+                        .font(.title).foregroundStyle(.themeTextSecondary)
                 }
                 .frame(width: 32, height: 32)
                 .clipShape(Circle())
@@ -236,7 +236,7 @@ struct DYVideoCaptionHeader: View {
             }
             .padding(.trailing, authorTrailingInset)
             if let followError {
-                Text(followError).font(.caption).foregroundStyle(theme.status.danger.color(for: scheme))
+                Text(followError).font(.dyNote).foregroundStyle(theme.status.danger.color(for: scheme))
             }
             Text(DYCaptionText.styled(aweme.desc, hashtags: aweme.hashtagNames ?? [],
                                      foreground: theme.accent.color(for: scheme),

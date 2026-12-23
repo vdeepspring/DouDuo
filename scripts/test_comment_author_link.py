@@ -20,7 +20,7 @@ def check(name, ok):
 check("环境键 dyOpenCommentAuthor 已声明",
       re.search(r"@Entry var dyOpenCommentAuthor: \(\(DYAweme\.Author\) -> Void\)\? = nil", src) is not None)
 
-injections = re.findall(r"\.environment\(\\\.dyOpenCommentAuthor, \{ a in showComments = false; authorTarget = a \}\)", src)
+injections = re.findall(r"\.environment\(\\\.dyOpenCommentAuthor, \{ a in openAuthorPage\(a\) \}\)", src)
 check("feed 页注入了作者主页回调", len(injections) == 1)
 
 check("评论面板读取该环境键",

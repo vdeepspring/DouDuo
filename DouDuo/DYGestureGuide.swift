@@ -77,12 +77,12 @@ private struct DYGestureGuideCard: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 16) {
                 Text("手势说明")
-                    .font(.title3.weight(.bold))
+                    .font(.title3.weight(.semibold))
                     .foregroundStyle(.white)
                 ForEach(items) { item in
                     HStack(alignment: .top, spacing: 12) {
                         Image(systemName: item.symbol)
-                            .font(.system(size: 17, weight: .semibold))
+                            .font(.headline)
                             .foregroundStyle(.white)
                             .frame(width: 36, height: 36)
                             .background(Circle().fill(.white.opacity(0.16)))
@@ -105,11 +105,11 @@ private struct DYGestureGuideCard: View {
                 .foregroundStyle(.black)
                 .accessibilityIdentifier("douyin.gestureGuide.done")
             }
-            .padding(22)
+            .padding(24)
             .frame(maxWidth: 360)
             .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.ultraThinMaterial))
             .environment(\.colorScheme, .dark)
-            .padding(.horizontal, 28)
+            .padding(.horizontal, 24)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("douyin.gestureGuide")
         }

@@ -216,7 +216,7 @@ struct DYNativeForwardPanel: View {
                                 Image(systemName: "checkmark.circle.fill")
                                     .symbolRenderingMode(.palette)
                                     .foregroundStyle(.white, Color(red: 1, green: 0.17, blue: 0.33))
-                                    .font(.system(size: 20, weight: .semibold))
+                                    .font(.title3.weight(.semibold))
                                     .offset(x: 2, y: 2)
                             }
                         }

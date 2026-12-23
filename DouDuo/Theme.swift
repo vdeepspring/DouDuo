@@ -64,6 +64,28 @@ struct DDTheme {
     let accent = DDColor(Color(red: 1.0, green: 0.17, blue: 0.33))
 }
 
+/// 全 App 的文字档位。都建在系统文字样式上，跟着系统「文字大小」变；括号里是默认大小。
+/// 同一种文字在哪一页都用同一档，新页面从这里挑，别再写死字号（scripts/test_type_scale.py 会拦）。
+extension Font {
+    /// 列表里的人名、标题（17 半粗）
+    static let dyListName = Font.headline
+    /// 叠在画面上的人名（15 半粗）
+    static let dyMediaName = Font.subheadline.weight(.semibold)
+    /// 评论里的人名（13 半粗）
+    static let dyCommentName = Font.footnote.weight(.semibold)
+    /// 辅助说明、简介、空状态、出错提示（13）
+    static let dyNote = Font.footnote
+    /// 时间、地区、数量（12）
+    static let dyMeta = Font.caption
+    /// 角标（11 半粗），只给「直播中」「作者」这类小标签
+    static let dyBadge = Font.caption2.weight(.semibold)
+}
+
+extension View {
+    /// 叠在画面上的文字也跟系统文字大小变，但到此为止，再大会盖住画面、挤掉按钮
+    func dyMediaTypeLimit() -> some View { dynamicTypeSize(...DynamicTypeSize.xxLarge) }
+}
+
 extension EnvironmentValues {
     @Entry var appTheme = DDTheme()
     /// 界面放大系数：目前固定 1（不做全局缩放）；PR 里播放器部分用到，先给个默认值

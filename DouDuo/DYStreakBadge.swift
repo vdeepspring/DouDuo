@@ -4,7 +4,7 @@ struct DYStreakBadge: View {
     let streak: DYConversationStreak
 
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 4) {
             CachedAsyncImage(url: streak.icon.flatMap(URL.init(string:))) { image in
                 image.resizable().scaledToFit()
             } placeholder: {

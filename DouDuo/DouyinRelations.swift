@@ -58,6 +58,13 @@ extension DouyinBridge {
     /// - 粉丝：source_type=1（最近粉丝）时靠 max_time 翻页，offset 无效
     /// 所以这里用「服务端回的游标」优先，offset 只作为没有游标时的兜底。
     func relationList(_ kind: DYRelationKind, uid: String, secUid: String, cursor: DYRelationCursor) async throws -> (items: [DYRelationUser], next: DYRelationCursor, hasMore: Bool, total: Int) {
+        #if DEBUG
+        // 不登录也能看列表排版（配合 DOUDUO_RELATIONS_PROBE）
+        if ProcessInfo.processInfo.environment["DOUDUO_RELATIONS_FIXTURE"] == "1" {
+            let names = [("山里的木匠", "只做榫卯，慢慢来"), ("Hank", ""), ("名字特别特别特别特别特别长的一位朋友在这里", "简介也很长，看看会不会把行撑高或者换到第二行去")]
+            return (names.enumerated().map { DYRelationUser(uid: "\($0)", secUid: "", name: $1.0, avatar: nil, signature: $1.1) }, cursor, false, 3)
+        }
+        #endif
         let js = kind == .following ? Self.relationFollowingJS : Self.relationFollowerJS
         let d = try await call(js, args: ["uid": uid, "sec": secUid,
                                           "offset": String(cursor.offset),
@@ -172,7 +179,7 @@ struct DYRelationsScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Button { dismiss() } label: {
                     Image(systemName: "chevron.left").font(.headline.weight(.semibold)).foregroundStyle(Color.primary)
                         .frame(width: 40, height: 40)
@@ -184,7 +191,7 @@ struct DYRelationsScreen: View {
                     .font(.headline).foregroundStyle(Color.primary).shadow(radius: 3)
                 Spacer()
             }
-            .padding(.leading, 22).padding(.top, 10)
+            .padding(.leading, 4).padding(.top, 8)   // 点按区 40 宽，箭头本身跟下面内容左对齐
 
             ScrollView {
                 LazyVStack(spacing: 0) {
@@ -204,11 +211,11 @@ struct DYRelationsScreen: View {
                             }
                     }
                     if model.loading {
-                        ProgressView().tint(.primary).padding(.vertical, 20)
+                        ProgressView().tint(.primary).padding(.vertical, 16)
                     } else if let e = model.error {
-                        Text(e).font(.footnote).foregroundStyle(Color.primary.opacity(0.7)).padding(.vertical, 20)
+                        Text(e).font(.footnote).foregroundStyle(Color.primary.opacity(0.7)).padding(.vertical, 16)
                     } else if !model.hasMore, !model.items.isEmpty {
-                        Text("到底了").font(.caption).foregroundStyle(Color.primary.opacity(0.5)).padding(.vertical, 20)
+                        Text("到底了").font(.dyNote).foregroundStyle(Color.primary.opacity(0.5)).padding(.vertical, 16)
                     } else if model.items.isEmpty {
                         Text(kind == .following ? "还没有关注任何人" : "还没有粉丝").font(.footnote)
                             .foregroundStyle(Color.primary.opacity(0.7)).frame(maxWidth: .infinity).padding(.top, 40)
@@ -234,8 +241,7 @@ struct DYRelationsScreen: View {
                 DYAuthorScreen(bridge: bridge,
                                author: DYAweme.Author(name: u.name, avatar: u.avatar,
                                                       secUid: u.secUid.isEmpty ? nil : u.secUid,
-                                                      uid: u.uid.isEmpty ? nil : u.uid),
-                               onWeb: { _ in })
+                                                      uid: u.uid.isEmpty ? nil : u.uid))
             }
         }
     }
@@ -261,14 +267,14 @@ struct DYRelationsScreen: View {
             CachedAsyncImage(url: u.avatar.flatMap(URL.init(string:))) { img in img.resizable().scaledToFill() }
                 placeholder: { Color.primary.opacity(0.1) }
                 .frame(width: 48, height: 48).clipShape(Circle())
-            VStack(alignment: .leading, spacing: 3) {
-                Text(u.name).font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(u.name).font(.dyListName).foregroundStyle(Color.primary).lineLimit(1)
                 if !u.signature.isEmpty {
-                    Text(u.signature).font(.caption).foregroundStyle(Color.primary.opacity(0.6)).lineLimit(1)
+                    Text(u.signature).font(.dyNote).foregroundStyle(Color.primary.opacity(0.6)).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 16).padding(.vertical, 10)
+        .padding(.horizontal, 16).padding(.vertical, 8)
     }
 }

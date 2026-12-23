@@ -94,7 +94,7 @@ struct DDReleaseNotesSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
                     if case .update = mode {
                         Text("新版本 \(version)（当前 \(DDUpdateChecker.currentVersion)）。打开电脑上的一键签就会自动装上新版，登录态会保留。还没装一键签的点「去一键签更新」到 oneduo.app 下载。")
                             .font(.subheadline).foregroundStyle(.secondary)
@@ -111,7 +111,7 @@ struct DDReleaseNotesSheet: View {
                         HStack { Spacer(); ProgressView(); Spacer() }.padding(.top, 40)
                     }
                 }
-                .padding(.horizontal, 20).padding(.vertical, 16)
+                .padding(.horizontal, 16).padding(.vertical, 16)
                 .frame(maxWidth: 640, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
@@ -145,9 +145,9 @@ struct DDReleaseNotesSheet: View {
     @ViewBuilder private func block(_ b: DDReleaseNotes.Block) -> some View {
         switch b {
         case .title(let s):
-            Text(DDReleaseNotes.inline(s)).font(.title3.weight(.bold)).padding(.bottom, 2)
+            Text(DDReleaseNotes.inline(s)).font(.title3.weight(.semibold)).padding(.bottom, 2)
         case .heading(let s):
-            Text(DDReleaseNotes.inline(s)).font(.headline).padding(.top, 10)
+            Text(DDReleaseNotes.inline(s)).font(.headline).padding(.top, 8)
         case .sub(let s):
             Text(DDReleaseNotes.inline(s)).font(.subheadline.weight(.semibold)).padding(.top, 4)
         case .bullet(let s):

@@ -18,9 +18,9 @@ struct DYProductPill: View {
 
     private var pill: some View {
         Button(action: open) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Image(systemName: "cart.fill")
-                    .font(.caption.weight(.bold))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(theme.status.warning.color(for: scheme))
                 if let s = product.image, let u = URL(string: s) {
                     CachedAsyncImage(url: u) { img in img.resizable().scaledToFill() } placeholder: { Color.clear }
@@ -33,14 +33,14 @@ struct DYProductPill: View {
                     .lineLimit(1)
                 if let sales = product.sales, sales > 0 {
                     Text("已售\(DYProductPill.salesText(sales))")
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(foreground.opacity(0.7))
                         .lineLimit(1)
                         .fixedSize()
                 }
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 5)
+            .padding(.vertical, 4)
             .background(Capsule().fill(.black.opacity(0.38)))
             .contentShape(Capsule())
         }

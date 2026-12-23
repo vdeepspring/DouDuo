@@ -20,7 +20,7 @@ struct DYChatComposer: View {
                     Button("复制输入并恢复") { Task { await model.copyAndRecover() } }
                 }
                     .font(.footnote)
-                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .padding(.horizontal, 16).padding(.vertical, 8)
                     .glassEffect(.regular, in: .capsule)
                     .accessibilityIdentifier("douyin.messages.composer.error")
             }
@@ -37,11 +37,11 @@ struct DYChatComposer: View {
                     // 系统键盘和多数第三方键盘没有「收起」键：输入时给一个写明「收起」的按钮
                     Button { focused = false } label: {
                         HStack(spacing: 2) {
-                            Image(systemName: "chevron.down").font(.caption2.weight(.bold))
+                            Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
                             Text("收起").font(.caption)
                         }
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 9).frame(height: 44)
+                        .padding(.horizontal, 8).frame(minHeight: 44)
                         .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
@@ -59,7 +59,7 @@ struct DYChatComposer: View {
                                 .accessibilityHidden(true)
                         }
                     }
-                    .padding(.leading, focused ? 2 : 16).padding(.trailing, 6)
+                    .padding(.leading, focused ? 2 : 16).padding(.trailing, 8)
                     .frame(minHeight: 44)   // 单行时跟图标同一条中线
                 emojiButton
                 if model.canSend {
@@ -114,7 +114,7 @@ struct DYChatComposer: View {
         PhotosPicker(selection: $pickedPhoto, matching: .images, photoLibrary: .shared()) {
             Group {
                 if photoLoading { ProgressView() }
-                else { Image(systemName: "photo").font(.system(size: 19)).foregroundStyle(.primary) }
+                else { Image(systemName: "photo").font(.title3).foregroundStyle(.primary) }
             }
             .frame(width: 44, height: 44).contentShape(.circle)
         }
@@ -143,7 +143,7 @@ struct DYChatComposer: View {
         } label: {
             Group {
                 Image(systemName: emojiOpen ? "keyboard" : "face.smiling")
-                    .font(.system(size: 21)).foregroundStyle(.primary)
+                    .font(.title3).foregroundStyle(.primary)
             }
             .frame(width: 40, height: 44).contentShape(.rect)
         }
@@ -176,7 +176,7 @@ private struct DYChatEmojiPanel: View {
 
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: columns, spacing: 6) {
+            LazyVGrid(columns: columns, spacing: 8) {
                 ForEach(store.names, id: \.self) { name in
                     Button { onInsert(name) } label: {
                         if let img = store.images[name] {
@@ -190,14 +190,14 @@ private struct DYChatEmojiPanel: View {
                     .accessibilityLabel(name)
                 }
             }
-            .padding(10)
+            .padding(8)
             .padding(.bottom, 36)
         }
         .frame(height: 220)
         .overlay { if store.names.isEmpty { ProgressView() } }
         .overlay(alignment: .bottomTrailing) {
             Button(action: onDelete) {
-                Image(systemName: "delete.left").font(.system(size: 18, weight: .regular))
+                Image(systemName: "delete.left").font(.title3)
                     .frame(width: 52, height: 36).contentShape(.rect)
             }
             .buttonStyle(.plain)
@@ -241,7 +241,7 @@ private struct DYChatPhotoConfirm: View {
                 .accessibilityIdentifier("douyin.messages.photo.send")
             }
         }
-        .padding(20)
+        .padding(16)
         .accessibilityIdentifier("douyin.messages.photo.confirm")
     }
 }

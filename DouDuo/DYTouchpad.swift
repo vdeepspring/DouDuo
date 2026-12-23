@@ -89,7 +89,7 @@ struct DYTouchpadPane: View {
                         .accessibilityValue("\(dm.items.count)")
                 }
                 DYCornerBrackets()
-                    .padding(.horizontal, 20).padding(.vertical, 18)
+                    .padding(.horizontal, 16).padding(.vertical, 16)
                     .allowsHitTesting(false)
                 if let hint {
                     Text(hint).font(.footnote).foregroundStyle(Color.white.opacity(0.45))

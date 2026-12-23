@@ -772,7 +772,7 @@ struct PlayerPage: View {
             }
         }
         .overlay(alignment: .topLeading) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 playbackBadge(offlinePosition: offlinePosition)
                     .allowsHitTesting(false)
                 // 平时不显示：长按下滑锁定倍速后才出现（之后点它在各档间切），滑走即收
@@ -1157,9 +1157,9 @@ struct PlayerPage: View {
     private var speedButton: some View {
         Button(action: cycleRate) {
             Label(rateText(effectiveRate), systemImage: "speedometer")
-                .font(.caption.weight(.bold)).monospacedDigit()
+                .font(.caption.weight(.semibold)).monospacedDigit()
                 .foregroundStyle(.white)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 12)
                 .frame(minHeight: 32)
                 .background(.black.opacity(0.45), in: .capsule)
                 .contentShape(Rectangle())
@@ -1333,7 +1333,7 @@ struct PlayerPage: View {
     }
 
     private var seekHUD: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 12) {
             Group {
                 if let img = previewImage {
                     Image(uiImage: img).resizable().aspectRatio(contentMode: .fill)
@@ -1344,7 +1344,7 @@ struct PlayerPage: View {
             .frame(width: 196 * ui, height: 110 * ui)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             HStack(spacing: 8) {
-                Text(fmt(seekPreview)).font(.subheadline.weight(.bold).monospacedDigit())
+                Text(fmt(seekPreview)).font(.subheadline.weight(.semibold).monospacedDigit())
                 Text("/ " + fmt(duration)).font(.caption.monospacedDigit()).opacity(0.6)
                 Text((seekDelta >= 0 ? "+" : "") + String(format: "%.0fs", seekDelta))
                     .font(.caption.weight(.semibold))

@@ -18,7 +18,7 @@ struct DYLiveAudioOnlyCover: View {
                         .clipped()
                     Color.black.opacity(0.45)
                 }
-                VStack(spacing: 14) {
+                VStack(spacing: 16) {
                     if let art {
                         CachedAsyncImage(url: art) { $0.resizable().aspectRatio(contentMode: .fill) } placeholder: { Color.black }
                             .frame(width: 112, height: 112)

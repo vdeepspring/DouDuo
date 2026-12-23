@@ -18,13 +18,18 @@ check(all(x not in every for x in ("messageRail", "DYMessageDivider", "DYEdgeSwi
 bg = screen[screen.index("        splitView\n"):screen.index(".overlay {", screen.index("        splitView\n"))]
 check("DYChatWebSurface(" in bg, "发消息用的网页一直挂在分栏后面")
 check(".navigationBarBackButtonHidden(composer.working)" in screen, "图片发送中不能退出聊天")
-check(".toolbarVisibility(sizeClass == .compact && navigation.isChat ? .hidden : .automatic, for: .tabBar)" in screen, "外屏进聊天收起标签栏，内屏分栏时留着")
+check(".toolbarVisibility(singleColumn && navigation.isChat ? .hidden : .automatic, for: .tabBar)" in screen, "单栏进聊天收起标签栏，两栏时留着")
+check("$0.size.width >= 700" in screen and ".environment(\\.horizontalSizeClass, singleColumn ? .compact : .regular)" in screen, "内屏竖放收成一栏，横放两栏，用同一个分栏")
+check("DYMessageListStyle(sidebar: !singleColumn)" in screen, "两栏时左栏是系统侧边栏样式")
 check(".toolbarRole(.editor)\n        .navigationBarTitleDisplayMode(.inline)" in screen, "聊天标题靠左且滚动时不消失")
 chat, comp, head = ((R / f).read_text() for f in ("DYNativeChatView.swift", "DYChatComposer.swift", "DYChatHeader.swift"))
 check(".scrollEdgeEffectStyle(.soft, for: .vertical)" in chat, "消息滑到标题和输入框附近柔和渐隐")
 check("bubbleRow(m).padding(.leading, 20).padding(.trailing, 12)" in chat and "width: 36, height: 36" in chat and "width: 36, height: 36" in head, "标题头像和消息头像左边对齐、一样大")
 check("GlassEffectContainer(" in comp and comp.count(".glassEffect(.regular.interactive()") == 2, "输入框是系统玻璃，图片单独一颗，按下有反馈")
-check("ignoresSafeAreaEdges: [.top, .horizontal])" in screen, "标题后面只剩背景，消息不跟标题头像重叠")
+check("background(color, ignoresSafeAreaEdges: [.top, .horizontal])" in (R / "DouyinMessages.swift").read_text(), "标题后面只剩背景，消息不跟标题头像重叠")
+check(".toolbarTitleDisplayMode(.inlineLarge)" in screen, "大标题和通知按钮同一行")
+check(screen.count("DYMessageSidebarBackground(on: !singleColumn)") == 2, "左栏各页底色一致，跟聊天分开")
+check(screen.count("DYMessageTopFade(color:") == 2, "聊天和会话列表滚动时都不从标题后面透出来")
 bar = screen[screen.index("private var composerBar"):][:3200]
 check(".frame(height: 36)" in bar and ".ignoresSafeArea(edges: [.bottom, .horizontal])" in bar, "输入框下面只剩背景，不透出消息")
 streak = screen[screen.index("row.streak != snapshot.streak"):][:700]

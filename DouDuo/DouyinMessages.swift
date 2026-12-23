@@ -30,21 +30,12 @@ final class DYMessageCache: ObservableObject {
     @Published var follower: [String: Int] = [:]
     private var followChecked = Set<String>()
 
-    /// 名字旁的关系标签，文案与抖音网页版关注按钮一致（webpack 常量 vc：
-    /// Followed「已关注」/ FollowEach「相互关注」/ FollowByOther「回关」= 对方关注了我、我没关注）。
-    /// 消息列表里「回关」读起来像按钮，换成「关注了你」，意思相同；「已关注」不打标（默认情况，打了是噪音）。
     /// 对方关注了我（follower_status > 0，含互关）→ 头像上的红心
     func followsMe(_ row: DYConversationRow) -> Bool {
         guard row.kind == 1, let sec = row.sec, !sec.isEmpty else { return false }
         return (follower[sec] ?? 0) > 0 || follow[sec] == 2
     }
 
-    func relationLabel(_ row: DYConversationRow) -> DYRelationLabel? {
-        guard row.kind == 1, let sec = row.sec, !sec.isEmpty else { return nil }
-        // 「粉丝」已由头像红心表达，名字旁只留「相互关注」
-        let label = DYRelationLabel.from(follow: follow[sec], follower: follower[sec])
-        return label == .mutual ? label : nil
-    }
     /// Local to this account. Hiding never deletes the official conversation or history.
     @Published private(set) var hiddenConversations: [String: DYConversationRow] = [:]
 
@@ -696,6 +687,36 @@ enum DYNoticeKind {
 
 // MARK: - 根页
 
+/// 顶部安全区：标题后面只剩背景，内容在标题下沿淡出，不会从标题后面透出来
+private struct DYMessageTopFade: View {
+    let color: Color
+    let height: CGFloat
+    var body: some View {
+        VStack(spacing: 0) {
+            Color.clear.frame(height: 1).background(color, ignoresSafeAreaEdges: [.top, .horizontal])
+            LinearGradient(colors: [color, color.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: height)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// 两栏时左栏的底色：浅色下系统侧边栏也是白的，跟聊天分不开，统一垫系统次级底色
+private struct DYMessageSidebarBackground: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        content.scrollContentBackground(on ? .hidden : .automatic)
+            .background(on ? Color(.secondarySystemBackground) : .clear)
+    }
+}
+
+/// 两栏时左栏用系统侧边栏样式（选中是圆角）；单栏时是普通列表
+private struct DYMessageListStyle: ViewModifier {
+    let sidebar: Bool
+    func body(content: Content) -> some View {
+        if sidebar { content.listStyle(.sidebar) } else { content.listStyle(.plain) }
+    }
+}
+
 struct DYMessagesScreen: View {
     let bridge: DouyinBridge
     /// 从转发成功页打开时是整页弹出，要有关闭键；放在标签栏里时没有
@@ -706,6 +727,9 @@ struct DYMessagesScreen: View {
     var forwardedShare: DYForwardReceipt? = nil
 
     @Environment(\.horizontalSizeClass) private var sizeClass
+    /// 宽度够不够放两栏。内屏竖放（669）不够：名字都被截断，一次只看一栏；横放（951）才分左右
+    @State private var fitsTwoColumns = true
+    private var singleColumn: Bool { sizeClass == .compact || !fitsTwoColumns }
     @State private var navigation = DYMessageNavigation()
     @State private var openingChat: String?
     /// 网页 DOM 真的切到这条会话了没有：没切之前用原生遮罩盖住，避免闪一下会话列表
@@ -1011,6 +1035,7 @@ struct DYMessagesScreen: View {
             NavigationStack(path: $navigation.path) {
                 conversationList
                     .navigationDestination(for: DYMessagePage.self) { page in
+                        Group {
                         switch page {
                         case .notices:
                             DYNoticeCenterScreen(bridge: bridge, counts: counts, onWeb: onWeb,
@@ -1035,6 +1060,9 @@ struct DYMessagesScreen: View {
                                 },
                                 onOpeningChanged: { openingChat = $0 ? "stranger" : nil })
                         }
+                        }
+                        .modifier(DYMessageSidebarBackground(on: !singleColumn))
+                        .toolbar(removing: .sidebarToggle)
                     }
             }
             .toolbar(removing: .sidebarToggle)
@@ -1042,8 +1070,11 @@ struct DYMessagesScreen: View {
             NavigationStack { detail }
         }
         .navigationSplitViewStyle(.balanced)
+        // 只告诉分栏「按窄屏排」，由系统收成一栏；同一个分栏，转屏时聊天和输入框都不重建
+        .environment(\.horizontalSizeClass, singleColumn ? .compact : .regular)
+        .onGeometryChange(for: Bool.self) { $0.size.width >= 700 } action: { fitsTwoColumns = $0 }
         // 单栏时进了聊天就收起标签栏，返回再出来；内屏列表还在旁边，标签栏留着
-        .toolbarVisibility(sizeClass == .compact && navigation.isChat ? .hidden : .automatic, for: .tabBar)
+        .toolbarVisibility(singleColumn && navigation.isChat ? .hidden : .automatic, for: .tabBar)
     }
 
     /// 单栏时显示哪一栏：开着聊天就是聊天。系统返回键和右滑返回会把它写回列表
@@ -1145,7 +1176,12 @@ struct DYMessagesScreen: View {
                 }
             }
         }
-        .listStyle(.plain)
+        .modifier(DYMessageListStyle(sidebar: !singleColumn))
+        .modifier(DYMessageSidebarBackground(on: !singleColumn))
+        .scrollEdgeEffectStyle(.soft, for: .vertical)
+        .overlay(alignment: .top) {
+            DYMessageTopFade(color: singleColumn ? Color(.systemBackground) : Color(.secondarySystemBackground), height: 12)
+        }
         .overlay {
             if !trimmedQuery.isEmpty {
                 if matchedConversations.isEmpty && matchedFriends.isEmpty { ContentUnavailableView.search(text: trimmedQuery) }
@@ -1165,7 +1201,8 @@ struct DYMessagesScreen: View {
         .refreshable { await loadRoot() }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "搜索")
         .navigationTitle("信息")
-        .navigationBarTitleDisplayMode(.large)
+        // 大标题跟通知按钮同一行，按钮不单独悬在标题上面
+        .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar {
             if let onClose {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1183,7 +1220,7 @@ struct DYMessagesScreen: View {
     }
 
     private func conversationRow(_ row: DYConversationRow) -> some View {
-        DYConversationCell(row: row, relation: cache.relationLabel(row), followsMe: cache.followsMe(row))
+        DYConversationCell(row: row, followsMe: cache.followsMe(row))
             .tag(row.id)
             .accessibilityIdentifier("douyin.conversation.row")
             .accessibilityValue(row.isPinned == true ? "已置顶" : "")
@@ -1671,15 +1708,7 @@ struct DYMessagesScreen: View {
                     onDelete: DYNativeSwitch.deleteMessage.on ? { m in Task { await deleteNativeMessage(m) } } : nil)
                     .task { await DYEmojiStore.shared.load(bridge: bridge) }
                     // 标题后面只剩背景，消息在标题下沿淡出，头像不会叠在一起
-                    .overlay(alignment: .top) {
-                        VStack(spacing: 0) {
-                            Color.clear.frame(height: 1)
-                                .background(Color.ddMessageChatBackground, ignoresSafeAreaEdges: [.top, .horizontal])
-                            LinearGradient(colors: [.ddMessageChatBackground, Color.ddMessageChatBackground.opacity(0)], startPoint: .top, endPoint: .bottom)
-                                .frame(height: 24)
-                        }
-                        .allowsHitTesting(false)
-                    }
+                    .overlay(alignment: .top) { DYMessageTopFade(color: .ddMessageChatBackground, height: 24) }
             }
         }
         .safeAreaBar(edge: .bottom) { composerBar }
@@ -3086,7 +3115,7 @@ struct DYStrangerListScreen: View {
     }
 
     private func line(_ row: DYConversationRow) -> some View {
-        DYConversationCell(row: row, relation: cache.relationLabel(row), followsMe: cache.followsMe(row))
+        DYConversationCell(row: row, followsMe: cache.followsMe(row))
     }
 
     /// 共用同一个网页聊天；嵌入模式由父级保存陌生人列表作为返回目的地。

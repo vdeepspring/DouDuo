@@ -2,8 +2,6 @@ import SwiftUI
 
 struct DYConversationCell: View {
     let row: DYConversationRow
-    /// 对方和我的关注关系（关注了你 / 相互关注），名字后面一枚小标签
-    var relation: DYRelationLabel? = nil
     /// 对方关注了我：头像右下角一颗红底爱心
     var followsMe = false
 
@@ -21,9 +19,8 @@ struct DYConversationCell: View {
             }
             .accessibilityHidden(!followsMe)
         } title: {
-            // 名字优先：放不下时先省关系标签，再省火花
+            // 名字优先：放不下时省掉火花
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) { name; tag; streak }
                 HStack(spacing: 6) { name; streak }
                 name
             }
@@ -31,7 +28,6 @@ struct DYConversationCell: View {
     }
 
     private var name: some View { Text(row.name).font(.headline).lineLimit(1) }
-    @ViewBuilder private var tag: some View { if let relation { DYRelationTag(label: relation) } }
     @ViewBuilder private var streak: some View { if let streak = row.streak { DYStreakBadge(streak: streak) } }
 }
 

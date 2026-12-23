@@ -31,7 +31,8 @@ print("relation ok")
 
     def test_wiring(self):
         self.assertIn("u.follower_status", MSG)
-        self.assertIn("relation: cache.relationLabel(row)", MSG)
+        # 会话列表只留头像红心，「相互关注」标签只在通知里用
+        self.assertNotIn("relationLabel(row)", MSG)
         # 对方关注了我 → 头像右下红心（看 follower_status，不是我关注了谁）
         self.assertIn("followsMe: cache.followsMe(row)", MSG)
         self.assertIn("(follower[sec] ?? 0) > 0", MSG)

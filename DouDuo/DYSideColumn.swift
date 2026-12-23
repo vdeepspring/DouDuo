@@ -125,7 +125,7 @@ struct DYSideColumnTabs: View {
             DYChannelPicker(tab: tab, onTab: onTab)
                 .fixedSize()
                 .padding(2)
-                .modifier(DYSideColumnGlass())
+                .modifier(DYSideColumnGlass(shadesContent: false))
             Button(action: onSearch) {
                 Image(systemName: "magnifyingglass")
                     .font(.headline)
@@ -155,8 +155,12 @@ private struct DYChannelPicker: UIViewRepresentable {
         // 选中是压暗的一块，跟底部标签栏一样；系统默认的浅灰在亮画面上看不清白字
         view.selectedSegmentTintColor = .black.withAlphaComponent(0.4)
         let body = UIFont.preferredFont(forTextStyle: .headline)
-        view.setTitleTextAttributes([.font: UIFont.systemFont(ofSize: body.pointSize, weight: .medium), .foregroundColor: UIColor.white], for: .normal)
-        view.setTitleTextAttributes([.font: UIFont.systemFont(ofSize: body.pointSize, weight: .bold), .foregroundColor: UIColor.white], for: .selected)
+        let shade = NSShadow()
+        shade.shadowColor = UIColor.black.withAlphaComponent(DYSideColumnGlass.shade.opacity)
+        shade.shadowBlurRadius = DYSideColumnGlass.shade.radius
+        shade.shadowOffset = CGSize(width: 0, height: DYSideColumnGlass.shade.y)
+        view.setTitleTextAttributes([.font: UIFont.systemFont(ofSize: body.pointSize, weight: .medium), .foregroundColor: UIColor.white, .shadow: shade], for: .normal)
+        view.setTitleTextAttributes([.font: UIFont.systemFont(ofSize: body.pointSize, weight: .bold), .foregroundColor: UIColor.white, .shadow: shade], for: .selected)
         view.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
         view.onReselect = { [weak coordinator = context.coordinator] in coordinator?.changed($0) }
         view.accessibilityIdentifier = "douyin.channel"
@@ -239,12 +243,15 @@ struct DYSystemEdgeProbe: ViewModifier {
 }
 
 /// 按钮列和顶部频道的底：高透玻璃（系统给照片 / 视频上控件用的那种），背后的画面基本看得清。
-/// 高透玻璃自己不压暗，按规范在下面垫一层 35% 的黑，亮画面上白图标才看得清
+/// 下面不垫黑：垫了整根发灰，画面透不过来。亮画面上靠图标和数字自己的淡阴影看清
 struct DYSideColumnGlass: ViewModifier {
+    nonisolated static let shade = (opacity: 0.4, radius: 3.0, y: 0.5)
+    /// 频道是系统分段控件，阴影写在它的字上；整个加会连选中那块一起描边
+    var shadesContent = true
     func body(content: Content) -> some View {
         content
+            .shadow(color: .black.opacity(shadesContent ? Self.shade.opacity : 0), radius: Self.shade.radius, y: Self.shade.y)
             .glassEffect(.clear.interactive(), in: .capsule)
-            .background(.black.opacity(0.35), in: .capsule)
             .environment(\.colorScheme, .dark)
     }
 }

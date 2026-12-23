@@ -574,7 +574,6 @@ struct DYConceptLiveColumn: View {
         .frame(width: DYConceptMetrics.width)
         .ddConceptRailBackground()
         .frame(width: DYRailCapsule.columnWidth)
-        .themeShadow(.mediaLabel)
     }
 }
 

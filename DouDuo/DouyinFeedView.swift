@@ -3582,7 +3582,6 @@ struct DYUpstreamVideoPage: View {
         .allowsHitTesting(!chromeHidden)
         .accessibilityHidden(chromeHidden)
         .frame(width: DYRailCapsule.columnWidth)
-        .themeShadow(.mediaLabel)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("douyin.video.actions")
     }

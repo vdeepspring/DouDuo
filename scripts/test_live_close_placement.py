@@ -74,15 +74,23 @@ class LiveClosePlacementTests(unittest.TestCase):
         self.assertIn('accessibilityIdentifier("live.room.gift")', page)
         self.assertIn('accessibilityIdentifier("live.room.share")', page)
         self.assertIn("HStack(alignment: .bottom, spacing: 12)", page)
-        # 铺满按钮：进房后紧挨关闭键（右上、右下两种位置），预览一处（简洁/极简由右侧胶囊接管），共用 fillButton
-        self.assertEqual(page.count("fillButton"), 4)
-        self.assertIn("fillButton\n                    closeX(action: model.leaveRoom", page)
+        # 铺满：进房后收进「更多」，只在画面和屏幕同方向时出现；fillButton 只剩预览一处（定义 + 使用）
+        self.assertEqual(page.count("fillButton"), 2)
+        self.assertIn("moreButton(geo, canFill: canFill(geo.size))", page)
+        # 整页进房：× 在侧边列、礼物 / 转发 / 横屏 / 更多一根胶囊；外屏横放矮，× 紧挨胶囊，不顶出屏幕
+        rail = page.split("private func sideRail", 1)[1].split("private func canFill", 1)[0]
+        order = [rail.index(x) for x in ("closeButton", "giftButton", "shareButton", "DYLiveLandscapeButton", "moreButton(")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("DYLiveStage.closeBottom(", rail)
+        self.assertIn("DYLiveStage.steadyHeight(", rail)
+        self.assertIn("DYSideColumnGlass()", rail)
         self.assertIn('accessibilityIdentifier("live.room.fill")', page)
         self.assertIn("let fillWidth = model.fillScreen", SOURCE)
         gift = page.split('accessibilityIdentifier("live.room.gift")', 1)[0].rsplit("Button {", 1)[1]
         self.assertIn("onWeb(room.webURL)", gift)
         self.assertIn("input", page)
-        self.assertEqual(page.count('id: "live.room.close"'), 2)
+        # × 只有一份定义（closeButton），整页、分屏右上、分屏右下共用
+        self.assertEqual(page.count('id: "live.room.close"'), 1)
         self.assertIn("DYLiveRoomSwipe.action(width: value.translation.width, clean: model.clean)", SOURCE)
         self.assertNotIn("vlc.", page)
 

@@ -122,6 +122,8 @@ final class DYAmbientEngine: @unchecked Sendable {
     /// map.follow 换算成现在这个帧率的每次步长：帧率变了，跟随快慢不变
     private var pace: [Float] = []
     private var cutPace: Float = 0.9
+    /// 喂图的（直播）：两张图隔一两秒，过渡放慢到差不多一样长
+    private var drifts = false
     /// 取来的小图转成 RGB
     private var small: [UInt32] = []
     private var smallSize = (0, 0)
@@ -188,6 +190,27 @@ final class DYAmbientEngine: @unchecked Sendable {
         }
     }
 
+    /// 直播：VLC 不给像素，只能隔一会儿截一张小图喂进来。两张之间慢慢过渡，看着是连着变的
+    @MainActor func follow(_ image: CGImage) {
+        queue.async { [self] in
+            guard !hasFrame else { return }
+            if !drifts { drifts = true; pace = [] }
+            cover = Self.shrunk(image)
+            showCover(jump: shown.isEmpty)
+            retime()
+        }
+    }
+
+    /// 缩到 16 格宽：小图比画面晚一两秒，贴边留着清楚的倒影会跟画面对不上，只要色块
+    private static func shrunk(_ image: CGImage) -> CGImage {
+        let w = 16, h = max(4, 16 * image.height / max(1, image.width))
+        guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: sRGB,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return image }
+        c.interpolationQuality = .high
+        c.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return c.makeImage() ?? image
+    }
+
     /// 当前页且正在播才取帧
     @MainActor func run(_ on: Bool) {
         queue.async { [self] in
@@ -249,7 +272,7 @@ final class DYAmbientEngine: @unchecked Sendable {
         if rate == 0, !settled { rate = Self.warmRate }
         guard rate != timerRate || pace.count != map?.follow.count else { return }
         if rate > 0, let map {
-            let e = Float(12 / rate)
+            let e = Float(12 / rate) * (drifts ? 0.12 : 1)
             pace = map.follow.map { 1 - pow(1 - $0, e) }
             cutPace = 1 - pow(0.05, e)
         }
@@ -553,6 +576,41 @@ final class DYAmbientLightView: UIView {
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = 0; fade.duration = 0.12
             layer.add(fade, forKey: "settle")
+        }
+    }
+}
+
+/// 直播间整页的留边。取色靠截 96px 宽的小图，每 1.5 秒一次；铺满、滑走、切后台、低电量、发热都不截
+struct DYLiveStageLight: View {
+    @ObservedObject var model: DYLiveModel
+    let cover: URL?
+    let video: CGRect
+    let running: Bool
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        GeometryReader { g in
+            let gaps = DYAmbientMap.gaps(page: g.size, video: video) != .zero
+            DYAmbientLight(engine: model.ambient, item: nil, video: video, running: running)
+                .transaction { $0.animation = nil }
+                .task(id: running && gaps && phase == .active ? model.currentID : nil) {
+                    guard running, gaps, phase == .active else { return }
+                    while !Task.isCancelled {
+                        let info = ProcessInfo.processInfo
+                        if !info.isLowPowerModeEnabled, info.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue,
+                           let image = await model.ambientFrame(), !Task.isCancelled {
+                            model.ambient.follow(image)
+                        }
+                        try? await Task.sleep(for: .milliseconds(1500))
+                    }
+                }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .task(id: cover) {
+            if let hit = DYCoverArt.cached(cover) { model.ambient.setCover(hit.bright); return }
+            let art = await DYCoverArt.load(cover)
+            if !Task.isCancelled { model.ambient.setCover(art?.bright) }
         }
     }
 }

@@ -46,6 +46,14 @@ final class DYLiveOrientation: ObservableObject {
         scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: target)) { error in
             DYLiveModel.log("DDLIVE_ROTATE fail \(error.localizedDescription)")
+            guard mask != nil else { return }
+            // 内屏展开时系统不许 App 自己转屏。不退回来的话，竖着的屏会按横屏排：评论没了、弹幕横穿画面
+            Task { @MainActor in
+                guard Self.lock == mask else { return }
+                Self.lock = nil
+                self.landscape = false
+                DYActionHUD.show(mask == .landscape ? "把手机横过来就能横屏看" : "把手机竖过来就能竖屏看", icon: "rotate.right")
+            }
         }
         DYLiveModel.log("DDLIVE_ROTATE mask=\(mask.map { String($0.rawValue) } ?? "system")")
     }
@@ -123,6 +131,10 @@ enum DYOrientationLock: String, CaseIterable, Identifiable {
 /// 这样折叠分屏、横竖屏切换后都跟着画面走，不会和顶部主播栏、底部输入框抢位置。
 struct DYLiveLandscapeButton: View {
     let tint: Color
+    /// 放进玻璃胶囊时不自带圆底，图标跟同一根里的其他按钮一样大
+    var bare = false
+    /// 页面实际是不是横的。转屏那一刻 scene 报的还是旧方向，图标会停在上一个状态，知道页面宽高就按宽高算
+    var pageLandscape: Bool? = nil
 
     @StateObject private var orientation = DYLiveOrientation.shared
 
@@ -130,7 +142,7 @@ struct DYLiveLandscapeButton: View {
     /// 系统旋转不会通知 SwiftUI，所以在 body 求值时读一次——页面几何一变就会重算，
     /// 读数不会一直陈旧。
     private var isLandscape: Bool {
-        orientation.landscape || (Self.sceneOrientation?.isLandscape ?? false)
+        pageLandscape ?? (orientation.landscape || Self.sceneOrientation?.isLandscape ?? false)
     }
 
     private static var sceneOrientation: UIInterfaceOrientation? {
@@ -144,11 +156,11 @@ struct DYLiveLandscapeButton: View {
         } label: {
             Image(systemName: isLandscape ? "rectangle.portrait.arrowtriangle.2.inward"
                                           : "rectangle.landscape.rotate")
-                .font(.dyMediaName).dyMediaTypeLimit()
+                .font(bare ? .title3.weight(.medium) : .dyMediaName).dyMediaTypeLimit()
                 .foregroundStyle(tint)
                 .frame(width: 34, height: 34)
-                .background(Circle().fill(.black.opacity(0.28)))
-                .frame(width: 40, height: 44)
+                .background(Circle().fill(.black.opacity(bare ? 0 : 0.28)))
+                .frame(width: bare ? 44 : 40, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

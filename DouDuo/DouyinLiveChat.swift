@@ -81,11 +81,42 @@ final class DYLiveChat: NSObject, ObservableObject, WKNavigationDelegate, WKScri
         }
     }
 
+    #if DEBUG
+    /// 假评论：每 1.5 秒来一条，覆盖长评论、徽章、礼物、进场。不连官网
+    private func openFixture(_ webRid: String, base: String) {
+        room = webRid
+        messages = []
+        stats = DYLiveRoomStats(likeTotal: 56_000, online: 12_345, topViewers: Array(repeating: base + "/face.png", count: 3))
+        let lv = DYLiveBadge(url: base + "/lv.png", aspect: 2), fan = DYLiveBadge(url: base + "/fan.png", aspect: 9)
+        let lines: [(String, String, [DYLiveBadge])] = [
+            ("小熊", "来了来了", [lv, fan]), ("爱吃西瓜的猫", "这把打得真好，刚才那一波团战要是再早两秒开大就直接赢了，太可惜了下次一定可以的加油", [lv]),
+            ("路人", "主播今天播到几点？", []), ("晚风", "哈哈哈哈哈", [fan]), ("一个名字特别特别长的观众", "第一次来，这是什么游戏", [lv, fan])]
+        timer?.invalidate()
+        let add: @MainActor () -> Void = { [weak self] in
+            guard let self else { return }
+            let i = self.seq; self.seq += 1
+            if i % 6 == 5 {
+                self.messages.append(DYLiveIMEvent(id: "f\(i)", kind: .gift, user: "大气的老板", text: "送出 小心心", image: base + "/gift.png", giftName: "小心心", count: 3, badges: [lv]))
+            } else {
+                let l = lines[i % lines.count]
+                self.messages.append(DYLiveIMEvent(id: "f\(i)", kind: .chat, user: l.0, text: l.1, badges: l.2))
+            }
+            self.messages = Array(self.messages.suffix(60))
+            self.ticker = DYLiveIMEvent(id: "t\(i)", kind: .member, user: "观众\(i)", text: "来了")
+        }
+        for _ in 0..<14 { add() }
+        timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { _ in Task { @MainActor in add() } }
+    }
+    #endif
+
     /// 当前已加载（或正在加载）的直播间 webRid。预热过同一间时，进房不用再等一遍。
     var loadedRoom: String? { room }
 
     func open(_ webRid: String) {
         guard !webRid.isEmpty, webRid != room else { return }
+        #if DEBUG
+        if let base = DYLiveRoom.fixtureBase { openFixture(webRid, base: base); return }
+        #endif
         generation = UUID()
         room = webRid
         openedAt = ProcessInfo.processInfo.systemUptime
@@ -675,6 +706,15 @@ struct DYLiveChatHost: UIViewRepresentable {
     func updateUIView(_ uiView: UIView, context: Context) {}
 }
 
+private struct DYLiveChatPlate: ViewModifier {
+    let shown: Bool
+    func body(content: Content) -> some View {
+        content.padding(.horizontal, shown ? 8 : 0).padding(.vertical, 4)
+            .shadow(color: .black.opacity(shown ? 0 : 0.35), radius: 2, y: 0.5)
+            .background(.black.opacity(shown ? 0.24 : 0), in: .rect(cornerRadius: 12))
+    }
+}
+
 /// 抖音直播同款：左下角滚动聊天列表，最新的在最下面。
 /// 弹幕里的 [表情] 换成官方表情图；礼物带礼物图和个数；大表情显示图片；进场 / 点赞 / 关注用淡一点的样式。
 struct DYLiveChatOverlay: View {
@@ -682,36 +722,42 @@ struct DYLiveChatOverlay: View {
     var ticker: DYLiveIMEvent? = nil
     /// 露出几行（官方横屏 5 行、竖屏多几行）；超出的往上被裁掉，上沿虚化淡出
     var rows: Int = 6
+    /// 有多高用多高（横屏直播：画面下面整块都排评论），不按 rows 封顶
+    var fills = false
+    /// 压在画面上才垫淡底；排在画面外面不垫
+    var onVideo = true
     /// 一行大约多高（15pt 字 + 上下内边距 + 行距），按官方截图量的
     static let rowHeight: CGFloat = 30
     @ObservedObject private var emoji = DYEmojiStore.shared
     static let nameColor = Color(red: 0.6, green: 0.85, blue: 1.0)
+    /// 昵称浅灰白，正文纯白：靠明暗分开，不靠颜色
+    private static let quiet = Color.white.opacity(0.7)
     private static let giftColor = Color(red: 1.0, green: 0.82, blue: 0.45)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            ForEach(messages.suffix(rows + 4)) { m in
+            ForEach(messages.suffix(fills ? 24 : rows + 4)) { m in
                 row(m)
-                    .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(Capsule().fill(.black.opacity(m.kind == .member || m.kind == .like ? 0.22 : 0.32)))
+                    .modifier(DYLiveChatPlate(shown: onVideo))
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .accessibilityIdentifier("live.chat.\(m.kind.rawValue)")
             }
             if let t = ticker {
                 row(t)
-                    .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(Capsule().fill(.black.opacity(0.18)))
+                    .modifier(DYLiveChatPlate(shown: onVideo))
                     .id(t.id)
                     .transition(.opacity)
                     .accessibilityIdentifier("live.chat.ticker")
             }
         }
         .dyMediaTypeLimit()
-        .frame(maxWidth: 320, alignment: .leading)
-        // 固定高度、底对齐：多出来的往上被裁掉，上沿 30% 渐隐（官方同款「虚化隐藏」）
-        .frame(height: CGFloat(rows) * Self.rowHeight, alignment: .bottom)
+        // 每条按自己的高度排：不加这句，整列放不下时系统会把两行的评论压成一行
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: fills ? .infinity : 320, alignment: .leading)
+        // 底对齐：多出来的往上被裁掉，上沿渐隐
+        .frame(minHeight: 0, maxHeight: fills ? .infinity : CGFloat(rows) * Self.rowHeight, alignment: .bottom)
         .clipped()
-        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.3),
+        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: fills ? 0.15 : 0.3),
                                      .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom))
         .animation(.easeOut(duration: 0.25), value: messages.last?.id)
         .animation(.easeOut(duration: 0.2), value: messages.last?.count)
@@ -721,16 +767,16 @@ struct DYLiveChatOverlay: View {
     }
 
     private func name(_ m: DYLiveIMEvent) -> Text {
-        m.user.isEmpty ? Text("") : Text(m.user + (m.kind == .chat || m.kind == .emoji ? "：" : " ")).foregroundStyle(Self.nameColor)
+        m.user.isEmpty ? Text("") : Text(m.user + (m.kind == .chat || m.kind == .emoji ? "：" : " ")).foregroundStyle(Self.quiet)
     }
 
-    /// 昵称前的徽章（等级 / 粉丝团 / 管理），官方下发的图片，按宽高比排成 16pt 高
+    /// 昵称前的徽章（等级 / 粉丝团 / 管理），官方下发的图片。宽度按图片自己的比例：接口给的宽高比对不上粉丝牌，会压成一条线
     @ViewBuilder private func badges(_ m: DYLiveIMEvent) -> some View {
         if !m.badges.isEmpty {
             HStack(spacing: 4) {
                 ForEach(m.badges, id: \.self) { b in
                     CachedAsyncImage(url: URL(string: b.url)) { $0.resizable().scaledToFit() } placeholder: { Color.clear }
-                        .frame(width: 16 * min(max(b.aspect, 0.5), 4), height: 16)
+                        .frame(minWidth: 16, maxWidth: 64).frame(height: 16).fixedSize()
                 }
             }
             .accessibilityHidden(true)

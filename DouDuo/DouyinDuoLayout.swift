@@ -934,6 +934,7 @@ struct DYScrollTopObserver: ViewModifier {
 /// 以前每个视频页各挂一份，只有启动时第一页收到 closed，往后滑出来的新页永远停在默认 false（居中）。
 struct DYClosedPortraitAlignment: ViewModifier {
     @Environment(\.dyHingeClosed) private var hingeClosed
+    @Environment(\.dyFullPicture) private var fullPicture
     let viewport: CGSize
     let videoAspect: Double
     let fills: Bool
@@ -943,8 +944,8 @@ struct DYClosedPortraitAlignment: ViewModifier {
         // 单列侧栏：外屏竖拿时画面整块放在侧栏左边。评论把视频移走时由评论的位移接管
         let inColumn = hingeClosed && raisesFit && !fills
         let place = inColumn ? DYSideColumn.placement(viewport: viewport, videoAspect: videoAspect, column: DYSideColumn.width) : (scale: 1, x: 0)
-        // 内屏竖拿：画面让开右下角的按钮列
-        let shift = hingeClosed || !raisesFit ? .zero : DYSideColumn.openShift(viewport: viewport, videoAspect: videoAspect, fillWidth: fills)
+        // 内屏竖拿：画面让开右下角的按钮列；看完整画面时按钮列收起了，回到正中
+        let shift = hingeClosed || !raisesFit || fullPicture ? .zero : DYSideColumn.openShift(viewport: viewport, videoAspect: videoAspect, fillWidth: fills)
         content.scaleEffect(place.scale).offset(x: inColumn ? place.x : DYDuoMetrics.closedPortraitVideoOffset(viewport: viewport, videoAspect: videoAspect,
                                                                  fills: fills, isDuo: DYDuoMetrics.isDuoHardware, isClosed: hingeClosed) + shift.width,
                        y: shift.height)

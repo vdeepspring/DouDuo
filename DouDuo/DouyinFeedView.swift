@@ -2191,7 +2191,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
 
     /// 时间 / 信号：Duo 沉浸播放时藏，暂停就回来；直板机照常显示（灵动岛进度圈在中间，不挡）
     private var statusBarHidden: Bool {
-        guard immersiveOn, DYDuoMetrics.isDuoHardware else { return false }
+        guard immersiveOn, DYDuoMetrics.isDuoHardware, !DYImmersiveState.shared.fullPicture else { return false }
         return DYImmersiveState.shared.on
     }
     /// 推荐里刷到的是直播卡：直播没有进度，灵动岛进度圈收起
@@ -2201,7 +2201,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     }
     /// 灵动岛进度圈：沉浸模式播放时画；概念模式横屏收起了导航胶囊（进度原本画在它外圈），也改画到灵动岛 / 前摄
     private var showsIslandRing: Bool {
-        guard immersiveOn, !overlayOpen, !showSettings, web == nil, !currentIsLiveCard else { return false }
+        guard immersiveOn, !DYImmersiveState.shared.fullPicture, !overlayOpen, !showSettings, web == nil, !currentIsLiveCard else { return false }
         return DYImmersiveState.shared.on
     }
     /// 沉浸只在播放时生效：暂停后顶栏 / 状态栏 / 模块入口都回来（直播卡没有暂停态，一直沉浸）
@@ -2223,9 +2223,8 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
         // 单列侧栏：频道和搜索在画面顶上，按画面宽度居中（外屏竖拿画面靠左，要扣掉侧栏那一条）
         .overlay {
             if !(tab == .live && (live.clean || live.entered)), !commentChromeHidden, authorFullTarget == nil,
-               !DYImmersiveState.shared.on || DYPlaybackVisibility.shared.paused {
-                DYSideColumnTabs(tab: tab, onTab: { tapChannel($0, switchTab: selectTab) }, onSearch: { openSearch() },
-                                 more: tab == .live ? liveMoreItems : [])
+               !DYImmersiveState.shared.on || DYPlaybackVisibility.shared.paused && !DYImmersiveState.shared.fullPicture {
+                DYSideColumnTabs(tab: tab, onTab: { tapChannel($0, switchTab: selectTab) }, onSearch: { openSearch() })
                     .padding(.top, DYSideColumn.tabsBesideClock(width: feedHost.width) ? 24 : hingeClosed ? 12 : 4)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .padding(capsuleOnLeft ? .leading : .trailing,
@@ -2605,6 +2604,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                 DYLiveFeed(bridge: bridge, model: live, onWeb: { u in web = DYWebTarget(url: u) }, active: web == nil && !overlayOpen,
                            topChrome: .zero, screenInsets: insets,
                            moduleRequest: liveModuleRequest,
+                           previewMenu: { liveMoreItems },
                            // 简洁 / 极简：直播分类还没进房时右滑回推荐。
                            // 默认模式走频道分页自己的横滑，这里不重复接管。
                            onChannelDragEnd: { dx, _, _, _ in
@@ -2683,6 +2683,12 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
         // 沉浸模式同时藏时间 / 信号（根视图按 DDStatusBarPolicy 藏）
         .onChange(of: statusBarHidden, initial: true) { _, on in DDStatusBarPolicy.shared.immersive = on }
         .onDisappear { DDStatusBarPolicy.shared.immersive = false }
+        // 完整画面只属于内屏竖拿：转横屏或合上就退出，不然界面一直藏着找不到退出键
+        .onChange(of: DYSideColumn.fillsByDefault) { _, fills in
+            guard !fills else { return }
+            DYImmersiveState.shared.on = false
+            DYImmersiveState.shared.listOn = false
+        }
         .fullScreenCover(isPresented: $showMine, onDismiss: { DDPlayback.shared.releaseCover() }) {
             DYMineScreen(bridge: bridge,
                          onLogin: { reloadAfterLogin() },
@@ -2821,11 +2827,12 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                 .ignoresSafeArea(.container, edges: capsuleOnLeft ? [.bottom, .leading] : [.bottom, .trailing])
             }
         } else if DYImmersiveState.shared.on, tab != .live {
-            DYImmersiveExitButton(tint: theme.media.onMedia.color(for: scheme)) {
+            DYImmersiveExitButton(tint: theme.media.onMedia.color(for: scheme), hidesWhilePlaying: !DYImmersiveState.shared.fullPicture) {
                 withAnimation(.easeOut(duration: 0.2)) { DYImmersiveState.shared.on = false }
             }
                 .padding(capsuleOnLeft ? .leading : .trailing, DYConceptMetrics.edge)
-                .padding(.bottom, DYSideColumn.shared.barAtBottom ? 90 : DYConceptMetrics.bottom)
+                // 看完整画面时标签栏收起了，退出键落到右下角，跟进度条一行
+                .padding(.bottom, DYImmersiveState.shared.fullPicture ? 34 : DYSideColumn.shared.barAtBottom ? 90 : DYConceptMetrics.bottom)
                 .frame(maxWidth: .infinity, maxHeight: .infinity,
                        alignment: capsuleOnLeft ? .bottomLeading : .bottomTrailing)
                 .modifier(DYStatusColumnAlign(enabled: alignsConceptToStatusColumn, tag: "nav", onLeft: capsuleOnLeft))
@@ -2840,7 +2847,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     private var alignsConceptToStatusColumn: Bool { true }
 
     @AppStorage(DYOrientationLock.key) private var conceptOrientation = DYOrientationLock.auto.rawValue
-    /// 直播页「更多」：只放直播用得上的
+    /// 直播预览长按画面弹出的菜单：只放直播用得上的
     private var liveMoreItems: [DYMoreAction] {
         [
             DYMoreAction(id: "douyin.live.more.follow", title: "关注的直播", icon: "person.2") { publishLiveModule(.followedLive) },
@@ -3188,7 +3195,9 @@ struct DYUpstreamVideoPage: View {
     }
     /// 沉浸只在播放时藏界面：暂停后侧栏 / 信息都回来，「更多」位仍是退出沉浸。
     /// 播放器自身的干净画面（duoCleanScreen）仍按 immersed，切暂停不重绑画中画音频。
-    private var chromeHidden: Bool { immersed && !DYPlaybackVisibility.shared.paused }
+    private var chromeHidden: Bool { immersed && (fullPicture || !DYPlaybackVisibility.shared.paused) }
+    /// 内屏竖拿的沉浸 = 看完整画面：平时铺满，捏拢进来、捏开或点退出键回去
+    private var fullPicture: Bool { immersed && DYSideColumn.fillsByDefault }
 
     init(item: DYAweme, isCurrent: Bool, insets: EdgeInsets, resume: Double?, liked: Bool, collected: Bool,
          onLike: @escaping () -> Void, onCollect: @escaping () -> Void, onDoubleTap: @escaping () -> Void,
@@ -3230,8 +3239,10 @@ struct DYUpstreamVideoPage: View {
                                             heart = true
                                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { heart = false }
                                         },
-                                        onSavePosition: onSavePosition, onClose: {}, fillWidth: autoFit && !hingeClosed,
-                                        onFillWidthChange: { autoFit = $0 },
+                                        onSavePosition: onSavePosition, onClose: {}, fillWidth: DYSideColumn.fillsByDefault ? !immersed : autoFit && !hingeClosed,
+                                        onFillWidthChange: { fill in
+                                            if DYSideColumn.fillsByDefault { setImmersed(!fill) } else { autoFit = fill }
+                                        },
                                         danmaku: danmaku,
                                         altURL: usesOfflineFile ? nil : source,
                                         quality: item.q,
@@ -3245,6 +3256,7 @@ struct DYUpstreamVideoPage: View {
                                         contextMenu: immersed ? nil : { moreItems },
                                         boost: boost)
                         .environment(\.duoCleanScreen, immersed)
+                        .environment(\.dyFullPicture, fullPicture)
                         .environment(\.duoContentInsets, progressInsets)
                         .environment(\.dyInfoScrim, showsInfoScrim ? (captionExpanded ? 420 : 260) : 0)
                 }
@@ -3481,17 +3493,21 @@ struct DYUpstreamVideoPage: View {
             let h = screen.size.height
             let layout = DYConceptRailLayout.forScreen(height: h, avatar: false, items: 3)
             VStack(spacing: theme.media.actionGroupSpacing) {
-                if immersed { DYImmersiveExitButton(tint: fg) { setImmersed(false) }.themeShadow(.mediaLabel) }
-                if let onBack {
-                    backButton(fg, onBack).themeShadow(.mediaLabel)
-                        .opacity(chromeHidden ? 0 : 1).allowsHitTesting(!chromeHidden)
+                if immersed { DYImmersiveExitButton(tint: fg, hidesWhilePlaying: !fullPicture) { setImmersed(false) }.themeShadow(.mediaLabel) }
+                // 看完整画面时只剩退出键，跟首页一样落到右下角
+                if !fullPicture {
+                    if let onBack {
+                        backButton(fg, onBack).themeShadow(.mediaLabel)
+                            .opacity(chromeHidden ? 0 : 1).allowsHitTesting(!chromeHidden)
+                    }
+                    conceptColumn(fg)
                 }
-                conceptColumn(fg)
             }
+            .frame(width: DYRailCapsule.columnWidth)
             .environment(\.dyConceptRailLayout, layout)
             .padding(capsuleOnLeft ? .leading : .trailing,
                      DYConceptMetrics.edge - (DYRailCapsule.columnWidth - DYConceptMetrics.width) / 2)
-            .padding(.bottom, DYSideColumn.railBottom(DYConceptMetrics.centeredRailBottom(screenHeight: h, railHeight: layout.height, items: 3), bottomInset: insets.bottom))
+            .padding(.bottom, fullPicture ? 34 : DYSideColumn.railBottom(DYConceptMetrics.centeredRailBottom(screenHeight: h, railHeight: layout.height, items: 3), bottomInset: insets.bottom))
             .frame(maxWidth: .infinity, maxHeight: .infinity,
                    alignment: capsuleOnLeft ? .bottomLeading : .bottomTrailing)
             .animation(.easeOut(duration: 0.2), value: layout)
@@ -3620,8 +3636,8 @@ struct DYUpstreamVideoPage: View {
             DYMoreAction(id: "douyin.quick.bgplay", title: "后台播放", icon: "headphones", isOn: bgPlay, group: 1) { bgPlay.toggle() },
             DYMoreAction(id: "douyin.immersive", title: "沉浸播放", icon: "arrow.up.left.and.arrow.down.right", group: 2) { setImmersed(true) },
         ]
-        // 外屏合着时画面固定完整显示，铺满不起作用，不列出来
-        if item.images.isEmpty, !hingeClosed {
+        // 外屏合着时画面固定完整显示，内屏竖拿固定铺满（捏拢看完整），铺满不起作用，不列出来
+        if item.images.isEmpty, !hingeClosed, !DYSideColumn.fillsByDefault {
             out.append(DYMoreAction(id: DYVideoFit.moreIdentifier, title: "铺满屏幕", icon: "rectangle.expand.vertical",
                                     isOn: autoFit, group: 2) { autoFit.toggle() })
         }

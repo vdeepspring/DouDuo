@@ -27,7 +27,7 @@ print("ok immersive on feed live card")
 
 # 沉浸只在播放时藏界面：暂停后菜单回来，「更多」位仍是退出沉浸
 assert "!DYPlaybackVisibility.shared.paused" in re.search(r"private var immersiveOn: Bool \{(.*?)\n    \}", feed, re.S).group(1), "首页暂停时要退出隐藏"
-assert "private var chromeHidden: Bool { immersed && !DYPlaybackVisibility.shared.paused }" in feed
+assert "private var chromeHidden: Bool { immersed && (fullPicture || !DYPlaybackVisibility.shared.paused) }" in feed
 assert ".environment(\\.duoCleanScreen, immersed)" in feed, "播放器干净画面仍按沉浸开关，暂停不重绑画中画音频"
 m = re.search(r"DYRailCapsule\(slots: railSlots\(fg\).*?\n(.*?)moreMenu\(fg\)", feed, re.S)
 assert m and ".opacity(chromeHidden ? 0 : 1)" in m.group(1) and "if immersed {" in m.group(1) and "DYImmersiveExitButton" in m.group(1), \

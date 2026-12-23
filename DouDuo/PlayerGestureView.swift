@@ -189,12 +189,7 @@ struct PlayerGestureView: UIViewRepresentable {
                                     dismissalPreviewForItemWithIdentifier identifier: any NSCopying) -> UITargetedPreview? { menuAnchor() }
 
         private func menuAnchor() -> UITargetedPreview? {
-            guard let view, view.window != nil else { return nil }
-            let dot = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
-            let look = UIPreviewParameters()
-            look.backgroundColor = .clear
-            look.shadowPath = UIBezierPath()
-            return UITargetedPreview(view: dot, parameters: look, target: UIPreviewTarget(container: view, center: menuPoint))
+            DYMoreMenu.anchor(in: view, at: menuPoint)
         }
 
         @objc func handlePinch(_ gesture: UIPinchGestureRecognizer) {

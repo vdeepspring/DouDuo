@@ -425,6 +425,7 @@ struct PlayerPage: View {
     @Environment(\.dyPiPChain) private var pipChainHooks
     @Environment(\.dyInfoScrim) private var infoScrim
     @Environment(\.duoCleanScreen) private var cleanScreen
+    @Environment(\.dyFullPicture) private var fullPicture
     @Environment(\.duoContentInsets) private var chromeInsets
     @Environment(\.ddCoverLevel) private var coverLevel
     let id: String
@@ -594,8 +595,8 @@ struct PlayerPage: View {
     private var softEdges: Bool {
         !fillsVideoPlane && videoScale == 1 && !showsVideoAboveComments && !restrictsPlaybackToPane
     }
-    /// 用户自己暂停了才显示进度条；缓冲、切后台不算
-    private var showsProgress: Bool { isActive && (seeking || userPaused && !cleanScreen) }
+    /// 用户自己暂停了才显示进度条；缓冲、切后台不算。看完整画面时一直显示
+    private var showsProgress: Bool { isActive && (seeking || fullPicture || userPaused && !cleanScreen) }
     private var fillsVideoPlane: Bool { fillWidth && !showsVideoAboveComments }
     /// 实际播放速度（含按住的临时 2 倍）：播放器、音频引擎、弹幕时钟和倍速角标都认这一个值
     private var actualRate: Double { rateBoost ? 2 : effectiveRate }
@@ -664,6 +665,8 @@ struct PlayerPage: View {
                 .overlay { if softEdges { DYSideColumnBackdrop(url: posterURL, videoAspect: videoAspect) } }
                 // 侧栏评论时也铺满上下安全区（左右由外层裁剪），底部不留白边 / 黑边
                 .ignoresSafeArea(edges: restrictsPlaybackToPane ? .vertical : .all)
+                // 看完整画面时两边纯黑，只看画面本身
+                .opacity(fullPicture ? 0 : 1)
                 .allowsHitTesting(false)
                 .accessibilityIdentifier("douyin.video.letterbox.cover")
             if usesClassicVideoLayout {
@@ -758,7 +761,7 @@ struct PlayerPage: View {
             if seeking {
                 seekHUD
             }
-            if !usesClassicVideoLayout && !cleanScreen && isActive && !isPlaying && (player != nil || vlc != nil) && !seeking {
+            if !usesClassicVideoLayout && (!cleanScreen || fullPicture) && isActive && !isPlaying && (player != nil || vlc != nil) && !seeking {
                 Image(systemName: "play.fill").font(.system(size: 52 * ui)).foregroundStyle(.white.opacity(0.9))
                     .themeShadow(.mediaLabel)
                     .allowsHitTesting(false)
@@ -785,7 +788,7 @@ struct PlayerPage: View {
             if showsProgress {
                 DDClockReader(clock: clock) { cur in
                 progressBar(cur)
-                    .allowsHitTesting(!cleanScreen)
+                    .allowsHitTesting(!cleanScreen || fullPicture)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("视频进度")
                     .accessibilityValue("\(Int(cur.isFinite ? cur : 0)) / \(Int(duration.isFinite ? duration : 0)) 秒")

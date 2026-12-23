@@ -1635,6 +1635,8 @@ struct DYLiveFeed: View {
     var topChrome: CGRect = .zero
     var screenInsets: EdgeInsets = .init()
     var moduleRequest: DYLiveModuleRequest? = nil
+    /// 没进房时长按画面弹出的菜单
+    var previewMenu: () -> [DYMoreAction] = { [] }
     /// 默认模式保留左上角「发现更多 / 正在直播」。简洁和极简只从模块菜单进入。
     var onChannelDrag: ((CGFloat, CGFloat) -> Void)? = nil
     var onChannelDragEnd: ((CGFloat, CGFloat, CGFloat, Bool) -> Void)? = nil
@@ -2350,6 +2352,7 @@ struct DYLiveFeed: View {
                                    showsPreviewFill: false,
                                    previewFillTop: previewFillTop,
                                    previewFillTrailing: previewFillTrailing,
+                                   previewMenu: previewMenu,
                                    avoidsRail: true)
                         .containerRelativeFrame([.horizontal, .vertical])
                         .contentShape(Rectangle())
@@ -2607,6 +2610,7 @@ private struct DYLiveRoomPage: View {
     /// 预览态铺满钮的位置：和「发现更多」同一行（在顶栏下沿之下），右边距跟外层预览头一致，不压住顶栏的「信息 / 我的」
     var previewFillTop: CGFloat = 12
     var previewFillTrailing: CGFloat = 18
+    var previewMenu: () -> [DYMoreAction] = { [] }
     /// 简洁 / 极简模式的预览态右缘由功能栏占着：横屏钮要往画面里让一格，不压在模块圆钮上
     var avoidsRail = false
     /// 横屏观看的状态镜像：系统的旋转回调不会通知 SwiftUI，靠这个单例的 @Published 驱动按钮
@@ -2701,7 +2705,7 @@ private struct DYLiveRoomPage: View {
                     DYLiveAudioOnlyCover(room: room).placed(in: video)
                 }
                 if isCurrent && !model.entered {
-                    Color.clear.contentShape(Rectangle()).onTapGesture { model.enterRoom() }
+                    DYTapMenuLayer(onTap: { model.enterRoom() }, items: previewMenu)
                 }
                 // 进房后双击画面点赞（官网同款：鼠标双击屏幕）。放在控件层下面，按钮 / 输入框照常接点击；
                 // 只认「点」，不吃拖动，上下滑换台、横滑清屏照旧。清屏状态下也允许点赞（官方清屏后双击也出爱心）。

@@ -89,7 +89,7 @@ struct DYFeedLivePage: View {
             if isCurrent {
                 // 预热过（上一条时已在后台连上）就用那一路，划到就有画面；否则现连
                 DYFeedLiveVideo(controller: warm?.controller ?? player, warmView: warm?.view, portrait: live.portrait,
-                                fillWidth: fillWidth && !(DYSideColumn.isClosed)) {
+                                fillWidth: DYSideColumn.fillsByDefault || fillWidth && !(DYSideColumn.isClosed)) {
                     stallRetries = 0
                     guard shownAt > 0 else { return }
                     DYLiveModel.log("DDFEEDLIVE firstframe room=\(live.roomID.suffix(6)) wait=\(Int((CACurrentMediaTime() - shownAt) * 1000))ms src=\(sourceIndex) warm=\(warm != nil)")

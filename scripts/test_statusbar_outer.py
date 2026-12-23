@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 feed = (Path(__file__).resolve().parents[1] / "DouDuo" / "DouyinFeedView.swift").read_text()
 ok = all([
-    "guard immersiveOn, DYDuoMetrics.isDuoHardware else { return false }\n        return DYImmersiveState.shared.on\n" in feed,
+    "guard immersiveOn, DYDuoMetrics.isDuoHardware, !DYImmersiveState.shared.fullPicture else { return false }\n        return DYImmersiveState.shared.on\n" in feed,
     ".onChange(of: statusBarHidden, initial: true)" in feed,
     "guard tab != .live, !DYPlaybackVisibility.shared.paused else { return false }" in feed,
 ])

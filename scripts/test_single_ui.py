@@ -19,8 +19,11 @@ check("seam: true" not in (R / "ShortVideoPlayer.swift").read_text() and "seamWi
 icons = R / "Assets.xcassets/ColumnIcons"
 check(all((icons / f"dy.{n}{s}.imageset/dy.{n}{s}.svg").exists() for n in ("home", "message", "person", "heart", "comment", "star", "share", "people", "eye") for s in ("", ".fill")), "自绘图标描边 / 实心两态齐全")
 check("contextMenu: immersed ? nil : { moreItems }" in feed, "长按画面中间弹系统菜单，沉浸时不弹")
-check("guard immersiveOn, DYDuoMetrics.isDuoHardware else { return false }\n        return DYImmersiveState.shared.on\n" in feed, "外屏时间 / 信号不藏，沉浸除外")
-check("let actions: AnyView? = entry?.actions" in feed and "more: tab == .live ? liveMoreItems : []" in feed, "直播页没有右侧栏，入口在顶上的更多里")
+check("guard immersiveOn, DYDuoMetrics.isDuoHardware, !DYImmersiveState.shared.fullPicture else { return false }\n        return DYImmersiveState.shared.on\n" in feed, "外屏时间 / 信号不藏，沉浸除外")
+check("let actions: AnyView? = entry?.actions" in feed and "previewMenu: { liveMoreItems }" in feed and "ellipsis" not in col[col.index("struct DYSideColumnTabs"):col.index("struct DYSideColumnSettingsButton")], "直播页没有右侧栏，长按画面弹菜单；频道栏各页一样，没有三个点")
+check("final class Control: UISegmentedControl" in col and "DYChannelPicker(tab: tab, onTab: onTab)" in col, "频道选中态是系统分段控件，重复点当前频道照样刷新")
+check("static var fillsByDefault: Bool { shared.barAtBottom && !shared.closed && !shared.narrow }" in col and "fillWidth: DYSideColumn.fillsByDefault ? !immersed : autoFit && !hingeClosed" in feed and "if DYSideColumn.fillsByDefault { setImmersed(!fill) } else { autoFit = fill }" in feed, "内屏竖拿默认铺满，捏拢看完整画面，不改铺满偏好")
+check(col.count(".modifier(DYSideColumnGlass())") == 1, "顶部频道栏跟按钮列同一种玻璃")
 check("|| commentRailSettle }" in feed, "评论打开时整列收起")
 
 check(".glassEffect(.clear.interactive(), in: .capsule)" in col and ".background(.black.opacity(0.35), in: .capsule)" in col and chrome.count("DYSideColumnGlass()") == 1, "按钮列是高透玻璃，下面垫淡黑保证看得清")

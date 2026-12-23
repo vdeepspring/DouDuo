@@ -21,7 +21,7 @@ enum DYGestureGuide {
             Item(id: "side", symbol: "arrow.left.arrow.right", title: "双指左右滑",
                  detail: "按「" + channels.joined(separator: " · ") + "」切换分类"),
             Item(id: "pinch", symbol: "arrow.up.left.and.arrow.down.right", title: "双指捏合",
-                 detail: "两指张开铺满全屏，捏拢恢复完整画面"),
+                 detail: "捏拢看完整画面，张开铺满全屏"),
         ]
     }
 

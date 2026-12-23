@@ -18,6 +18,8 @@ final class DYSideColumn {
     var barAtBottom = false
     /// 窗口窄（直板 iPhone、分屏的窄窗），由根视图写入：标签栏几乎占满底边，右下角没地方再放按钮列
     var narrow = false
+    /// 内屏竖拿：竖视频默认铺满，双指捏拢看完整画面（同时收起界面），不写进「铺满」偏好
+    static var fillsByDefault: Bool { shared.barAtBottom && !shared.closed && !shared.narrow }
     /// 标签栏在底部时，文案和进度条往上让这么多，不被栏压住
     nonisolated static var bottomLift: CGFloat { MainActor.assumeIsolated { shared.barAtBottom ? 32 : 0 } }
     /// 直播卡的文案在底部标签栏上面多抬一点
@@ -90,74 +92,100 @@ final class DYSideColumn {
     }
 }
 
+extension EnvironmentValues {
+    /// 内屏竖拿捏拢后的完整画面：居中、黑底，只留进度条和退出键
+    @Entry var dyFullPicture = false
+}
+
 /// 顶部频道：关注 / 推荐 / 直播 / 搜索，放在画面左上角，不进侧栏
 struct DYSideColumnTabs: View {
     let tab: DYTab
     let onTab: (DYTab) -> Void
     let onSearch: () -> Void
-    /// 直播频道没有视频可以长按，搜索旁边放「更多」
-    var more: [DYMoreAction] = []
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let fg = theme.media.onMedia.color(for: scheme)
         HStack(spacing: 0) {
-            ForEach(DYTab.allCases, id: \.self) { t in
-                Button { onTab(t) } label: {
-                    VStack(spacing: 3) {
-                        Text(t.title)
-                            .font(.headline.weight(tab == t ? .bold : .medium))
-                            .foregroundStyle(fg.opacity(tab == t ? 1 : 0.7))
-                            .lineLimit(1).fixedSize()
-                        Capsule().fill(fg).frame(width: 16, height: 3).opacity(tab == t ? 1 : 0)
-                    }
-                    .padding(.horizontal, 10)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(tab == t ? .isSelected : [])
-                .accessibilityIdentifier("douyin.channel.\(t == .follow ? "follow" : t == .recommend ? "recommend" : "live")")
-            }
+            DYChannelPicker(tab: tab, onTab: onTab)
+                .fixedSize()
             Button(action: onSearch) {
                 Image(systemName: "magnifyingglass")
                     .font(.headline)
-                    .foregroundStyle(fg.opacity(0.85))
-                    .padding(.bottom, 6)
+                    .foregroundStyle(fg)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("搜索")
             .accessibilityIdentifier("douyin.search.top")
-            if !more.isEmpty {
-                Menu { DYMoreMenuContent(items: more) } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.headline)
-                        .foregroundStyle(fg.opacity(0.85))
-                        .padding(.bottom, 6)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("更多")
-                .accessibilityIdentifier("douyin.more")
-            }
         }
-        .themeShadow(.mediaLabel)
         .fixedSize()
-        // 画面偏白时也看得清：顶上垫一层往下淡出的暗色，铺满整屏宽，不接触摸
-        .background(alignment: .top) {
-            // 往上多铺一截：内屏竖拿时频道离屏幕顶更远，不够高会露出一条切边
-            LinearGradient(stops: [.init(color: .black.opacity(0.45), location: 0), .init(color: .black.opacity(0.45), location: 0.45),
-                                   .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
-                .frame(width: 1400, height: 210)
-                .offset(y: -120)
-                .allowsHitTesting(false)
-        }
+        .padding(.leading, 4)
+        // 跟右侧按钮列同一种玻璃，亮画面上也看得清，不用再压暗整条顶边
+        .modifier(DYSideColumnGlass())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("douyin.sideColumn.tabs")
+    }
+}
+
+/// 频道切换用系统分段控件：选中是会滑动的胶囊，按住可以拖着切
+private struct DYChannelPicker: UIViewRepresentable {
+    let tab: DYTab
+    let onTab: (DYTab) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeUIView(context: Context) -> Control {
+        let view = Control(items: DYTab.allCases.map(\.title))
+        view.overrideUserInterfaceStyle = .dark
+        view.backgroundColor = .clear
+        let body = UIFont.preferredFont(forTextStyle: .headline)
+        view.setTitleTextAttributes([.font: UIFont.systemFont(ofSize: body.pointSize, weight: .medium), .foregroundColor: UIColor.white], for: .normal)
+        view.setTitleTextAttributes([.font: UIFont.systemFont(ofSize: body.pointSize, weight: .bold), .foregroundColor: UIColor.white], for: .selected)
+        view.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
+        view.onReselect = { [weak coordinator = context.coordinator] in coordinator?.changed($0) }
+        view.accessibilityIdentifier = "douyin.channel"
+        return view
+    }
+    func updateUIView(_ view: Control, context: Context) {
+        context.coordinator.parent = self
+        let index = DYTab.allCases.firstIndex(of: tab) ?? 0
+        if view.selectedSegmentIndex != index { view.selectedSegmentIndex = index }
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: Control, context: Context) -> CGSize? {
+        CGSize(width: CGFloat(DYTab.allCases.count) * 60, height: 36)
+    }
+
+    @MainActor final class Coordinator: NSObject {
+        var parent: DYChannelPicker
+        init(_ parent: DYChannelPicker) { self.parent = parent }
+        @objc func changed(_ view: UISegmentedControl) {
+            guard DYTab.allCases.indices.contains(view.selectedSegmentIndex) else { return }
+            parent.onTab(DYTab.allCases[view.selectedSegmentIndex])
+        }
+    }
+
+    /// 系统控件点当前项不回调；这里补上，重复点频道照旧能用
+    final class Control: UISegmentedControl {
+        var onReselect: ((UISegmentedControl) -> Void)?
+        private var startIndex: Int?
+        /// 系统给整条画的灰底去掉：外面已经有一层玻璃，叠着像两个框
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            for v in subviews where v is UIImageView { v.isHidden = true }
+        }
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            startIndex = selectedSegmentIndex
+            super.touchesBegan(touches, with: event)
+        }
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+            let x = touches.first?.location(in: self).x ?? -1
+            super.touchesEnded(touches, with: event)
+            let hit = Int(x / max(bounds.width / CGFloat(max(numberOfSegments, 1)), 1))
+            if x >= 0, hit == startIndex, selectedSegmentIndex == startIndex { onReselect?(self) }
+            startIndex = nil
+        }
     }
 }
 
@@ -196,7 +224,7 @@ struct DYSystemEdgeProbe: ViewModifier {
     }
 }
 
-/// 按钮列的底：高透玻璃（系统给照片 / 视频上控件用的那种），背后的画面基本看得清。
+/// 按钮列和顶部频道的底：高透玻璃（系统给照片 / 视频上控件用的那种），背后的画面基本看得清。
 /// 高透玻璃自己不压暗，按规范在下面垫一层 35% 的黑，亮画面上白图标才看得清
 struct DYSideColumnGlass: ViewModifier {
     func body(content: Content) -> some View {

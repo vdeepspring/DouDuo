@@ -32,6 +32,8 @@ final class DYImmersiveState {
     var listOn = false
     /// 开着的点进去的播放页（后开的在后面）：双指手势只归最上面那层，首页不跟着响应
     var listPages: [UUID] = []
+    /// 首页正在看完整画面（内屏竖拿的沉浸）：暂停也不把界面放回来，只能点退出键或捏开
+    var fullPicture: Bool { on && DYSideColumn.fillsByDefault }
 }
 
 struct DYImmersiveExitButton: View {

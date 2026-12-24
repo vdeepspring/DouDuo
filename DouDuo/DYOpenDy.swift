@@ -2,7 +2,7 @@ import Foundation
 import JavaScriptCore
 import DDOpenDy
 
-/// OpenDy 只读。SDK 保存匿名设备信息，登录态取自当前账号，仅在单次请求中使用。
+/// OpenDy 只读。SDK 保存匿名设备信息；登录只用 DYOpenDyLogin 那份，绝不能碰网页登录，否则真机会掉登录。
 @MainActor
 enum DYOpenDy {
     static let preferenceKey = "douyin_opendy_feed_v1"
@@ -13,15 +13,16 @@ enum DYOpenDy {
     private static var generation = UUID()
     private static var retryAfter = Date.distantPast
     private static var busy = false
-    #if DEBUG
-    /// 每次登录只问一次「App 接口认不认得这个账号」
-    private static var accountChecked: UUID?
-    #endif
+    /// 设备资料注册后就固定，换机型要换文件名（机型在 bridge/main.go）。上一份 fold8-2 用过网页登录，不再用。
+    private static var profile: String { URL.applicationSupportDirectory.appending(path: "OpenDy/device-fold8-3.json").path }
 
     static func reset() {
         generation = UUID()
-        retryAfter = .distantPast
+        resume()
     }
+
+    /// 不再等冷却，下一次就请求
+    static func resume() { retryAfter = .distantPast }
 
     enum Action: String { case next, refresh, related, detail }
 
@@ -34,52 +35,35 @@ enum DYOpenDy {
         busy = true
         defer { busy = false }
         let token = generation
-        let cookies = await DYNativeCookies.load(maxAge: 0).map
-        try Task.checkCancellation()
-        guard token == generation, enabled else { throw CancellationError() }
-        // 与 SDK 的 authCookieNames 一致。真机登录被作废的问题与传几项无关，原因未明，见 docs/opendy-login-revoked.md
-        let login = ["sessionid", "sessionid_ss", "sid_tt", "sid_guard", "uid_tt", "uid_tt_ss",
-                     "passport_csrf_token", "passport_csrf_token_default", "odin_tt", "ttwid",
-                     "passport_fe_beating_status", "store-region", "store-region-src"]
-            .compactMap { key in cookies[key].map { key + "=" + $0 } }
-        let loggedIn = !(cookies["sessionid"] ?? "").isEmpty
-        let header = loggedIn ? login.joined(separator: "; ") : ""
-        // 设备资料注册后就固定，换机型要换文件名（机型在 bridge/main.go）
-        let path = URL.applicationSupportDirectory.appending(path: "OpenDy/device-fold8-2.json").path
+        let uid = DYAccountStore.shared.currentID ?? ""
+        let cookies = DYOpenDyLogin.shared.cookies(uid)
+        let session = cookies["sessionid"] ?? ""
+        let header = header(cookies), path = profile
         let mapper = "(function(payload){\n" + DouyinBridge.requestJS + "\n" + normalizeJS + "\n"
             + DouyinBridge.feedItemsJS + "\nreturn JSON.stringify(items);\n})"
-        let result: (items: [DYAweme], restricted: Bool) = await withCheckedContinuation { continuation in
+        let result: (items: [DYAweme], restricted: Bool, trace: String) = await withCheckedContinuation { continuation in
             worker.async {
                 guard let ptr = DDOpenDyRequest(path, token.uuidString, header, action.rawValue, id) else {
-                    continuation.resume(returning: ([], false))
+                    continuation.resume(returning: ([], false, takeTrace()))
                     return
                 }
                 defer { free(ptr) }
+                let trace = takeTrace()
                 let payload = String(cString: ptr)
                 let items = payload.hasPrefix("[") ? decode(payload, mapper: mapper) : []
-                continuation.resume(returning: (items, payload == "restricted"))
+                continuation.resume(returning: (items, payload == "restricted", trace))
             }
+        }
+        let hops = (try? JSONDecoder().decode([Hop].self, from: Data(result.trace.utf8))) ?? []
+        let changed = hops.flatMap(\.set)
+        DYLiveModel.log("DDOPENDY action=\(action.rawValue) n=\(result.items.count) restricted=\(result.restricted) login=\(!session.isEmpty) http=\(hops.map { String($0.status) }.joined(separator: ",")) set=\(changed.map(\.name).joined(separator: ",")) device=fold8-3")
+        if !session.isEmpty {
+            DYOpenDyLogin.shared.update(uid, session: session, received: changed.reduce(into: [:]) { $0[$1.name] = $1.value })
+            DYOpenDyLogin.shared.verify(uid, now: result.restricted || changed.contains { $0.name == "sessionid" })
         }
         try Task.checkCancellation()
         guard token == generation, enabled else { throw CancellationError() }
-        DYLiveModel.log("DDOPENDY action=\(action.rawValue) n=\(result.items.count) restricted=\(result.restricted) login=\(loggedIn) fields=\(loggedIn ? login.count : 0) device=fold8-2")
         if result.restricted { retryAfter = Date().addingTimeInterval(1800) }
-        #if DEBUG
-        if !header.isEmpty, accountChecked != token {
-            accountChecked = token
-            worker.async {
-                guard let ptr = DDOpenDyRequest(path, token.uuidString, header, "account", "") else { return }
-                defer { free(ptr) }
-                let answer = String(cString: ptr)
-                Task { @MainActor in
-                    // 只记认没认出，不记账号
-                    let verdict = !answer.hasPrefix("account:") ? answer
-                        : answer == "account:" + (DYAccountStore.shared.currentID ?? "") ? "same" : "other"
-                    DYLiveModel.log("DDOPENDY account=\(verdict)")
-                }
-            }
-        }
-        #endif
         guard !result.items.isEmpty else {
             if !result.restricted, action == .next || action == .refresh {
                 retryAfter = Date().addingTimeInterval(30)
@@ -87,6 +71,35 @@ enum DYOpenDy {
             return nil
         }
         return result.items
+    }
+
+    /// 问抖音这份登录是谁：`account:<uid>`、`login`（不认）、`status:<码>` 或 `error`
+    static func account(_ cookies: [String: String]) async -> String {
+        let header = header(cookies), path = profile, token = generation.uuidString
+        return await withCheckedContinuation { continuation in
+            worker.async {
+                defer { _ = takeTrace() }
+                guard let ptr = DDOpenDyRequest(path, token, header, "account", "") else { return continuation.resume(returning: "error") }
+                defer { free(ptr) }
+                continuation.resume(returning: String(cString: ptr))
+            }
+        }
+    }
+
+    private static func header(_ cookies: [String: String]) -> String {
+        DYOpenDyLogin.names.compactMap { name in cookies[name].map { name + "=" + $0 } }.joined(separator: "; ")
+    }
+
+    private struct Hop: Decodable {
+        struct Item: Decodable { let name: String, value: String? }
+        let status: Int, set: [Item]
+    }
+
+    /// 上次之后每个回包的状态和换发的 Cookie（JSON），见 bridge/trace.go
+    nonisolated private static func takeTrace() -> String {
+        guard let ptr = DDOpenDyTrace() else { return "[]" }
+        defer { free(ptr) }
+        return String(cString: ptr)
     }
 
     nonisolated private static func decode(_ payload: String, mapper: String) -> [DYAweme] {

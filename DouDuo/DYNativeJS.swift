@@ -27,8 +27,14 @@ final class DYNativeJS {
 
     static func isWrite(_ body: String) -> Bool {
         guard body.contains("'POST'") || body.contains("\"POST\"") else { return false }
-        if DYNativeSwitch.postRead.on, postReadPaths.contains(where: { body.contains($0) }) { return false }
+        if DYNativeSwitch.postRead.on, isPostRead(body) { return false }
         return true
+    }
+
+    static func isPostRead(_ body: String) -> Bool { postReadPaths.contains { body.contains($0) } }
+
+    static func path(of body: String) -> String? {
+        body.range(of: #"/(aweme|webcast|web)/v\d/[a-zA-Z0-9_/]+"#, options: .regularExpression).map { String(body[$0]) }
     }
 
     static func name(of body: String) -> String? {
@@ -46,8 +52,7 @@ final class DYNativeJS {
             return nil
         }
         if !banned.contains(where: { body.contains($0) }), body.contains("req(") {
-            let path = body.range(of: #"/(aweme|webcast|web)/v\d/[a-zA-Z0-9_/]+"#, options: .regularExpression).map { String(body[$0]) }
-            result = path ?? "script"
+            result = path(of: body) ?? "script"
         }
         nameCache[key] = result
         return result

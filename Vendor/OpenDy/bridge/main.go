@@ -40,7 +40,7 @@ var handset = model.Device{
 // open installs the login for one call. The caller must clear it afterwards.
 func (s *source) open(path, cookies string) error {
 	if s.client == nil {
-		httpClient := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		httpClient := &http.Client{Transport: trace, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 		c, err := adapters.NewClient(path, sdk.Options{Transport: httptransport.NewWithClient(httpClient), Device: handset})
 		if err != nil {
 			return err

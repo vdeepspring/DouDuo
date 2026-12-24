@@ -19,6 +19,9 @@
 | POST `/aweme/v2/feed/` | 推荐首屏、刷新、翻页，由 SDK 维护游标和最近作品 ID |
 | GET `/aweme/v1/related/feed/` | 列表末尾连续两页无新增时，按当前视频补一页 |
 | GET `/aweme/v1/aweme/detail/` | 网页详情失败时补查，校验返回的作品 ID |
+| GET `/aweme/v1/user/profile/self/` | 核对「App 推荐登录」是不是当前账号、还有没有效 |
+
+OpenDy 只用「App 推荐登录」那份单独的登录（钥匙串，按账号分开），不读网页登录。
 
 App 推荐为空或失败时改走网页推荐。普通推荐失败后暂停 OpenDy 30 秒，登录、验证或限流错误暂停 30 分钟。切换账号时丢弃旧会话。离线下载的额外候选页仍走 Web。
 

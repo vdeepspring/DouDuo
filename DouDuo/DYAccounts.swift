@@ -144,6 +144,7 @@ final class DYAccountStore: ObservableObject {
     private static func forget(_ id: String) {
         keychainDelete(account: id)
         keychainDelete(account: extrasAccount(id))
+        keychainDelete(account: DYOpenDyLogin.key(id))
     }
 
     /// 当前账号的 cookie 刷新一份进 Keychain（只有当前 sessionid 属于记录的那个账号才存）
@@ -329,7 +330,7 @@ final class DYAccountStore: ObservableObject {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
     }
 
-    private static func keychainSet(_ data: Data, account: String) {
+    static func keychainSet(_ data: Data, account: String) {
         let q = baseQuery(account)
         let attrs: [String: Any] = [kSecValueData as String: data,
                                     kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
@@ -338,7 +339,7 @@ final class DYAccountStore: ObservableObject {
         if st != errSecSuccess { DYLiveModel.log("DDACCOUNT keychain set status=\(st)") }
     }
 
-    private static func keychainGet(account: String, quiet: Bool = false) -> Data? {
+    static func keychainGet(account: String, quiet: Bool = false) -> Data? {
         var q = baseQuery(account)
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -348,7 +349,7 @@ final class DYAccountStore: ObservableObject {
         return st == errSecSuccess ? out as? Data : nil
     }
 
-    private static func keychainDelete(account: String) {
+    static func keychainDelete(account: String) {
         SecItemDelete(baseQuery(account) as CFDictionary)
     }
 }

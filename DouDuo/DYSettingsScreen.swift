@@ -71,6 +71,7 @@ struct DYSettingsScreen: View {
                 Section {
                     Toggle("App 推荐（OpenDy）", isOn: $appFeed)
                         .accessibilityIdentifier("settings.feed.opendy")
+                    if appFeed { DYOpenDyLoginRow() }
                     Picker("只刷短视频", selection: $shortOnly) {
                         ForEach(DYFeedExtras.shortOnlyChoices, id: \.0) { Text($0.1).tag($0.0) }
                     }
@@ -80,7 +81,7 @@ struct DYSettingsScreen: View {
                     NavigationLink("内容过滤") { DYFeedFilterScreen() }
                         .accessibilityIdentifier("settings.feed.filter")
                 } header: { Text("推荐") } footer: {
-                    Text("默认开启。OpenDy 会向抖音注册匿名设备，使用当前登录态获取 App 推荐。不可用时自动切回网页推荐。")
+                    Text("默认开启。OpenDy 会向抖音注册匿名设备，只用单独的「App 推荐登录」，不碰你的抖音登录。没登录时推荐不带账号，取不到时切回网页推荐。")
                     Text("只跳过不符合的视频，图文和直播照常显示。选了短视频时长后，横着看也只放横屏视频。")
                 }
 

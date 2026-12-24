@@ -9,6 +9,8 @@ cat > "$out/headers/DDOpenDy.h" <<'HEADER'
 // The returned string belongs to the caller and must be released with free().
 char *DDOpenDyRequest(const char *profile, const char *generation, const char *cookies,
                       const char *action, const char *id);
+// What the calls since the last read answered, as JSON. Also released with free().
+char *DDOpenDyTrace(void);
 HEADER
 cat > "$out/headers/module.modulemap" <<'MODULE'
 module DDOpenDy {

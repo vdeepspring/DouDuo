@@ -713,17 +713,23 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
             }
         } else if DYNative.nativeOnly, !DYNativeJS.isPageOnly(body), !isWrite {
             // 这段脚本依赖网页（DOM / 页面 SDK），原生跑不了：只走原生模式下照实报出来
-            let tag = body.range(of: #"/(aweme|webcast|web)/v\d/[a-zA-Z0-9_/]+"#, options: .regularExpression).map { String(body[$0]) } ?? "页面脚本"
+            let tag = DYNativeJS.path(of: body) ?? "页面脚本"
             DYLiveModel.log("DDNATIVEJS needs-page \(tag)")
             throw DYError.bad("这项还没接原生：\(tag)")
         }
         await waitReady()
+        let script = Self.requestJS + (isWrite && !DYNativeJS.isPostRead(body) ? Self.bindingJS : "") + body
         var lastErr: Error = DYError.notReady
         for attempt in 0..<attempts {
             do {
                 // 大响应（如消息列表 ~150KB）冷网络下求值慢，失败时记录真实错误码便于定位
-                let r = try await web.callAsyncJavaScript(Self.requestJS + body, arguments: args, contentWorld: .page)
+                let r = try await web.callAsyncJavaScript(script, arguments: args, contentWorld: .page)
                 guard let s = r as? String, let d = s.data(using: .utf8) else { throw DYError.bad("返回为空") }
+                if s == Self.unboundReply {  // 没发出去，也不用重试：已经等满 10 秒
+                    DYLiveModel.log("DDWRITE unsent \(DYNativeJS.path(of: body) ?? "-") state=\(await writeHookState())")
+                    lastErr = DYError.bad("抖音网页签名尚未就绪，请稍后重试")
+                    break
+                }
                 return d
             } catch {
                 lastErr = error
@@ -1262,6 +1268,26 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
     """#
 
     // 共用：在页面世界里发 XHR（被抖音 SDK hook，自动加签名）
+    static let unboundReply = "ddUnbound"
+    /// 加在每个写请求前面：网页给请求带上登录绑定（`bd-ticket-guard-*`、`x-tt-session-dtrait`）之前不许发，
+    /// 缺了抖音会回「用户未登录」并作废登录。完整网页显示加载完、`bdms` 就绪后，约 2 秒才装好这两样。
+    /// `DTraitSDK` 比它的头早一点出现，所以再等 0.5 秒。移植自 MyDouyin 151a02a9。
+    static let bindingJS = #"""
+    if (!await (async () => {
+      for (const start = Date.now(); ;) {
+        const sdk = window.ucSecureConsumerSDK;
+        const status = sdk && typeof sdk.getStatus === 'function' && sdk.getStatus();
+        if (document.readyState === 'complete' && window.bdms && window.DTraitSDK && (!status || status.state === 'ready')) {
+          if (!window.__ddBoundSince) window.__ddBoundSince = Date.now();
+          if (Date.now() - window.__ddBoundSince >= 500) return true;
+        }
+        if (Date.now() - start >= 10000) return false; // 看钟不数次数：隐藏网页的定时器会变慢
+        await new Promise(ok => setTimeout(ok, 100));
+      }
+    })()) return 'ddUnbound';
+
+    """#
+
     static let requestJS = #"""
     // VLCKit 3 能播 AVC-FLV，但部分 HEVC-FLV 会一直等首帧；先读网页 SDK 明确给出的编码，不能盲试 6 秒。
     const compatibleLiveFLV = su => {

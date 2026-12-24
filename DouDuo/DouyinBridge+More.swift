@@ -198,6 +198,16 @@ extension DouyinBridge {
     /// 点消息进视频。GET，可测。
     /// 签名页的详情接口回空包（常见于页面被安全验证拦住）时，改用原生引擎再取一次。
     func awemeDetail(_ id: String) async throws -> DYAweme {
+        do {
+            return try await webAwemeDetail(id)
+        } catch {
+            try Task.checkCancellation()
+            if let item = try await DYOpenDy.read(.detail, id: id)?.first, item.id == id { return item }
+            throw error
+        }
+    }
+
+    private func webAwemeDetail(_ id: String) async throws -> DYAweme {
         let d = try await call(Self.detailJS, args: ["id": id], attempts: 1)
         do {
             return try parseDetail(d, id: id)

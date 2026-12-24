@@ -134,7 +134,7 @@ class MenuPolicyTests(unittest.TestCase):
         load = block(FEED, "func loadMore(_ bridge:")
         self.assertIn("added += fill(want - added)", load)
 
-    def test_feed_uses_recommend_endpoint_only(self):
+    def test_web_feed_uses_recommend_endpoint_only(self):
         fetch = block(FEED, "func fetchFeed()")
         self.assertIn("Self.tabFeedJS", fetch)
         self.assertNotIn("feedJS,", fetch.replace("tabFeedJS", ""))

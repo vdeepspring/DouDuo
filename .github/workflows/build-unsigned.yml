@@ -54,6 +54,18 @@ jobs:
         if: steps.vlckit.outputs.cache-hit != 'true'
         run: sh scripts/fetch-vlckit.sh
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache: false
+
+      - name: 验证并编译 OpenDy
+        run: |
+          (cd Vendor/OpenDy && go test ./bridge)
+          python3 scripts/test_opendy.py
+          python3 scripts/test_feed_supply.py
+          scripts/build-opendy.sh
+
       - name: 生成工程
         run: xcodegen generate
 

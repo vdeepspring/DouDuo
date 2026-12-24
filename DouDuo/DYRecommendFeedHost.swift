@@ -417,16 +417,20 @@ extension DYRecommendFeedHost {
     /// 以前只有「换条」时才补拉，列表就一条时根本换不了条 → 永远划不动。
     /// 由签名就绪和定时器触发；有在拉的、离线模式、刷新中都不动。
     func refillIfStuck(reason: String) {
-        guard initialized, !refreshing, !feed.offlinePlayback, !feed.loading else { return }
+        guard initialized, !refreshing, !feed.offlinePlayback, !feed.loading, tab == .recommend,
+              DDPlayback.shared.appIsActive, !DDPlayback.shared.coverHold,
+              reason != "timer" || Date() >= feed.nextRefill else { return }
         let i = currentIndex ?? -1
         guard feed.items.count - i - 1 < 2, Date().timeIntervalSince(lastFeedPull) > 2 else { return }
         lastFeedPull = Date()
         DYLiveModel.log("DDREFILL reason=\(reason) n=\(feed.items.count) at=\(i)")
         Task {
-            await feed.loadMore(bridge)
-            guard !feed.offlinePlayback else { return }
+            let epoch = feed.offlineEpoch
+            let added = await feed.loadMore(bridge, background: true)
+            guard !feed.offlinePlayback, epoch == feed.offlineEpoch else { return }
+            feed.noteRefill(added: added)
             if currentID == nil { currentID = feed.items.first?.id; scrollID = currentID }
-            focusCurrent()
+            if added > 0 { focusCurrent() }
             DYLiveModel.log("DDREFILL done n=\(feed.items.count)")
         }
     }

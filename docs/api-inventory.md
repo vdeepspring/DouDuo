@@ -8,7 +8,19 @@
 
 ## 已接入（33）
 
-推荐流 `channel/feed`（我们走的是签名页 requestJS 里的其它路径）· `aweme/detail` · `aweme/post` · `aweme/favorite` · `aweme/listcollection` · `aweme/collect` · `comment/list` · `comment/list/reply` · `comment/publish` · `comment/digg` · `comment/delete` · `commit/item/digg` · `commit/item/collect` · `commit/follow/user` · `commit/dislike/item` · `follow/feed` · `user/profile/self` · `user/profile/other` · `user/following/list` · `user/follower/list` · `history/read` · `history/write` · `watchlater/list` · `search/item` · `search/sug` · `general/search/single` · `api/suggest_words` · `hot/search/list` · `notice` · `notice/count` · `danmaku/get_v2` · `danmaku/post_v2` · `danmaku/delete_v2` · `emoji/list`
+推荐流 `tab/feed`· `aweme/detail` · `aweme/post` · `aweme/favorite` · `aweme/listcollection` · `aweme/collect` · `comment/list` · `comment/list/reply` · `comment/publish` · `comment/digg` · `comment/delete` · `commit/item/digg` · `commit/item/collect` · `commit/follow/user` · `commit/dislike/item` · `follow/feed` · `user/profile/self` · `user/profile/other` · `user/following/list` · `user/follower/list` · `history/read` · `history/write` · `watchlater/list` · `search/item` · `search/sug` · `general/search/single` · `api/suggest_words` · `hot/search/list` · `notice` · `notice/count` · `danmaku/get_v2` · `danmaku/post_v2` · `danmaku/delete_v2` · `emoji/list`
+
+## OpenDy 可选只读接口
+
+「设置 → 推荐 → App 推荐（OpenDy）」默认关闭。以下接口独立于上面的 Web 清单。
+
+| 接口 | 用途 |
+| --- | --- |
+| POST `/aweme/v2/feed/` | 推荐首屏、刷新、翻页，由 SDK 维护游标和最近作品 ID |
+| GET `/aweme/v1/related/feed/` | 列表末尾连续两页无新增时，按当前视频补一页 |
+| GET `/aweme/v1/aweme/detail/` | 网页详情失败时补查，校验返回的作品 ID |
+
+App 推荐为空或失败时改走网页推荐。普通推荐失败后暂停 OpenDy 30 秒，登录、验证或限流错误暂停 30 分钟。切换账号时丢弃旧会话。离线下载的额外候选页仍走 Web。
 
 ## 未接入 · 值得做
 

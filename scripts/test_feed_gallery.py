@@ -33,7 +33,7 @@ struct Boom: Error {}
 @MainActor final class DouyinBridge {
     var asked: [String] = []
     var answer: (String) throws -> [DYAweme] = { _ in [] }
-    func fetchFeed() async throws -> (items: [DYAweme], hasMore: Bool) { ([], true) }
+    func fetchRecommendations(refresh: Bool, relatedTo id: String?, webOnly: Bool) async throws -> [DYAweme] { [] }
     func relatedGalleries(_ id: String) async throws -> [DYAweme] { asked.append(id); return try answer(id) }
 }
 @main struct Verify {

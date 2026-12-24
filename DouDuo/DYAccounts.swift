@@ -291,6 +291,7 @@ final class DYAccountStore: ObservableObject {
     /// 信息页的账号核对有 5 分钟缓存，以前登录后还拿着「未登录时打开的聊天网页」，信息一直加载不出来。
     /// prepare() 发现账号变了会丢掉旧聊天网页，后台下一轮按新账号重开 /chat。
     static func sessionDidChange() {
+        DYOpenDy.reset()
         DYMessageCache.shared.invalidateScope()
         Task { @MainActor in
             await DYMessageCache.shared.prepare()

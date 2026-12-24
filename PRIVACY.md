@@ -1,6 +1,6 @@
 # 抖多多隐私说明 / Privacy Policy
 
-更新日期：2026-12-23
+更新日期：2026-12-24
 
 抖多多是[抖多 DouDuo](https://github.com/81199000/DouDuo) 的修改版，是一个开源的第三方视频客户端，**与抖音、北京字节跳动科技有限公司没有任何关联**，仅供个人学习使用。
 
@@ -18,6 +18,12 @@
 - 你在 App 内登录的抖音账号，登录态（Cookie）只保存在**你手机本机**的系统网页存储里，由抖音网页版直接处理。
 - 浏览推荐、点赞、收藏、评论、弹幕、观看记录等请求，都是**从你的手机直接发给抖音**，适用抖音自己的隐私政策：https://www.douyin.com/agreements/?id=6773901168964798477
 - 预缓存的视频、浏览进度只保存在本机，可在系统设置里删除 App 清除。
+
+## App 推荐（OpenDy）
+
+- 默认关闭。开启后，手机会直接向抖音的 `log.snssdk.com` 注册由 SDK 生成的匿名设备配置，保存在 App 本机的 `Application Support/OpenDy/device.json`，供之后的请求使用。
+- 推荐和相关视频通过 `api3-normal-c.amemv.com` 请求。原有视频详情接口不可用时，通过 `aweme.snssdk.com` 补查。SDK 会使用当前账号的必要登录 Cookie 和本次推荐会话里的作品 ID，未登录时使用访客身份。登录 Cookie 仅在单次调用期间交给 SDK，不写入设备配置文件，不发往第三方签名服务。
+- 关闭后不再发起新的 OpenDy 请求，已发出的请求可能在超时前完成。切换账号会重建推荐会话。删除 App 可清除匿名设备配置。
 
 ## 国内发布地
 
@@ -39,3 +45,6 @@
 DouDuoDuo, a modified version of DouDuo, does not collect, store or share personal data. Settings → Report a Problem only opens the public GitHub Issues page; nothing is uploaded automatically. Account sign-in and all content requests go directly from your device to Douyin and are governed by Douyin's own privacy policy. Saved-to-Photos is used only when you tap Save.
 
 Domestic publication regions are displayed by default. Missing metadata for displayed works, lazily mounted neighbours and the next two recommendations is fetched directly from aweme.snssdk.com using the work ID, without login cookies or credentials. Only a bounded local region cache is retained. The service receives the normal network source IP. These work fields are not verified IP attribution or real-time location.
+
+
+OpenDy is off by default. If enabled, it registers a generated device profile at log.snssdk.com and stores it locally. Feed, related videos and fallback details go directly to api3-normal-c.amemv.com or aweme.snssdk.com with recent post IDs and, when signed in, the current session cookies. OpenDy retains no separate login file. Switching accounts resets pagination.

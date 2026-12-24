@@ -22,8 +22,12 @@ targets:
     platform: iOS
     sources:
       - path: DouDuo
+      - path: Vendor/OpenDy/Notices
+        buildPhase: resources
     dependencies:
       - package: VLCKitSPM
+      - framework: Vendor/OpenDy/DDOpenDy.xcframework
+        embed: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.vdeepspring.douduoduo

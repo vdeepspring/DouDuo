@@ -35,9 +35,15 @@ harness = r"""
 @MainActor final class DouyinBridge {
     var calls = 0
     var pages: [[DYAweme]] = []
-    func fetchFeed() async throws -> (items: [DYAweme], hasMore: Bool) {
+    var related: [String] = []
+    var refreshes = 0
+    var beforeResponse: (() -> Void)?
+    func fetchRecommendations(refresh: Bool, relatedTo id: String?, webOnly: Bool) async throws -> [DYAweme] {
         calls += 1
-        return (pages.isEmpty ? [] : pages.removeFirst(), true)
+        if refresh { refreshes += 1 }
+        if let id { related.append(id) }
+        beforeResponse?()
+        return pages.isEmpty ? [] : pages.removeFirst()
     }
 }
 enum DYLiveModel { static func log(_ text: String) {} }
@@ -87,6 +93,12 @@ __SKIP__
         check(waits == [10, 20, 40, 60, 60, 60], "没收获逐次拉长 \(waits)")
         m.noteTopUp(added: 2, now: t); check(m.nextTopUp == t, "有收获立刻恢复")
         m.noteTopUp(added: 0, now: t); m.remix(after: 0); check(m.nextTopUp == .distantPast, "换筛选后马上能补")
+        for delay in [2.0, 4, 8, 16, 30, 30] {
+            m.noteRefill(added: 0, now: t)
+            check(m.nextRefill.timeIntervalSince(t) == delay, "到尾空页重试间隔 \(delay) 秒")
+        }
+        m.noteRefill(added: 1, now: t)
+        check(m.nextRefill == t, "到尾补到视频后清除退避")
         // 后台补货
         defaults.set(true, forKey: "douyin_portrait_only_v1")
         check(m.upcomingTarget == 20, "只放竖屏多备")
@@ -100,6 +112,37 @@ __SKIP__
         bridge.pages = [[item("t1"), item("t2")]]
         let two = await m.loadMore(bridge, background: true)
         check(two == 2 && m.items.map(\.id) == ["p", "t1", "t2"], "补到几条报几条")
+        // 空页不能锁住已经有视频的列表；再次调用必须能真的取到下一页。
+        let refill = DouyinBridge()
+        m.items = [item("a")]; m.pool = []; m.handoffCurrentID = "a"
+        let empty = await m.loadMore(refill)
+        check(empty == 0 && refill.calls == 3 && !m.loading, "连续空页只试三次并释放加载锁")
+        check(refill.related == ["a"], "仅在末尾连续两页无新条目时请求一次相关推荐")
+        refill.pages = [[item("a"), item("b"), item("b")]]
+        let continued = await m.loadMore(refill, background: true)
+        check(continued == 1 && m.items.map(\.id) == ["a","b"], "空页后自动恢复，并在同一页内去重")
+        m.reset()
+        refill.pages = [[item("a")], [item("a"), item("b"), item("c")]]
+        let refreshed = await m.loadMore(refill, excluding: ["a", "b"], refresh: true)
+        check(refreshed == 1 && refill.refreshes == 1 && m.items.map(\.id) == ["c"], "刷新首批重复时接着翻，只有首个请求是刷新")
+        refill.pages = [[item("late")]]
+        refill.beforeResponse = { m.reset() }
+        let stale = await m.loadMore(refill)
+        check(stale == 0 && m.items.isEmpty && !m.loading, "切换账号后丢弃上一轮响应")
+        // 多轮快速翻页，周期性插入三张空页、跨页重复和同页重复。
+        let long = DouyinBridge()
+        for batch in 0..<40 {
+            if batch % 4 == 0 { long.pages += [[], [], []] }
+            let page = (0..<6).map { item("v\(batch * 6 + $0)") }
+            long.pages.append(page + [page[0], item("v0")])
+        }
+        for _ in 0..<60 {
+            m.handoffCurrentID = m.items.last?.id
+            await m.loadMore(long, background: true)
+            if long.pages.isEmpty { break }
+        }
+        check(m.items.map(\.id) == (0..<240).map { "v\($0)" } && m.pool.isEmpty,
+              "连续 240 条，10 轮空页后均恢复，顺序不乱且不重复")
         // 预热
         let w = Warm(); let base = (0..<9).map { item("i\($0)") }
         w.update(base, current: 1); w.update(base, current: 1); check(w.runs == 1, "没变化不重算")

@@ -27,10 +27,17 @@
 
 需要 **iOS 27.1 及以上**。到 [发行版](https://github.com/vdeepspring/DouDuo/releases) 下载**未签名 IPA**，用自己的 Apple ID 或证书签名后安装。应用标识和原版不同，两个可以同时装，登录状态和记录互不相通。
 
+## 推荐来源
+
+默认使用网页推荐。到「设置 → 推荐」打开「App 推荐（OpenDy）」后，使用 [MyDouyin 的 OpenDy](https://github.com/margbug01/MyDouyin/tree/8a01f1b85741296c4b733eff7deaac3daaa5c744/opendy) 获取推荐视频、图文和直播。切换来源会刷新推荐，失败时保留当前画面。App 接口暂时不可用时自动回到网页推荐。登录、点赞、评论和观看记录继续使用原有通道。
+
 ## 自己编译
+
+需要 Xcode、XcodeGen 和 Go 1.24 或更高版本。OpenDy 直接用仓库内的源码编译，支持 arm64 真机和 Apple 芯片模拟器。
 
 ```bash
 scripts/fetch-vlckit.sh
+scripts/build-opendy.sh
 xcodegen generate
 ```
 

@@ -19,7 +19,7 @@ ACCOUNTS = (ROOT / "DouDuo/DYAccounts.swift").read_text()
 assert 'DYSeenHistory.shared.mark(new)' in HOST, "划到即记看过"
 w = HOST[HOST.index("func reportWatch(old"):]
 assert w.index("guard !feed.offlinePlayback") < w.index("DYSeenHistory.shared.mark(new)"), "离线/直播不记"
-assert "unseen(allowedRecommendations(r.items))" in FEED, "推荐新拉的要过滤看过"
+assert "unseen(allowedRecommendations(page))" in FEED, "推荐新拉的要过滤看过"
 assert "DYFeedModel.isSeen = { id in DYSeenHistory.enabled && DYSeenHistory.shared.contains(id) }" in APP, "启动注入 + 跟开关"
 assert "不再推荐看过的视频" not in SETTINGS and "hideSeen" not in SETTINGS, "开关去掉"
 assert "static let enabled = true" in SEEN, "固定开"

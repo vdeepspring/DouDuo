@@ -31,3 +31,10 @@ douyin-spark — https://github.com/xianyulolo8/douyin-spark  (MIT)
   without restriction, subject to including the above copyright notice and this
   permission notice in all copies or substantial portions of the Software.
   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
+
+OpenDy from MyDouyin — https://github.com/margbug01/MyDouyin
+  Copyright 2026 margbug01. Apache License 2.0.
+  Vendor/OpenDy/{adapters,internal,sdk,go.mod} are from opendy at
+  8a01f1b85741296c4b733eff7deaac3daaa5c744. DouDuo adds the iOS bridge,
+  build script and tests. See Vendor/OpenDy/Notices for the notices and
+  licenses of MyDouyin and the Go runtime.

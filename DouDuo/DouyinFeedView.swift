@@ -21,7 +21,7 @@ struct DYAweme: Identifiable, Codable, Equatable, Sendable {
     let height: Double
     let duration: Double
     let play: String?
-    /// 抖音默认清晰度的地址（play 选了更高一档时才有）；高清起不来时备用
+    /// 优先用同档的另一条地址，其次用默认清晰度，供主地址失败时重试。
     var playAlt: String? = nil
     /// 秒开用的低码率地址（冷启动先放它，高清好了再换）
     var playFast: String? = nil
@@ -729,16 +729,7 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
         throw lastErr
     }
 
-    private var refreshIndex = 1
-    /// 首次安装时间要固定：以前每次请求都用「现在-15分钟」，服务端会当成刚装的新设备，推荐偏冷启动内容
-    static let installTime: Int = {
-        let k = "douyin_install_time_v1"
-        let v = UserDefaults.standard.integer(forKey: k)
-        if v > 0 { return v }
-        let now = Int(Date().timeIntervalSince1970)
-        UserDefaults.standard.set(now, forKey: k)
-        return now
-    }()
+    private var refreshIndex = 0
 
     /// 观看上报：跟网页版一样，起播时报播放(aweme/stats)、登录时写观看历史(history/write)。
     /// 不上报，账号就学不到你在抖多里看了什么，推荐会和 App 越走越远。
@@ -783,13 +774,12 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
         refreshIndex += 1
         #if DEBUG
         // 复现「开 App 时拉推荐失败」：前 N 次直接当网络失败（DOUDUO_FAIL_FEED=N）
-        if let n = ProcessInfo.processInfo.environment["DOUDUO_FAIL_FEED"].flatMap(Int.init), refreshIndex <= n + 1 {
+        if let n = ProcessInfo.processInfo.environment["DOUDUO_FAIL_FEED"].flatMap(Int.init), refreshIndex <= n {
             DYLiveModel.log("DDFEED idx=\(refreshIndex) tab s=-1 signed=false len=0 more=false msg= (DOUDUO_FAIL_FEED)")
             throw DYError.blocked("HTTP -1")
         }
         #endif
-        let args: [String: Any] = ["refresh": String(refreshIndex), "install": String(Self.installTime),
-                                   "pull": refreshIndex <= 2 ? "0" : "2"]
+        let args: [String: Any] = ["refresh": String(refreshIndex)]
         let p = try JSONDecoder().decode(DYFeedPage.self, from: try await call(Self.tabFeedJS, args: args))
         DYLiveModel.log("DDFEED idx=\(refreshIndex) \(p.diag ?? "-") more=\(p.hasMore) msg=\(p.msg ?? "-")")
         if let mix = p.mix { DYLiveModel.log("DDFEEDMIX idx=\(refreshIndex) \(mix)") }
@@ -1419,6 +1409,9 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
       const def = pickPlay(urls), br = bestRate(v), best = br ? pickPlay(br.play_addr.url_list) : null;
       // 最优档没有重定向地址时，退而求其次找任意一档的重定向地址（直连 CDN 现在 403，不能用来起播）
       const anyRedirect = pickRedirect(br ? br.play_addr.url_list : urls) || pickRedirect(allURLs);
+      const primary = anyRedirect || best || def;
+      const chosen = br && br.play_addr.url_list.includes(primary) ? br.play_addr.url_list : urls;
+      const backup = [...chosen, best, def].find(u => u && u !== primary && /^https?:\/\//.test(u));
       const fr = fastRate(v), fast = fr ? pickPlay(fr.play_addr.url_list) : null;
       const pd = v.play_addr || {};
       return {
@@ -1427,8 +1420,8 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
         // ⚠️ 播放优先用重定向地址 /aweme/v1/play/：直连 CDN(douyinvod) 现在一律 403
         //（2026-11 实测新拉的数据也是 403），拿它起播会一直等到 AVPlayer 超时（10–30 秒黑屏）。
         // play = 重定向（能播、稳定）；playAlt = 直连 CDN（仅作兜底，下载仍优先用它快速重定向都行）
-        play: anyRedirect || best || def,
-        playAlt: best || def,
+        play: primary,
+        playAlt: backup || null,
         playFast: fast && fast !== (best || def) ? fast : null,
         playSaver: (() => { const r = saverRate(v); return r ? (pickRedirect(r.play_addr.url_list) || pickPlay(r.play_addr.url_list)) : null; })(),
         gears: gearList(v),
@@ -1473,43 +1466,15 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
     }
     """#
 
-    /// 推荐流：网页版首页「推荐」竖屏流（tab/feed）。
-    /// 不用 module/feed（module_id=3003101）：那是网页「精选」，横屏长视频多、偏大众，跟 App 推荐差很远。
+    // 网页推荐与 MyDouyin 的 Feed 一致：refresh_index 从 1 递增，pull_type 始终为 0。
     private static let tabFeedJS = #"""
-    const P = Object.assign({}, base, { count: '10', refresh_index: refresh, video_type_select: '1',
-      aweme_pc_rec_raw_data: JSON.stringify({ is_client: false, ff_danmaku_status: 0, danmaku_switch_status: 0 }),
-      globalwid: '', pull_type: pull, min_window: '0', free_right: '0', ug_source: '', creative_id: '' });
-    const r = await req('GET', '/aweme/v1/web/tab/feed/?' + new URLSearchParams(P).toString());
+    const r = await req('GET', '/aweme/v1/web/tab/feed/?' + q({ count: '10', refresh_index: refresh,
+      video_type_select: '1', aweme_pc_rec_raw_data: '{}', globalwid: '', pull_type: '0' }));
     const d = parse(r.t);
     if (!d) return JSON.stringify({ status: r.s, items: [], hasMore: false, msg: (r.t || '').replace(/[^\u4e00-\u9fa5A-Za-z0-9 ]/g, '').slice(-20),
       diag: 'tab s=' + r.s + ' signed=' + /a_bogus=/.test(r.u || '') + ' len=' + (r.t || '').length });
     const raw = d.aweme_list || [];
-    // 推荐里的直播卡片（cell_room.rawdata 是直播间 JSON）：能拿到拉流地址的才留，按原位置插在视频之间
-    const mapLiveCard = a => {
-      const rd = a.cell_room && (typeof a.cell_room.rawdata === 'string' ? parse(a.cell_room.rawdata) : a.cell_room.rawdata);
-      if (!rd || rd.status !== 2 || !rd.stream_url) return null;
-      const su = rd.stream_url, o = rd.owner || {};
-      const hls = Object.assign({}, su.hls_pull_url_map || {});
-      if (!Object.keys(hls).length && su.hls_pull_url) hls[su.default_resolution || 'HD1'] = su.hls_pull_url;
-      const flv = compatibleLiveFLV(su);
-      if (!Object.keys(hls).length && !Object.keys(flv).length) return null;
-      const portrait = su.stream_orientation !== 2;
-      const cover = first(rd.cover) || first(o.avatar_large) || null;
-      const viewers = (rd.stats && rd.stats.user_count_str) || rd.user_count_str || (rd.user_count ? String(rd.user_count) : '');
-      // 标题：直播间标题为空 / 只是「xx正在直播」时，用卡片自带的文案（a.desc），再不行用「主播名 正在直播」
-      const generic = !rd.title || /正在直播$/.test(rd.title);
-      const liveTitle = (generic && a.desc) ? a.desc : (rd.title || a.desc || ((o.nickname || '') + ' 正在直播'));
-      return { id: 'live_' + String(rd.id_str || rd.id), desc: liveTitle, width: portrait ? 1080 : 1920, height: portrait ? 1920 : 1080, duration: 0,
-        play: null, cover, images: [],
-        author: { name: o.nickname || '', avatar: first(o.avatar_thumb), secUid: o.sec_uid || null, uid: o.id_str || (o.id ? String(o.id) : null), follow: (o.follow_info && o.follow_info.follow_status) || 0 },
-        stats: { digg: 0, comment: 0, collect: 0, share: 0 }, music: '', userDigged: 0, isCollect: 0, awemeType: 101,
-        live: { roomID: String(rd.id_str || rd.id), webRid: String(o.web_rid || rd.web_rid || (a.cell_room && a.cell_room.web_rid) || ''), title: liveTitle,
-          owner: o.nickname || '', avatar: first(o.avatar_thumb), cover, viewers, hls, flv, portrait, def: su.default_resolution || null, ownerSec: o.sec_uid || null, ownerUID: o.id_str || (o.id ? String(o.id) : null), ownerFollow: (o.follow_info && o.follow_info.follow_status) || 0 } };
-    };
-    // 广告不再丢：带 isAd 标记交给原生侧，设置里关了「推荐里显示广告」再过滤（以前 a.is_ads / raw_ad_data 直接丢）
-    const items = raw.map(a => !a ? null : (a.cell_room ? mapLiveCard(a) : (a.video ? Object.assign(mapA(a), (a.is_ads || a.raw_ad_data) ? { isAd: true } : {}) : null))).filter(Boolean);
-    const tall = raw.filter(a => a && a.video && a.video.height > a.video.width * 1.05).length;
-    const fol = raw.filter(a => a && a.author && a.author.follow_status).length;
+    """# + "\n" + feedItemsJS + "\n" + #"""
     // 推荐流成分统计（只读、不改过滤）：被丢的按原因分；保留的里标出带商品 / 直播中 / 软广的。
     // 字段名以网页接口实际为准，未知字段一并按 key 名收集，便于第一次拿到真实样本。
     const mix = { ad: 0, live: 0, noVideo: 0, other: 0, shop: 0, liveAuthor: 0, softAd: 0, keys: {} };
@@ -1538,6 +1503,35 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
       ' | keys=' + Object.keys(mix.keys).sort().join(',') + (mix.liveSample ? ' | LIVESAMPLE ' + mix.liveSample : '') + (mix.anchorSample ? ' | ANCHOR' + mix.anchorSample : '');
     return JSON.stringify({ status: r.s, items, hasMore: !!d.has_more, msg: d.status_msg || null, mix: mixLine,
       diag: 'tab s=' + r.s + ' code=' + d.status_code + ' signed=' + /a_bogus=/.test(r.u || '') + ' raw=' + raw.length + ' kept=' + items.length + ' tall=' + tall + ' follow=' + fol });
+    """#
+
+    static let feedItemsJS = #"""
+    // 推荐里的直播卡片（cell_room.rawdata 是直播间 JSON）：能拿到拉流地址的才留，按原位置插在视频之间
+    const mapLiveCard = a => {
+      const rd = a.cell_room && (typeof a.cell_room.rawdata === 'string' ? parse(a.cell_room.rawdata) : a.cell_room.rawdata);
+      if (!rd || rd.status !== 2 || !rd.stream_url) return null;
+      const su = rd.stream_url, o = rd.owner || {};
+      const hls = Object.assign({}, su.hls_pull_url_map || {});
+      if (!Object.keys(hls).length && su.hls_pull_url) hls[su.default_resolution || 'HD1'] = su.hls_pull_url;
+      const flv = compatibleLiveFLV(su);
+      if (!Object.keys(hls).length && !Object.keys(flv).length) return null;
+      const portrait = su.stream_orientation !== 2;
+      const cover = first(rd.cover) || first(o.avatar_large) || null;
+      const viewers = (rd.stats && rd.stats.user_count_str) || rd.user_count_str || (rd.user_count ? String(rd.user_count) : '');
+      // 标题：直播间标题为空 / 只是「xx正在直播」时，用卡片自带的文案（a.desc），再不行用「主播名 正在直播」
+      const generic = !rd.title || /正在直播$/.test(rd.title);
+      const liveTitle = (generic && a.desc) ? a.desc : (rd.title || a.desc || ((o.nickname || '') + ' 正在直播'));
+      return { id: 'live_' + String(rd.id_str || rd.id), desc: liveTitle, width: portrait ? 1080 : 1920, height: portrait ? 1920 : 1080, duration: 0,
+        play: null, cover, images: [],
+        author: { name: o.nickname || '', avatar: first(o.avatar_thumb), secUid: o.sec_uid || null, uid: o.id_str || (o.id ? String(o.id) : null), follow: (o.follow_info && o.follow_info.follow_status) || 0 },
+        stats: { digg: 0, comment: 0, collect: 0, share: 0 }, music: '', userDigged: 0, isCollect: 0, awemeType: 101,
+        live: { roomID: String(rd.id_str || rd.id), webRid: String(o.web_rid || rd.web_rid || (a.cell_room && a.cell_room.web_rid) || ''), title: liveTitle,
+          owner: o.nickname || '', avatar: first(o.avatar_thumb), cover, viewers, hls, flv, portrait, def: su.default_resolution || null, ownerSec: o.sec_uid || null, ownerUID: o.id_str || (o.id ? String(o.id) : null), ownerFollow: (o.follow_info && o.follow_info.follow_status) || 0 } };
+    };
+    // 广告不再丢：带 isAd 标记交给原生侧，设置里关了「推荐里显示广告」再过滤（以前 a.is_ads / raw_ad_data 直接丢）
+    const items = raw.map(a => !a ? null : (a.cell_room ? mapLiveCard(a) : (a.video ? Object.assign(mapA(a), (a.is_ads || a.raw_ad_data) ? { isAd: true } : {}) : null))).filter(Boolean);
+    const tall = raw.filter(a => a && a.video && a.video.height > a.video.width * 1.05).length;
+    const fol = raw.filter(a => a && a.author && a.author.follow_status).length;
     """#
 
     private static let watchJS = #"""
@@ -1899,7 +1893,6 @@ final class DYFeedModel: ObservableObject {
     @Published var toast: String?
     /// 是否已登录抖音（登录后推荐流才按账号个性化，点赞/收藏才能进账号）
     @Published var isLoggedIn = false
-    private var hasMore = true
     private let defaults: UserDefaults
     /// 切换界面模式会换一套根视图：当前条和各条进度记在模型上，
     /// 新根视图接着播同一条，不重新拉推荐（见 handoff()）。
@@ -2020,11 +2013,23 @@ final class DYFeedModel: ObservableObject {
         nextTopUp = added > 0 ? now : now.addingTimeInterval(min(60, 10 * pow(2, Double(min(emptyTopUps, 4) - 1))))
     }
 
-    private func resetTopUp() { emptyTopUps = 0; nextTopUp = .distantPast }
+    // 划到末尾比后台补货更急。定时重试也要退避，避免空页或断网时不停请求。
+    private var refillDelay: TimeInterval = 0
+    private(set) var nextRefill = Date.distantPast
+    func noteRefill(added: Int, now: Date = Date()) {
+        refillDelay = added > 0 ? 0 : min(30, max(2, refillDelay * 2))
+        nextRefill = now.addingTimeInterval(refillDelay)
+    }
+
+    private func resetTopUp() {
+        emptyTopUps = 0; nextTopUp = .distantPast
+        refillDelay = 0; nextRefill = .distantPast
+    }
 
     /// background = 停在一条上时的后台补货：每次最多翻 3 页（刷新要等它结束，不能占太久），凑不到也不弹提示
     @discardableResult
-    func loadMore(_ bridge: DouyinBridge, background: Bool = false) async -> Int {
+    func loadMore(_ bridge: DouyinBridge, background: Bool = false,
+                  excluding previous: Set<String> = [], refresh: Bool = false) async -> Int {
         guard !offlinePlayback else { return 0 }
         #if DEBUG
         if ProcessInfo.processInfo.environment["DOUDUO_HASHTAG_FIXTURE"] == "1" {
@@ -2036,9 +2041,8 @@ final class DYFeedModel: ObservableObject {
             return 0
         }
         #endif
-        guard !loading, hasMore || items.isEmpty || !pool.isEmpty else { return 0 }
+        guard !loading, !Task.isCancelled else { return 0 }
         loading = true
-        defer { loading = false }
         let epoch = offlineEpoch
         let want = 6
         // 列表是空的（冷启动 / 下拉刷新）：先拿到能播的第一条就返回让它起播，剩下的由划动时的补拉接上；
@@ -2046,26 +2050,41 @@ final class DYFeedModel: ObservableObject {
         let firstScreen = items.isEmpty
         let enough = firstScreen ? 1 : want
         var added = fill(want)
+        defer {
+            if epoch == offlineEpoch {
+                trimPool()
+                if added > 0 { resetTopUp() }
+            }
+            loading = false
+        }
         do {
             var pages = 0
             // 推荐接口竖屏只占一小部分：只放竖屏时多翻几页
             let pageLimit = background ? 3 : portraitOnlyActive ? 16 : 8
-            while added < enough && pages < pageLimit && (hasMore || items.isEmpty) {
-                let r = try await bridge.fetchFeed()
+            // 推荐流没有永久尾页。空页或 has_more=0 只影响本轮，定时器仍然可以续拉。
+            var emptyPages = 0
+            while added < enough && pages < pageLimit {
+                try Task.checkCancellation()
+                // 到底仍连续两页无收获时，最多用一次当前视频的相关推荐，再用网页补齐。
+                let seed = pages == 2 && added == 0 ? relatedSeed : nil
+                let page = try await bridge.fetchRecommendations(refresh: refresh && pages == 0,
+                    relatedTo: seed, webOnly: pages >= 2 && added == 0 && seed == nil)
                 guard !Task.isCancelled, !offlinePlayback, epoch == offlineEpoch else { return added }
                 pages += 1
-                let seen = Set(items.map(\.id)).union(pool.map(\.id))
-                let fresh = unseen(allowedRecommendations(r.items)).filter { a in !seen.contains(a.id) && (a.play != nil || !a.images.isEmpty || a.live != nil) }
+                var seen = Set(items.map(\.id)).union(pool.map(\.id)).union(previous)
+                let fresh = unseen(allowedRecommendations(page)).filter { a in
+                    !a.id.isEmpty && (a.play != nil || !a.images.isEmpty || a.live != nil) && seen.insert(a.id).inserted
+                }
+                emptyPages = page.isEmpty || (!items.isEmpty && fresh.isEmpty) ? emptyPages + 1 : 0
                 // 账号里已点赞/已收藏的，进页面就是选中态
                 for a in fresh {
                     if a.userDigged == 1 { liked.insert(a.id) }
                     if a.isCollect == 1 { collected.insert(a.id) }
                 }
                 pool.append(contentsOf: fresh)
-                hasMore = r.hasMore || !r.items.isEmpty
                 added += fill(want - added)
+                if emptyPages >= 3 || (seed != nil && added > 0) { break }
             }
-            trimPool()
             if added == 0, !background, portraitOnlyActive, !items.isEmpty { onPortraitShortage?() }
             DYLiveModel.log("DDMIX added=\(added) pool=\(pool.count) landscapeOnly=\(landscapeOnlyActive) wide=\(screenWide) recent=\(items.suffix(20).filter(Self.isPortrait).count)/\(min(20, items.count))")
             error = (items.isEmpty && added == 0) ? (DYHashtagFilter(rawValue: defaults.string(forKey: DYHashtagFilter.storageKey) ?? "").tags.isEmpty
@@ -2076,6 +2095,12 @@ final class DYFeedModel: ObservableObject {
             if !offlinePlayback, epoch == offlineEpoch, items.isEmpty { self.error = error.localizedDescription }
         }
         return added
+    }
+
+    private var relatedSeed: String? {
+        guard let id = handoffCurrentID, let item = items.suffix(2).first(where: { $0.id == id }),
+              item.live == nil, item.images.isEmpty, item.isAd != true else { return nil }
+        return id
     }
 
     /// 点了「不感兴趣」：后面排好的和候选池里同一作者的也拿掉。返回拿掉的 id
@@ -2093,7 +2118,7 @@ final class DYFeedModel: ObservableObject {
         return Array(gone)
     }
 
-    func reset() { items = []; hasMore = true; error = nil; pool = []; resetTopUp() }
+    func reset() { offlineEpoch += 1; handoffCurrentID = nil; items = []; error = nil; pool = []; resetTopUp() }
 }
 
 private struct DYFeedHostFrameKey: PreferenceKey {
@@ -4943,17 +4968,16 @@ extension DYFeedModel {
     /// Prepare separately so an empty, failed or cancelled request cannot erase playback.
     /// Callers hold their refresh guard while waiting for existing prefetch work.
     func prepareRefresh(_ bridge: DouyinBridge, excludingCurrentItems: Bool = true) async throws -> DYFeedModel {
+        let epoch = offlineEpoch
         while excludingCurrentItems, loading { try await Task.sleep(for: .milliseconds(100)) }
         try Task.checkCancellation()
+        guard epoch == offlineEpoch else { throw CancellationError() }
         let previous = Set(items.map(\.id))
         let replacement = DYFeedModel(defaults: defaults)
         replacement.screenWide = screenWide
-        await replacement.loadMore(bridge)
+        await replacement.loadMore(bridge, excluding: excludingCurrentItems ? previous : [], refresh: true)
         try Task.checkCancellation()
-        if excludingCurrentItems {
-            replacement.items.removeAll { previous.contains($0.id) }
-            replacement.pool.removeAll { previous.contains($0.id) }
-        }
+        guard epoch == offlineEpoch else { throw CancellationError() }
         return replacement
     }
 
@@ -4975,7 +4999,7 @@ extension DYFeedModel {
         pool = replacement.pool.filter { !failedRecommendationIDs.contains($0.id) && seen.insert($0.id).inserted }
         liked.formUnion(replacement.liked)
         collected.formUnion(replacement.collected)
-        hasMore = replacement.hasMore
+        resetTopUp()
         error = nil
         offlinePlayback = false
         return first

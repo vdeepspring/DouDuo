@@ -14,14 +14,9 @@ struct DYSettingsScreen: View {
     @AppStorage(DYLaunchMute.key) private var launchMuted = false
     @AppStorage(DYAutoPiP.storageKey) private var autoPiP = false
     @AppStorage("douyin_danmaku_v1") private var danmakuEnabled = true
-    @AppStorage(DYOpenDy.preferenceKey) private var appFeed = DYOpenDy.defaultOn
     @AppStorage(DYFeedExtras.shortOnlyKey) private var shortOnly = 0
     @AppStorage(DYFeedExtras.portraitOnlyKey) private var portraitOnly = false
     @AppStorage(DYDMNotificationSettings.notifyKey) private var dmNotifications = true
-    @AppStorage(DYSmoothMotion.key) private var smoothMotion = false
-    @AppStorage(DYVideoUpscale.key) private var upscale = false
-    @AppStorage(DYVideoUpscale.fastKey) private var upscaleFast = false
-    @AppStorage(DYSmoothMotion.hudKey) private var smoothHUD = false
     @State private var cacheBytes: Int64?
     @Environment(\.openURL) private var openURL
 
@@ -48,30 +43,6 @@ struct DYSettingsScreen: View {
                 } header: { Text("播放") }
 
                 Section {
-                    Toggle("视频补帧", isOn: $smoothMotion)
-                        .disabled(!DYFrameMixer.supported)
-                        .accessibilityIdentifier("settings.smooth")
-                    Toggle("视频超分", isOn: $upscale)
-                        .disabled(!DYFrameUpscaler.supported)
-                        .accessibilityIdentifier("settings.upscale")
-                    if upscale, DYFrameUpscaler.supported {
-                        Toggle("50、60 帧视频也超分", isOn: $upscaleFast)
-                            .accessibilityIdentifier("settings.upscale.fast")
-                    }
-                    if smoothMotion && DYFrameMixer.supported || upscale && DYFrameUpscaler.supported {
-                        Toggle("显示处理状态", isOn: $smoothHUD)
-                            .accessibilityIdentifier("settings.smooth.hud")
-                    }
-                } header: { Text("实验") } footer: {
-                    Text(DYFrameMixer.supported || DYFrameUpscaler.supported
-                         ? "补帧把 30 帧的视频补到 60 帧；超分把画面放大到 1.5 倍，边缘和文字更清楚。可以同时开，会更费电。2K、4K 视频不处理，低电量模式、手机发热或算不过来时放原画。"
-                         : "这台设备不支持补帧和超分。")
-                }
-
-                Section {
-                    Toggle("App 推荐（OpenDy）", isOn: $appFeed)
-                        .accessibilityIdentifier("settings.feed.opendy")
-                    if appFeed { DYOpenDyLoginRow() }
                     Picker("只刷短视频", selection: $shortOnly) {
                         ForEach(DYFeedExtras.shortOnlyChoices, id: \.0) { Text($0.1).tag($0.0) }
                     }
@@ -80,8 +51,9 @@ struct DYSettingsScreen: View {
                         .accessibilityIdentifier("settings.portrait.only")
                     NavigationLink("内容过滤") { DYFeedFilterScreen() }
                         .accessibilityIdentifier("settings.feed.filter")
+                    NavigationLink("实验功能") { DYExperimentSettingsScreen() }
+                        .accessibilityIdentifier("settings.experiments")
                 } header: { Text("推荐") } footer: {
-                    Text("默认开启。OpenDy 会向抖音注册匿名设备，只用单独的「App 推荐登录」，不碰你的抖音登录。没登录时推荐不带账号，取不到时切回网页推荐。")
                     Text("只跳过不符合的视频，图文和直播照常显示。选了短视频时长后，横着看也只放横屏视频。")
                 }
 
@@ -174,6 +146,50 @@ struct DYDanmakuSettingsScreen: View {
             }
         }
         .navigationTitle("弹幕")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// 设置 › 实验功能
+struct DYExperimentSettingsScreen: View {
+    @AppStorage(DYOpenDy.preferenceKey) private var appFeed = DYOpenDy.defaultOn
+    @AppStorage(DYSmoothMotion.key) private var smoothMotion = false
+    @AppStorage(DYVideoUpscale.key) private var upscale = false
+    @AppStorage(DYVideoUpscale.fastKey) private var upscaleFast = false
+    @AppStorage(DYSmoothMotion.hudKey) private var smoothHUD = false
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("App 推荐（OpenDy）", isOn: $appFeed)
+                    .accessibilityIdentifier("settings.feed.opendy")
+                if appFeed { DYOpenDyLoginRow() }
+            } header: { Text("推荐") } footer: {
+                Text("默认开启。OpenDy 会向抖音注册匿名设备，只用单独的「App 推荐登录」，不碰你的抖音登录。没登录时推荐不带账号，取不到时切回网页推荐。")
+            }
+
+            Section {
+                Toggle("视频补帧", isOn: $smoothMotion)
+                    .disabled(!DYFrameMixer.supported)
+                    .accessibilityIdentifier("settings.smooth")
+                Toggle("视频超分", isOn: $upscale)
+                    .disabled(!DYFrameUpscaler.supported)
+                    .accessibilityIdentifier("settings.upscale")
+                if upscale, DYFrameUpscaler.supported {
+                    Toggle("50、60 帧视频也超分", isOn: $upscaleFast)
+                        .accessibilityIdentifier("settings.upscale.fast")
+                }
+                if smoothMotion && DYFrameMixer.supported || upscale && DYFrameUpscaler.supported {
+                    Toggle("显示处理状态", isOn: $smoothHUD)
+                        .accessibilityIdentifier("settings.smooth.hud")
+                }
+            } header: { Text("画面") } footer: {
+                Text(DYFrameMixer.supported || DYFrameUpscaler.supported
+                     ? "补帧把 30 帧的视频补到 60 帧；超分把画面放大到 1.5 倍，边缘和文字更清楚。可以同时开，会更费电。2K、4K 视频不处理，低电量模式、手机发热或算不过来时放原画。"
+                     : "这台设备不支持补帧和超分。")
+            }
+        }
+        .navigationTitle("实验功能")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

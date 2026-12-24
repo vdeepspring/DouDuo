@@ -21,7 +21,7 @@
 
 ## App 推荐（OpenDy）
 
-- 默认开启，可在「设置 → 推荐」关闭。开启时，手机会直接向抖音的 `log.snssdk.com` 注册由 SDK 生成的匿名设备配置，保存在 App 本机的 `Application Support/OpenDy/device-fold8-2.json`，供之后的请求使用。
+- 默认开启，可在「设置 → 实验功能」关闭。开启时，手机会直接向抖音的 `log.snssdk.com` 注册由 SDK 生成的匿名设备配置，保存在 App 本机的 `Application Support/OpenDy/device-fold8-2.json`，供之后的请求使用。
 - 推荐和相关视频通过 `api3-normal-c.amemv.com` 请求。原有视频详情接口不可用时，通过 `aweme.snssdk.com` 补查。SDK 会使用当前账号的登录 Cookie（含抖音的访客标识 `ttwid`、`odin_tt`、`passport_csrf_token` 和地区标识）和本次推荐会话里的作品 ID，未登录时使用访客身份。登录 Cookie 仅在单次调用期间交给 SDK，不写入设备配置文件，不发往第三方签名服务。
 - 关闭后不再发起新的 OpenDy 请求，已发出的请求可能在超时前完成。切换账号会重建推荐会话。删除 App 可清除匿名设备配置。
 

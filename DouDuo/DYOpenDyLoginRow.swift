@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 设置 › 推荐里的「App 推荐登录」
+/// 设置 › 实验功能里的「App 推荐登录」
 struct DYOpenDyLoginRow: View {
     @ObservedObject private var login = DYOpenDyLogin.shared
     @ObservedObject private var accounts = DYAccountStore.shared

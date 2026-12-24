@@ -33,7 +33,7 @@
 
 ## 自己编译
 
-需要 Xcode、XcodeGen 和 Go 1.24 或更高版本。OpenDy 直接用仓库内的源码编译，支持 arm64 真机和 Apple 芯片模拟器。
+需要 Xcode、XcodeGen 和 Go 1.27.3 或更高版本（较旧的 Go 会自动下载）。OpenDy 直接用仓库内的源码编译，支持 arm64 真机和 Apple 芯片模拟器。
 
 ```bash
 scripts/fetch-vlckit.sh

@@ -28,75 +28,88 @@ func (f *fixtureTransport) Do(_ context.Context, r *sdk.Request) (*sdk.Response,
 		body = []byte(`{"status_code":0,"aweme_detail":{"aweme_id":"123","desc":"detail"}}`)
 	case "/aweme/v1/related/feed/":
 		body = []byte(`{"status_code":0,"aweme_list":[{"aweme_id":"456"}]}`)
-	case "/aweme/v1/user/profile/self/":
-		body = []byte(`{"status_code":8,"status_msg":"not logged in"}`)
-		if strings.Contains(r.Headers["Cookie"], "sessionid=fixture") {
-			body = []byte(`{"status_code":0,"user":{"uid":"777","sec_uid":"sec"}}`)
-		}
 	default:
 		return nil, errors.New("unexpected request")
 	}
 	return &sdk.Response{StatusCode: 200, Body: body}, nil
 }
 
-func TestRead(t *testing.T) {
+func newSource(t *testing.T) (*source, *fixtureTransport) {
+	t.Helper()
 	store := memstore.New()
 	if err := store.Save(t.Context(), &model.Profile{DeviceID: "1", InstallID: "2"}); err != nil {
 		t.Fatal(err)
 	}
 	transport := new(fixtureTransport)
-	client, err := sdk.NewClient(sdk.Options{Transport: transport, ProfileStore: store, Device: handset})
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := source{client: client}
-	read := func(action, generation, cookies, id string) ([]model.Aweme, error) {
-		t.Helper()
-		rows, err := s.request(t.Context(), "", generation, cookies, action, id)
-		if !client.Session().Empty() {
-			t.Fatal("login retained between calls")
+	client := func() *sdk.Client {
+		c, err := sdk.NewClient(sdk.Options{Transport: transport, ProfileStore: store})
+		if err != nil {
+			t.Fatal(err)
 		}
-		return rows, err
+		return c
 	}
+	return &source{client: client(), guest: client()}, transport
+}
+
+func TestFeed(t *testing.T) {
+	s, transport := newSource(t)
+	const own = "sessionid=fixture; unrelated=value"
 	for i, c := range []struct {
-		action, generation, pull, cursor string
-		count                            int
+		action, generation, cookies, pull, cursor string
+		count, calls                              int
 	}{
-		{"next", "a", "0", "0", 1}, {"next", "a", "2", "17", 0},
-		{"refresh", "a", "1", "0", 0}, {"next", "b", "0", "0", 1},
+		{"next", "a", own, "0", "0", 1, 1},
+		{"next", "a", own, "2", "17", 0, emptyPages}, // the same post again: nothing new, so it reads on
+		{"refresh", "a", own, "1", "0", 0, emptyPages},
+		{"next", "b", own, "0", "0", 1, 1},               // another generation starts over
+		{"next", "b", "sessionid=other", "0", "0", 1, 1}, // so does another login
+		{"next", "b", "", "0", "0", 1, 1},                // and none at all
 	} {
-		cookies := ""
-		if c.generation == "a" {
-			cookies = "sessionid=fixture; unrelated=value"
+		transport.calls = nil
+		items, err := s.request(t.Context(), "", c.generation, c.cookies, c.action, "")
+		if err != nil || len(items) != c.count || len(transport.calls) != c.calls {
+			t.Fatalf("step %d: items=%d calls=%d err=%v", i, len(items), len(transport.calls), err)
 		}
-		items, err := read(c.action, c.generation, cookies, "")
-		if err != nil || len(items) != c.count {
-			t.Fatalf("step %d: items=%d err=%v", i, len(items), err)
-		}
-		r := transport.calls[i]
+		r := transport.calls[0]
 		u, _ := url.Parse(r.URL)
 		if u.Query().Get("pull_type") != c.pull || u.Query().Get("max_cursor") != c.cursor {
 			t.Fatalf("wrong pagination at %d", i)
 		}
-		if u.Query().Get("device_type") != "SM-F9710" || !strings.Contains(r.Headers["User-Agent"], "; SM-F9710; Build/CP2A.260605.016;") {
+		if u.Query().Get("device_type") != model.DefaultDevice.Model {
 			t.Fatalf("wrong handset: %s", r.Headers["User-Agent"])
 		}
-		if strings.Contains(r.Headers["Cookie"], "sessionid=fixture") != (cookies != "") || strings.Contains(r.Headers["Cookie"], "unrelated") {
-			t.Fatal("wrong cookie scope")
+		session, _, _ := strings.Cut(c.cookies, ";")
+		if sent := r.Headers["Cookie"]; strings.Contains(sent, "sessionid=") != (session != "") ||
+			!strings.Contains(sent, session) || strings.Contains(sent, "unrelated") {
+			t.Fatalf("wrong cookie scope at %d", i)
 		}
 	}
-	if _, err := read("detail", "b", "", "999"); !errors.Is(err, sdk.ErrNotFound) {
+}
+
+func TestGuest(t *testing.T) {
+	s, transport := newSource(t)
+	read := func(action, id string) ([]model.Aweme, error) {
+		return s.request(t.Context(), "", "a", "sessionid=fixture", action, id)
+	}
+	if _, err := read("next", ""); err != nil {
+		t.Fatal(err)
+	}
+	transport.calls = nil
+	if _, err := read("detail", "999"); !errors.Is(err, sdk.ErrNotFound) {
 		t.Fatal("detail id mismatch")
 	}
-	if items, err := read("detail", "b", "", "123"); err != nil || len(items) != 1 || items[0].Desc != "detail" {
+	if items, err := read("detail", "123"); err != nil || len(items) != 1 || items[0].Desc != "detail" {
 		t.Fatal("detail", err)
 	}
-	for cookies, want := range map[string]string{"sessionid=fixture": "account:777", "": "login"} {
-		if got := s.account(t.Context(), "", cookies); got != want || !client.Session().Empty() {
-			t.Fatalf("account = %q, want %q", got, want)
+	if items, err := read("related", "123"); err != nil || len(items) != 1 || items[0].ID != "456" {
+		t.Fatal("related", err)
+	}
+	for _, r := range transport.calls {
+		if strings.Contains(r.Headers["Cookie"], "sessionid") {
+			t.Fatal("login sent outside the recommendations")
 		}
 	}
-	if items, err := read("related", "b", "", "123"); err != nil || len(items) != 1 || items[0].ID != "456" {
-		t.Fatal("related", err)
+	if _, err := read("account", ""); !errors.Is(err, sdk.ErrInvalidOptions) {
+		t.Fatal("unknown action")
 	}
 }

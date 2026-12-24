@@ -188,6 +188,31 @@ extension DYNative {
         return Response(status: status, data: d, ms: Int(Date().timeIntervalSince(t0) * 1000))
     }
 
+    /// 问抖音网页接口这份登录是谁（同 MyDouyin 的 CheckLogin）：`account:<uid>`、`login`（不认）、`status:<码>` 或 `error`。
+    /// 只用传进来的 Cookie，不碰网页登录。
+    @MainActor
+    static func account(_ cookies: [String: String], userAgent: String) async -> String {
+        let version = userAgent.components(separatedBy: "Version/").last?.split(separator: " ").first.map(String.init)
+        var pairs = safariParams.map { $0.0 == "browser_version" ? ($0.0, version ?? $0.1) : $0 }
+        if let ms = cookies["msToken"] { pairs.append(("msToken", ms)) }
+        if let fp = cookies["s_v_web_id"] { pairs += [("verifyFp", fp), ("fp", fp)] }
+        let qs = query(pairs)
+        var r = URLRequest(url: URL(string: host + "/aweme/v1/web/user/profile/self/?" + qs + "&a_bogus=" + enc(DYABogus.sign(query: qs, userAgent: userAgent)))!)
+        r.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        r.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+        r.setValue(host + "/", forHTTPHeaderField: "Referer")
+        r.setValue(cookies.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: "; "), forHTTPHeaderField: "Cookie")
+        guard let (data, _) = try? await session.data(for: r),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let code = json["status_code"] as? Int else { return "error" }
+        let uid = (json["user"] as? [String: Any])?["uid"].map { "\($0)" } ?? ""
+        switch code {
+        case 0 where !uid.isEmpty: return "account:" + uid
+        case 0, 8: return "login"
+        default: return "status:\(code)"
+        }
+    }
+
     /// 已签名 POST（参数在 query，body 为空）：直播点赞这类官网用 `post(url, {}, {params})` 调的接口。
     /// 与 `get` 同一套签名和公共参数，只换方法；a_bogus 对空表单签（官网同款）。
     @MainActor

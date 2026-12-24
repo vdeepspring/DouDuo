@@ -13,8 +13,8 @@ enum DYOpenDy {
     private static var generation = UUID()
     private static var retryAfter = Date.distantPast
     private static var busy = false
-    /// 设备资料注册后就固定，换机型要换文件名（机型在 bridge/main.go）。上一份 fold8-2 用过网页登录，不再用。
-    private static var profile: String { URL.applicationSupportDirectory.appending(path: "OpenDy/device-fold8-3.json").path }
+    /// 设备资料注册后就固定，换机型要换文件名。现在跟 MyDouyin 一样用 SDK 默认机型。
+    private static var profile: String { URL.applicationSupportDirectory.appending(path: "OpenDy/device-default-1.json").path }
 
     static func reset() {
         generation = UUID()
@@ -56,9 +56,8 @@ enum DYOpenDy {
         }
         let hops = (try? JSONDecoder().decode([Hop].self, from: Data(result.trace.utf8))) ?? []
         let changed = hops.flatMap(\.set)
-        DYLiveModel.log("DDOPENDY action=\(action.rawValue) n=\(result.items.count) restricted=\(result.restricted) login=\(!session.isEmpty) http=\(hops.map { String($0.status) }.joined(separator: ",")) set=\(changed.map(\.name).joined(separator: ",")) device=fold8-3")
+        DYLiveModel.log("DDOPENDY action=\(action.rawValue) n=\(result.items.count) restricted=\(result.restricted) login=\(!session.isEmpty) http=\(hops.map { String($0.status) }.joined(separator: ",")) set=\(changed.map(\.name).joined(separator: ",")) device=default-1")
         if !session.isEmpty {
-            DYOpenDyLogin.shared.update(uid, session: session, received: changed.reduce(into: [:]) { $0[$1.name] = $1.value })
             DYOpenDyLogin.shared.verify(uid, now: result.restricted || changed.contains { $0.name == "sessionid" })
         }
         try Task.checkCancellation()
@@ -73,25 +72,12 @@ enum DYOpenDy {
         return result.items
     }
 
-    /// 问抖音这份登录是谁：`account:<uid>`、`login`（不认）、`status:<码>` 或 `error`
-    static func account(_ cookies: [String: String]) async -> String {
-        let header = header(cookies), path = profile, token = generation.uuidString
-        return await withCheckedContinuation { continuation in
-            worker.async {
-                defer { _ = takeTrace() }
-                guard let ptr = DDOpenDyRequest(path, token, header, "account", "") else { return continuation.resume(returning: "error") }
-                defer { free(ptr) }
-                continuation.resume(returning: String(cString: ptr))
-            }
-        }
-    }
-
     private static func header(_ cookies: [String: String]) -> String {
         DYOpenDyLogin.names.compactMap { name in cookies[name].map { name + "=" + $0 } }.joined(separator: "; ")
     }
 
     private struct Hop: Decodable {
-        struct Item: Decodable { let name: String, value: String? }
+        struct Item: Decodable { let name: String }
         let status: Int, set: [Item]
     }
 

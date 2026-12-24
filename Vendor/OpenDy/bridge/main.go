@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/margbug01/opendy/adapters"
@@ -17,73 +16,59 @@ import (
 	"github.com/margbug01/opendy/sdk/model"
 )
 
+// source follows MyDouyin's internal/dy/appfeed.go: one client that keeps a login for as long as it
+// is the one in use, on the SDK's default handset.
 type source struct {
-	client     *sdk.Client
+	client     *sdk.Client // the recommendations, with the login
+	guest      *sdk.Client // related videos and details: MyDouyin never sends a login there
 	feed       *sdk.FeedSession
+	login      string // the login feed belongs to
 	generation string
 }
 
 var app source
 
-// handset is a mainland Galaxy Z Fold8 (inner screen). It only applies to newly registered
-// profiles, so changing it needs a new profile path on the Swift side.
-var handset = model.Device{
-	Brand:      "samsung",
-	Model:      "SM-F9710",
-	OSVersion:  "17",
-	OSAPI:      37,
-	Build:      "CP2A.260605.016",
-	Resolution: "1848*2448",
-	DPI:        420,
+// emptyPages is how many pages in a row may bring nothing before the caller turns to the web feed.
+const emptyPages = 8
+
+func (s *source) open(path string) error {
+	if s.client != nil {
+		return nil
+	}
+	options := sdk.Options{Transport: httptransport.NewWithClient(&http.Client{Timeout: 60 * time.Second, Transport: trace}), RetryAttempts: 2}
+	client, err := adapters.NewClient(path, options)
+	if err != nil {
+		return err
+	}
+	guest, err := adapters.NewClient(path, options)
+	if err != nil {
+		return err
+	}
+	s.client, s.guest = client, guest
+	return nil
 }
 
-// open installs the login for one call. The caller must clear it afterwards.
-func (s *source) open(path, cookies string) error {
-	if s.client == nil {
-		httpClient := &http.Client{Transport: trace, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		c, err := adapters.NewClient(path, sdk.Options{Transport: httptransport.NewWithClient(httpClient), Device: handset})
-		if err != nil {
-			return err
+// session is the feed of the login cookies hold. Another login or generation starts its own.
+func (s *source) session(generation, cookies string) (*sdk.FeedSession, error) {
+	m := sdk.ParseCookieHeader(cookies)
+	login := m["sessionid"] + "|" + m["sid_tt"]
+	if s.feed == nil || login != s.login || generation != s.generation {
+		// No session store, so the login stays in memory.
+		if err := s.client.SetSession(sdk.SessionFromCookies(m, "")); err != nil {
+			return nil, err
 		}
-		s.client = c
+		s.feed, s.login, s.generation = s.client.NewFeedSession(), login, generation
 	}
-	// No session store. Keep only anonymous device metadata and feed pagination between calls.
-	return s.client.SetSession(sdk.SessionFromCookies(sdk.ParseCookieHeader(cookies), ""))
-}
-
-// account reports who the App API takes the login for: "account:<uid>", "login" when it does not
-// recognize one, or a status code.
-func (s *source) account(ctx context.Context, path, cookies string) string {
-	if err := s.open(path, cookies); err != nil {
-		return "error"
-	}
-	defer s.client.ClearSession()
-	p, err := s.client.CheckSession(ctx)
-	var api *sdk.APIError
-	switch {
-	case err == nil:
-		return "account:" + p.UID
-	case errors.Is(err, sdk.ErrNeedLogin):
-		return "login"
-	case errors.As(err, &api):
-		return "status:" + strconv.Itoa(int(api.StatusCode))
-	}
-	return "error"
+	return s.feed, nil
 }
 
 func (s *source) request(ctx context.Context, path, generation, cookies, action, id string) ([]model.Aweme, error) {
-	if err := s.open(path, cookies); err != nil {
+	if err := s.open(path); err != nil {
 		return nil, err
 	}
-	defer s.client.ClearSession()
-	if s.feed == nil || s.generation != generation {
-		s.feed, s.generation = s.client.NewFeedSession(), generation
-	}
-	var page *model.FeedPage
-	var err error
 	switch action {
 	case "detail":
-		item, err := s.client.VideoDetail(ctx, id)
+		item, err := s.guest.VideoDetail(ctx, id)
 		if err != nil {
 			return nil, err
 		}
@@ -92,20 +77,33 @@ func (s *source) request(ctx context.Context, path, generation, cookies, action,
 		}
 		return []model.Aweme{*item}, nil
 	case "related":
-		page, err = s.client.RelatedFeed(ctx, id, 10, 0)
-	case "next", "refresh":
-		if action == "refresh" && s.feed.Snapshot().Started {
-			page, err = s.feed.Refresh(ctx)
-		} else {
-			page, err = s.feed.Next(ctx)
+		page, err := s.guest.RelatedFeed(ctx, id, 10, 0)
+		if err != nil {
+			return nil, err
 		}
-	default:
-		return nil, sdk.ErrInvalidOptions
+		return page.Items, nil
+	case "next", "refresh":
+		feed, err := s.session(generation, cookies)
+		if err != nil {
+			return nil, err
+		}
+		next := feed.Next
+		if action == "refresh" && feed.Snapshot().Started {
+			next = feed.Refresh
+		}
+		for range emptyPages {
+			page, err := next(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if len(page.Items) > 0 {
+				return page.Items, nil
+			}
+			next = feed.Next
+		}
+		return nil, nil
 	}
-	if err != nil {
-		return nil, err
-	}
-	return page.Items, nil
+	return nil, sdk.ErrInvalidOptions
 }
 
 // Return only content or a fixed error category, never transport diagnostics or credentials.
@@ -120,9 +118,6 @@ func DDOpenDyRequest(path, generation, cookies, action, id *C.char) (result *C.c
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	if C.GoString(action) == "account" {
-		return C.CString(app.account(ctx, C.GoString(path), C.GoString(cookies)))
-	}
 	items, err := app.request(ctx, C.GoString(path), C.GoString(generation), C.GoString(cookies), C.GoString(action), C.GoString(id))
 	if errors.Is(err, sdk.ErrRateLimited) || errors.Is(err, sdk.ErrVerifyRequired) || errors.Is(err, sdk.ErrNeedLogin) {
 		return C.CString("restricted")

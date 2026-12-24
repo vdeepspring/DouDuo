@@ -9,14 +9,11 @@ import WebKit
 ///   抖音不认相册里的图，只能另一台手机对着屏幕扫
 /// 登录态写进 WKWebsiteDataStore.default()，跟签名页共用 cookie；关掉后外层照旧 bridge.reload() 刷新登录态。
 /// 网页要人机验证 / 二次验证时，原生界面让位，直接把网页那一层露出来让用户在网页里完成。
-///
-/// `target: .openDy` 是给 App 推荐单独登录用的同一个页面：网页数据只在内存里，关掉就没了，不碰也不影响主登录。
 struct DYAppLoginScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
-    private let target: DYLoginTarget
-    @StateObject private var page: DYLoginPage
+    @StateObject private var page = DYLoginPage()
     @State private var phone = ""
     @State private var code = ""
     @StateObject private var nativeLogin = DYNativeLogin.shared
@@ -34,11 +31,6 @@ struct DYAppLoginScreen: View {
     static let nativeAvailable = false
     enum Field { case phone, code }
 
-    init(target: DYLoginTarget = .main) {
-        self.target = target
-        _page = StateObject(wrappedValue: DYLoginPage(target: target))
-    }
-
     var body: some View {
         NavigationStack {
             ZStack {
@@ -52,7 +44,7 @@ struct DYAppLoginScreen: View {
                         .background(Color.ddBackground)
                 }
             }
-            .navigationTitle(page.needsWeb ? "抖音安全验证" : target == .main ? "登录抖音" : "登录 App 推荐")
+            .navigationTitle(page.needsWeb ? "抖音安全验证" : "登录抖音")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -67,11 +59,10 @@ struct DYAppLoginScreen: View {
             }
         }
         .onChange(of: page.loggedIn) { _, ok in if ok { dismiss() } }
-        .onChange(of: nativeLogin.phase) { _, ph in if target == .main, ph == .done { dismiss() } }
+        .onChange(of: nativeLogin.phase) { _, ph in if ph == .done { dismiss() } }
 
         // 登录页里换 cookie 是预期内的，登录守护别弹
         .onAppear {
-            guard target == .main else { return }
             DYSessionWatch.shared.loginScreenOpen = true
             // 上一次登录成功后状态停在「登录成功」：添加账号再打开时要从头取码
             nativeLogin.reset()
@@ -84,17 +75,12 @@ struct DYAppLoginScreen: View {
             }
             #endif
         }
-        .onDisappear { if target == .main { DYSessionWatch.shared.loginScreenOpen = false } }
+        .onDisappear { DYSessionWatch.shared.loginScreenOpen = false }
     }
 
     private var form: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                if target == .openDy {
-                    Text("用当前的抖音账号再登录一次，只给 App 推荐用，不影响现在的抖音登录。")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("douyin.login.opendy.hint")
-                }
                 Picker("登录方式", selection: $mode) {
                     Text("验证码登录").tag(Mode.code)
                     Text("扫码登录").tag(Mode.qr)
@@ -209,14 +195,10 @@ struct DYAppLoginScreen: View {
     private func digits(_ s: String) -> String { s.filter(\.isNumber) }
 }
 
-/// 这次登录给谁用
-enum DYLoginTarget { case main, openDy }
-
 /// 登录态只看共享 cookie 里有没有 sessionid：不依赖签名页有没有加载好
 enum DYLoginState {
-    @MainActor static func sessionValue() async -> String? { await sessionValue(in: .default()) }
-    @MainActor static func sessionValue(in store: WKWebsiteDataStore) async -> String? {
-        let cookies = await store.httpCookieStore.allCookies()
+    @MainActor static func sessionValue() async -> String? {
+        let cookies = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
         return cookies.first { $0.name == "sessionid" && $0.domain.hasSuffix("douyin.com") && !$0.value.isEmpty }?.value
     }
     @MainActor static func hasSession() async -> Bool { await sessionValue() != nil }
@@ -245,17 +227,14 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
     private var baseline: String??
 
     let web: WKWebView
-    private let target: DYLoginTarget
-    private var store: WKWebsiteDataStore { web.configuration.websiteDataStore }
     private var poll: Timer?
     private var ready = false
     private var pending: [String] = []
     private var pageGeneration = 0
 
-    init(target: DYLoginTarget) {
-        self.target = target
+    override init() {
         let cfg = WKWebViewConfiguration()
-        cfg.websiteDataStore = target == .main ? .default() : .nonPersistent()   // 主登录跟签名页 / 网页版共用登录态
+        cfg.websiteDataStore = .default()   // 跟签名页 / 网页版共用登录态
         DYTrustLogin.install(in: cfg)       // 登录成功后的「是否保存登录信息？」默认点「保存」
         DYKeyStateProbe.install(in: cfg, tag: "login")
         web = WKWebView(frame: CGRect(x: 0, y: 0, width: 420, height: 760), configuration: cfg)
@@ -292,9 +271,6 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
         """#, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         // 测试用：拦下发码 / 登录请求不真发（DOUDUO_LOGIN_DRYRUN=1），只记录网页确实发起了它
         if ProcessInfo.processInfo.environment["DOUDUO_LOGIN_DRYRUN"] == "1" {
-            if target == .openDy, ProcessInfo.processInfo.environment["DOUDUO_LOGIN_FAKE_SESSION"] == "1" {
-                web.configuration.userContentController.addUserScript(WKUserScript(source: "window.__ddFakeSession = 1;", injectionTime: .atDocumentStart, forMainFrameOnly: false))
-            }
             web.configuration.userContentController.addUserScript(WKUserScript(source: #"""
             (() => {
               const block = u => /passport\/web\/(send_code|sms_login|user\/login)/.test(String(u));
@@ -307,8 +283,6 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
                   // 抓包：整条请求（URL 全参数 + 头 + 表单）交给原生写日志，用来对齐原生手机号登录的字段
                   window.__ddCap = (window.__ddCap || []).concat([JSON.stringify({url: this.__u, headers: this.__h || {}, body: String(reqBody || ''), cookie: document.cookie})]);
                   // 登录请求：照真机那样网页跳走（/jingxuan），但没有 sessionid —— 验证 App 跳走后还能给反馈
-                  // DOUDUO_LOGIN_FAKE_SESSION=1：假装拿到了登录，看拿到之后的流程
-                  if (!/send_code/.test(this.__u) && window.__ddFakeSession) document.cookie = 'sessionid=' + 'f'.repeat(32) + '; domain=.douyin.com; path=/; secure';
                   if (!/send_code/.test(this.__u)) { setTimeout(() => { location.href = 'https://www.douyin.com/jingxuan'; }, 2600); return; }
                   // 假装抖音回了「已发送」：让网页照真实流程往下走（倒计时 / 登录后续），但请求没出本机
                   const x = this, body = JSON.stringify({message: 'success', data: {}, error_code: 0});
@@ -336,21 +310,17 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
         Task { @MainActor in
             #if DEBUG
             // 测试：造一个过期的旧 sessionid
-            if target == .main, ProcessInfo.processInfo.environment["DOUDUO_STALE_SESSION"] == "1", await DYLoginState.sessionValue() == nil,
+            if ProcessInfo.processInfo.environment["DOUDUO_STALE_SESSION"] == "1", await DYLoginState.sessionValue() == nil,
                let c = HTTPCookie(properties: [.domain: ".douyin.com", .path: "/", .name: "sessionid", .value: "stale0000",
                                                .expires: Date().addingTimeInterval(86400)]) {
                 await WKWebsiteDataStore.default().httpCookieStore.setCookie(c)
             }
             #endif
-            let v = await DYLoginState.sessionValue(in: store)
+            let v = await DYLoginState.sessionValue()
             self.baseline = .some(v)
-            DYLiveModel.log("DDAPPLOGIN baseline sessionid=\(v == nil ? "none" : "old") target=\(target)")
+            DYLiveModel.log("DDAPPLOGIN baseline sessionid=\(v == nil ? "none" : "old")")
         }
         web.load(URLRequest(url: Self.url))
-        startPolling()
-    }
-
-    private func startPolling() {
         poll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
@@ -518,7 +488,6 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
             message = nil; busy = true; savingTrust = true
             let clicked = await DYTrustLogin.waitClicked(in: web, seconds: 7)
             DYLiveModel.log("DDTRUST login-page clicked=\(clicked) path=\(web.url?.path ?? "-")")
-            if target == .openDy { return await finishOpenDy() }
             savingTrust = false; busy = false; loggedIn = true
             // 网页登录成功：之前原生扫码留下的会话必须作废，后续请求才会按这次网页登录的 cookie / 签名走。
             // ⚠️ 原生扫码成功也会把 cookie 灌进网页（pushToWebKit），这里的隐藏登录页随即看到「新 sessionid」——
@@ -546,22 +515,8 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
         }
     }
 
-    /// 单独那份登录到手：先让网页停下（之后只有 OpenDy 用它），再存。没存成就清空重来。
-    private func finishOpenDy() async {
-        web.stopLoading()
-        web.loadHTMLString("", baseURL: nil)
-        let failure = await DYOpenDyLogin.shared.adopt(await store.httpCookieStore.allCookies())
-        savingTrust = false; busy = false
-        guard let failure else { loggedIn = true; return }
-        await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
-        baseline = .some(nil)
-        returnToLogin()
-        message = failure
-        startPolling()
-    }
-
     private func hasNewSession() async -> Bool {
-        let now = await DYLoginState.sessionValue(in: store)
+        let now = await DYLoginState.sessionValue()
         guard case .some(let base) = baseline else { return false }   // 还没记下打开时的值
         return now != nil && now != base
     }

@@ -5,6 +5,7 @@ import WebKit
 /// App 推荐（OpenDy）单独用的一份抖音登录，按账号存在钥匙串里。
 /// 真机上抖音会作废交给 OpenDy 的那份登录，但不动同一账号的其他登录（见 docs/opendy-login-revoked.md），
 /// 所以 OpenDy 只能用这里的，任何时候都不能改用网页那份。
+/// 登录页、交接和核对方式照 MyDouyin：拿到就存，之后不改，有没有效用网页接口问。
 @MainActor
 final class DYOpenDyLogin: ObservableObject {
     static let shared = DYOpenDyLogin()
@@ -15,7 +16,10 @@ final class DYOpenDyLogin: ObservableObject {
     }
     enum State { case none, ready, lost }
 
-    /// 与 SDK 的 authCookieNames 一致
+    /// 登录页和核对登录用的浏览器标识，与 MyDouyin 的登录页一致
+    nonisolated static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+
+    /// 会交给 OpenDy 的几项，与 SDK 的 authCookieNames 一致
     nonisolated static let names = ["sessionid", "sessionid_ss", "sid_tt", "sid_guard", "uid_tt", "uid_tt_ss",
                                     "passport_csrf_token", "passport_csrf_token_default", "odin_tt", "ttwid",
                                     "passport_fe_beating_status", "store-region", "store-region-src"]
@@ -45,7 +49,7 @@ final class DYOpenDyLogin: ObservableObject {
         let cookies = Self.pick(jar)
         let session = cookies["sessionid"] ?? ""
         guard !session.isEmpty, await DYLoginState.sessionValue() != session else { return "没有拿到单独的登录，请重试" }
-        switch await DYOpenDy.account(cookies) {
+        switch await DYNative.account(cookies, userAgent: Self.userAgent) {
         case "account:" + uid: break
         case let other where other.hasPrefix("account:"): return "这不是当前的抖音账号，请用同一个账号登录"
         case "login": return "抖音没有认可这次登录，请重试"
@@ -63,15 +67,6 @@ final class DYOpenDyLogin: ObservableObject {
         DYOpenDy.reset()
     }
 
-    /// 抖音回包换了哪些 Cookie，照着存。已经换过登录的旧回包不算。
-    func update(_ uid: String, session: String, received: [String: String]) {
-        guard var saved = load(uid), !saved.lost, saved.cookies["sessionid"] == session else { return }
-        let merged = saved.cookies.merging(received.filter { Self.names.contains($0.key) && !$0.value.isEmpty }) { $1 }
-        guard merged != saved.cookies else { return }
-        saved.cookies = merged
-        store(saved, uid)
-    }
-
     /// 登录失效后推荐照样能翻，只是不再按账号推荐，看回包发现不了，要单独问。
     /// 刚登录时几秒一次，稳定后十分钟一次；`now` 表示回包已经不对劲，马上问。
     func verify(_ uid: String, now: Bool) {
@@ -82,10 +77,10 @@ final class DYOpenDyLogin: ObservableObject {
         checks += 1
         nextCheck = Date().addingTimeInterval(checks < 6 ? 5 : 600)
         Task {
-            var answer = await DYOpenDy.account(cookies)
+            var answer = await DYNative.account(cookies, userAgent: Self.userAgent)
             if Self.rejected(answer, uid) {  // 偶尔答错，隔两秒再确认
                 try? await Task.sleep(for: .seconds(2))
-                answer = await DYOpenDy.account(cookies)
+                answer = await DYNative.account(cookies, userAgent: Self.userAgent)
             }
             let lost = Self.rejected(answer, uid)
             DYLiveModel.log("DDOPENDY login=\(lost ? "LOST" : answer.hasPrefix("account:") ? "ok" : answer) check=\(checks)")
@@ -100,11 +95,11 @@ final class DYOpenDyLogin: ObservableObject {
         answer == "login" || answer.hasPrefix("account:") && answer != "account:" + uid
     }
 
-    /// www 与根域同名时以根域为准，跟网页登录同一套规则
+    /// 抖音的全部 Cookie。www 与根域同名时以根域为准，跟网页登录同一套规则
     nonisolated static func pick(_ jar: [HTTPCookie]) -> [String: String] {
         var map: [String: String] = [:]
         for domains in [["www.douyin.com"], [".douyin.com", "douyin.com"]] {
-            for c in jar where domains.contains(c.domain) && names.contains(c.name) && !c.value.isEmpty { map[c.name] = c.value }
+            for c in jar where domains.contains(c.domain) && !c.value.isEmpty { map[c.name] = c.value }
         }
         return map
     }

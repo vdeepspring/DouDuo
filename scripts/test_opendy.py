@@ -15,7 +15,7 @@ wanted = set(re.findall(r'^\t"([\w-]+)":\s+true,', auth, re.M))
 names = login[login.index("static let names = ["):]
 assert wanted and wanted == set(re.findall(r'"([\w-]+)"', names[:names.index("]\n")])), "cookie list differs from the SDK"
 # A phone loses whatever login OpenDy gets, so the web login must never reach it.
-assert not re.search(r"DYNativeCookies|WKWebsiteDataStore|DYLoginState|httpCookieStore", adapter), "OpenDy must not read the web login"
+assert not re.search(r"DYNativeCookies|WKWebsiteDataStore|DYLoginState|httpCookieStore|DYNative\.", adapter), "OpenDy must not read the web login"
 model = feed[feed.index("struct DYAweme:"):feed.index("/// 点赞/收藏的结果")]
 
 def js(name):
@@ -32,6 +32,12 @@ fixture = r'''
 ''' + js("requestJS") + "\n" + js("feedItemsJS") + r'''
 }
 enum DYLiveModel { static func log(_ message: String) {} }
+enum DYNative {
+    @MainActor static func account(_ cookies: [String: String], userAgent: String) async -> String {
+        asked.append(cookies)
+        return answer
+    }
+}
 enum DYLoginState { @MainActor static func sessionValue() async -> String? { "web" } }
 @MainActor final class DYAccountStore {
     static let shared = DYAccountStore()
@@ -43,13 +49,13 @@ enum DYLoginState { @MainActor static func sessionValue() async -> String? { "we
 }
 nonisolated(unsafe) var headers: [String] = []
 nonisolated(unsafe) var answer = "account:777"
+nonisolated(unsafe) var asked: [[String: String]] = []
 nonisolated(unsafe) var hops = "[]"
 func DDOpenDyTrace() -> UnsafeMutablePointer<CChar>? { strdup(hops) }
 
 func DDOpenDyRequest(_ path: String, _ generation: String, _ header: String, _ action: String,
                      _ id: String) -> UnsafeMutablePointer<CChar>? {
     headers.append(action + " " + header)
-    if action == "account" { return strdup(answer) }
     if action == "related" { return strdup("restricted") }
     if action == "refresh" { return strdup("[]") }
     return strdup(#"""
@@ -130,15 +136,15 @@ func DDOpenDyRequest(_ path: String, _ generation: String, _ header: String, _ a
         let saved = await own.adopt(jar("own"))
         precondition(saved == nil && own.state("777") == .ready && own.state("888") == .none, "kept per account")
 
-        // Douyin replaces a cookie: the next request carries the new one.
+        precondition(asked.last?["unrelated"] == "x", "the login check sends the whole jar, as the page would")
+
+        // The login goes out as it was signed in, whatever an answer sets, and only with the SDK's cookies.
         headers = []; hops = #"[{"status":200,"set":[{"name":"odin_tt","value":"o2"},{"name":"ttreq","value":"g"},{"name":"sid_tt"}]}]"#
         _ = try await get()
         hops = "[]"
         _ = try await get()
         let feed = headers.filter { $0.hasPrefix("next") }
-        precondition(feed == ["next sessionid=own; odin_tt=o1; ttwid=root", "next sessionid=own; odin_tt=o2; ttwid=root"], "\(feed)")
-        own.update("777", session: "older", received: ["odin_tt": "late"])
-        precondition(own.cookies("777")["odin_tt"] == "o2", "an answer to an older login changes nothing")
+        precondition(feed == ["next sessionid=own; odin_tt=o1; ttwid=root", "next sessionid=own; odin_tt=o1; ttwid=root"], "\(feed)")
 
         // Another account on the phone never sees this login.
         DYAccountStore.shared.currentID = "888"

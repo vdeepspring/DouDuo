@@ -20,15 +20,21 @@ type hop struct {
 	Set    []setCookie `json:"set"`
 }
 
-// recorder keeps each response's status and cookies. The Swift side stores the cookies that belong
-// to the login, as a browser would, and never logs their values.
+// recorder keeps each response's status and cookies for the log, which never shows their values.
 type recorder struct {
 	next http.RoundTripper
 	mu   sync.Mutex
 	hops []hop
 }
 
-var trace = &recorder{next: http.DefaultTransport}
+var trace = &recorder{next: transport()}
+
+// transport is set up as MyDouyin's (internal/dy/client.go, NewAt).
+func transport() http.RoundTripper {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.MaxIdleConns, t.MaxIdleConnsPerHost = 32, 16
+	return t
+}
 
 func (r *recorder) RoundTrip(req *http.Request) (*http.Response, error) {
 	start := time.Now()

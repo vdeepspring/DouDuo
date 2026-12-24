@@ -661,7 +661,8 @@ struct DYCommentBarPolicy: ViewModifier {
             }
             .task(id: usesHorizontalStatus) {
                 guard horizontal != usesHorizontalStatus else { return }
-                if usesHorizontalStatus, hasTabBar { try? await Task.sleep(for: .milliseconds(60)) }
+                // 侧栏评论：也等视频滑到位再换。只等 60 毫秒时正好压在滑动开头，视频会愣 0.15 秒才动
+                if usesHorizontalStatus, hasTabBar { try? await Task.sleep(for: .seconds(DYCommentMotion.seconds + 0.12)) }
                 if !Task.isCancelled { horizontal = usesHorizontalStatus }
             }
     }
@@ -897,6 +898,8 @@ struct DYCommentPlayerLayout<Video: View>: View {
             let layout = DYCommentPaneMetrics(geo, isPresented: showsComments && placement == nil,
                                               allowsResident: !searchPresented && allowsComments && allowsResidentComments)
             ZStack(alignment: .topLeading) {
+                // 关评论时视频区往外展开，露出来的那一截不闪底色（同推荐页 DYCommentStage）
+                DYPaneBackdrop(on: layout.sideBySide && !layout.resident, url: commentItem?.cover.flatMap(URL.init(string:)))
                 video(geo.safeAreaInsets)
                     .environment(\.dyStandaloneBack, onBack)
                     .environment(\.dyStandaloneBackIdentifier, backIdentifier)
@@ -905,15 +908,18 @@ struct DYCommentPlayerLayout<Video: View>: View {
                     .environment(\.dyCommentsOpen, showsComments || layout.showsPane)
                     .frame(width: layout.videoSize.width, height: layout.videoSize.height)
                     .environment(\.dyRestrictsPlaybackToPane, layout.showsPane && layout.sideBySide)
+                    .environment(\.dyPaneWidths, DYPaneWidths(rest: geo.size.width, video: layout.videoSize.width))
                     // 侧栏评论时裁边：播放器环境光底铺满整屏，会盖住右侧评论栏（同推荐页 DYCommentStage）
                     .modifier(DDClipIf(on: layout.showsPane && layout.sideBySide))
                 if layout.showsPane, let aweme = commentItem {
-                    DYCommentPanel(bridge: bridge, aweme: aweme,
-                                   onClose: layout.resident && captionItem == nil ? nil : { showComments = false },
-                                   focus: focus, fillsPane: true,
-                                   trailingInset: horizontalCommentStatus ? geo.safeAreaInsets.trailing : layout.trailingInset,
-                                   horizontalStatus: horizontalCommentStatus)
-                        .id(aweme.id)
+                    DYPaneContentGate(waits: !layout.resident) {
+                        DYCommentPanel(bridge: bridge, aweme: aweme,
+                                       onClose: layout.resident && captionItem == nil ? nil : { showComments = false },
+                                       focus: focus, fillsPane: true,
+                                       trailingInset: horizontalCommentStatus ? geo.safeAreaInsets.trailing : layout.trailingInset,
+                                       horizontalStatus: horizontalCommentStatus)
+                            .id(aweme.id)
+                    }
                         .frame(width: layout.paneSize.width, height: layout.paneSize.height)
                         .clipped()
                         .overlay(alignment: .leading) {
@@ -999,7 +1005,7 @@ struct DYClosedPortraitAlignment: ViewModifier {
 
 /// 挂在 App 根视图：整个 App 只读一次铰链状态，放进环境给所有页面用。
 struct DYHingeStateRoot: ViewModifier {
-    @State private var closed = false
+    @State private var closed = DYSideColumn.shared.closed
     @State private var fullyOpen = false
     @State private var compactWindow = false
 
@@ -1016,7 +1022,14 @@ struct DYHingeStateRoot: ViewModifier {
                 let width = geo.size.width + insets.leading + insets.trailing
                 let height = geo.size.height + insets.top + insets.bottom
                 return width < DYDuoMetrics.legacyWideMin || width < height
-            } action: { compactWindow = $0 }
+            } action: { compactWindow = $0; DYSideColumn.shared.wide = !$0 }
+            // 合着退出、展开再打开：短边比外屏长就一定是内屏，横竖都算，不等系统报
+            .onGeometryChange(for: Bool.self) { geo in
+                let insets = geo.safeAreaInsets
+                return min(geo.size.width + insets.leading + insets.trailing, geo.size.height + insets.top + insets.bottom) >= 560
+            } action: { inner in
+                if inner, !DYDuoMetrics.hingeSeen, closed { closed = false; DYSideColumn.shared.closed = false }
+            }
             .onGeometryChange(for: Bool.self) { $0.size.width + $0.safeAreaInsets.leading + $0.safeAreaInsets.trailing < 560 }
                 action: { DYSideColumn.shared.narrow = $0 }
             // 开合 / 换边只改安全区、不一定转方向：由视图上报，缓存才不会留着旧值
@@ -1028,8 +1041,12 @@ struct DYHingeStateRoot: ViewModifier {
                 // 这时沿用上一次的状态：否则评论区会从叠在视频下面切成底部弹层，验证页一关就卡住关不掉。
                 guard context.hinge?.status != nil else { return }
                 DYDuoMetrics.hingeSeen = true
-                closed = context.hinge?.status == .closed
+                let nowClosed = context.hinge?.status == .closed
+                // 直播间在上一块屏上锁的方向不带到另一块屏，不然展开后怎么转都不跟着转
+                if nowClosed != closed, DYLiveOrientation.lock != nil { DYLiveOrientation.shared.followSystem() }
+                closed = nowClosed
                 DYSideColumn.shared.closed = closed
+                UserDefaults.standard.set(closed, forKey: DYSideColumn.lastClosedKey)
                 DYWindowInsets.shared.refresh()
                 fullyOpen = context.hinge?.status == .fullyOpen
             }

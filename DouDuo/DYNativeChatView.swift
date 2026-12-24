@@ -9,6 +9,8 @@ final class DYNativeChatModel: ObservableObject {
     @Published private(set) var loading = false
     @Published private(set) var loadingOlder = false
     @Published private(set) var hasMore = true
+    /// 往上翻失败了：转圈换成「点此重试」
+    @Published private(set) var olderFailed = false
     @Published private(set) var error: String?
     @Published private(set) var revision = 0
     @Published private(set) var users: [String: DYIMUser] = [:]
@@ -16,6 +18,8 @@ final class DYNativeChatModel: ObservableObject {
     private(set) var conversationID = ""
     private var conversation: DYIMConversation?
     private var oldestIndex: UInt64 = 0
+    /// 最新一页拉到了、知道从哪往上翻。在这之前转圈就算露出来也翻不了
+    var olderReady: Bool { oldestIndex > 0 && conversation != nil }
     private var poller: Task<Void, Never>?
 
     var selfUID: UInt64 { DYNativeIM.shared.selfUID }
@@ -28,6 +32,7 @@ final class DYNativeChatModel: ObservableObject {
             conversation = nil
             messages = DYNativeChatStore.load(id)
             hasMore = true
+            olderFailed = false
             error = nil
             oldestIndex = 0
             users = [:]
@@ -122,6 +127,7 @@ final class DYNativeChatModel: ObservableObject {
         guard hasMore, !loadingOlder, oldestIndex > 0, let c = conversation else { return }
         let id = conversationID
         loadingOlder = true
+        olderFailed = false
         defer { loadingOlder = false }
         do {
             let page = try await DYNativeIM.shared.messagePage(c, before: oldestIndex, limit: 30)
@@ -132,6 +138,7 @@ final class DYNativeChatModel: ObservableObject {
             if minIdx > 0 { oldestIndex = min(oldestIndex, minIdx) }
             DYLiveModel.log("DDNATIVECHAT older n=\(page.messages.count) more=\(hasMore)")
         } catch {
+            if conversationID == id { olderFailed = true }
             DYLiveModel.log("DDNATIVECHAT older fail \(error.localizedDescription)")
         }
     }
@@ -247,6 +254,8 @@ struct DYNativeChatView: View {
     /// 加密图片解密后的原图（点开看大图用）
     var onPhotoData: (UIImage) -> Void = { _ in }
     var onProfile: (() -> Void)?
+    /// 正在打开的那条分享视频：卡片上转圈，不然点了像没反应
+    var openingVideo: String? = nil
     /// 长按删除（设置 › 原生开关 › 删除单条消息 打开时才有）
     var onDelete: ((DYIMMessage) -> Void)? = nil
     @Environment(\.appTheme) private var theme
@@ -260,9 +269,18 @@ struct DYNativeChatView: View {
             ScrollView {
                 LazyVStack(spacing: 12) {
                     if model.hasMore, !model.messages.isEmpty {
-                        ProgressView()
+                        Group {
+                            if model.olderFailed {
+                                Button("更早的消息没加载出来，点此重试") { Task { await model.loadOlder() } }.font(.footnote)
+                            } else {
+                                // 只挂在转圈上：挂到外面的话，失败换成按钮也算「出现」，会不停地重试
+                                ProgressView()
+                                    .onAppear { Task { await model.loadOlder() } }
+                                    // 转圈比最新一页先露出来时，那一次翻不了，等能翻了再补一次
+                                    .onChange(of: model.olderReady) { _, ready in if ready { Task { await model.loadOlder() } } }
+                            }
+                        }
                             .frame(maxWidth: .infinity).padding(.vertical, 8)
-                            .onAppear { Task { await model.loadOlder() } }
                     }
                     ForEach(Array(model.messages.enumerated()), id: \.element.rowKey) { i, m in
                         if showsTime(at: i) {
@@ -428,7 +446,8 @@ struct DYNativeChatView: View {
                         .frame(width: size.width, alignment: .leading)
                     }
                     .overlay {
-                        Image(systemName: "play.fill").font(.title2).foregroundStyle(.white.opacity(0.9))
+                        if openingVideo == id { ProgressView().tint(.white) }
+                        else { Image(systemName: "play.fill").font(.title2).foregroundStyle(.white.opacity(0.9)) }
                     }
                     .frame(width: size.width, height: size.height)
                     .clipShape(.rect(cornerRadius: 12))

@@ -51,10 +51,26 @@ final class DYSimplePager<T: Identifiable & Equatable>: ObservableObject {
     private let fetch: (String) async throws -> (items: [T], cursor: String, hasMore: Bool)
     init(_ fetch: @escaping (String) async throws -> (items: [T], cursor: String, hasMore: Bool)) { self.fetch = fetch }
 
-    func reload() async { cursor = "0"; hasMore = true; items = []; await more() }
+    /// 重拉第一页：拉到了才整体替换，失败就保留原来的内容（跟作品列表的下拉刷新一致）
+    func reload() async {
+        while loading { try? await Task.sleep(for: .milliseconds(100)) }
+        guard !items.isEmpty else { cursor = "0"; hasMore = true; await more(); return }
+        loading = true
+        defer { loading = false }
+        do {
+            let r = try await fetch("0")
+            items = r.items
+            hasMore = r.hasMore && !r.items.isEmpty && r.cursor != "0"
+            cursor = r.cursor
+            error = nil
+        } catch {
+            DYLiveModel.log("DDLIB reload err " + error.localizedDescription)
+        }
+    }
     func more() async {
         guard !loading, hasMore else { return }
         loading = true
+        error = nil
         defer { loading = false }
         do {
             let r = try await fetch(cursor)
@@ -65,7 +81,6 @@ final class DYSimplePager<T: Identifiable & Equatable>: ObservableObject {
             error = nil
         } catch {
             self.error = error.localizedDescription
-            hasMore = false
         }
     }
 }
@@ -92,7 +107,7 @@ private struct DYPagerFooter: View {
     let onMore: () -> Void
     var body: some View {
         Group {
-            if let error { Text(error).font(.footnote).foregroundStyle(.secondary).padding() }
+            if let error { DYListErrorRow(text: error, onRetry: onMore) }
             else if loading { ProgressView().padding() }
             else if empty { Text(emptyText).font(.footnote).foregroundStyle(.secondary).padding(24) }
             else if hasMore { Color.clear.frame(height: 30).onAppear(perform: onMore) }
@@ -138,7 +153,8 @@ struct DYCollectsFoldersScreen: View {
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("douyin.folders.row")
                         .swipeActions {
-                            Button("删除", role: .destructive) { deleting = f }
+                            // 不标 destructive：系统会当场把这一行收掉，可这时还没确认
+                            Button("删除") { deleting = f }.tint(.red)
                             Button("编辑") { editing = DYFolderEdit(folder: f) }.tint(.gray)
                         }
                         .contextMenu {
@@ -453,7 +469,7 @@ struct DYCollectedMusicScreen: View {
                     .modifier(DYLibraryRow())
                     .accessibilityIdentifier("douyin.music.row")
                     .swipeActions {
-                        Button("取消收藏", role: .destructive) { Task { await uncollect(m) } }
+                        Button("取消收藏") { Task { await uncollect(m) } }.tint(.red)
                     }
                     .contextMenu {
                         Button("取消收藏", systemImage: "star.slash", role: .destructive) { Task { await uncollect(m) } }

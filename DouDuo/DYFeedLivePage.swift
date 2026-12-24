@@ -412,6 +412,8 @@ struct DYFeedLivePage: View {
                 waited += 0.25
                 guard !Task.isCancelled, let c, started, isCurrent, warm == nil, c === player,
                       c.videoSize.width <= 0 else { return }
+                // 语音直播没有画面，有声音就算播起来了
+                if room.isAudioOnly, (c.mediaPlayer.media?.statistics.decodedAudio ?? 0) > 0 { return }
                 if waited >= 2, (c.mediaPlayer.media?.statistics.decodedAudio ?? 0) <= 0,
                    (c.mediaPlayer.media?.statistics.decodedVideo ?? 0) <= 0 { break }
             }

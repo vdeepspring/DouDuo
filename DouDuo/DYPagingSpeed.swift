@@ -6,6 +6,8 @@ extension Notification.Name {
     /// 不切的话 playbackIsActive=false，seek 会被 canControlPlayback 拦掉，表现就是
     /// 预览小图能出来、松手却怎么都不播。
     static let dyRequestActivateVideo = Notification.Name("dyRequestActivateVideo")
+    /// 自动连播播完了但后面没有下一条：让这条从头再放（object 是作品 id）
+    static let dyReplayVideo = Notification.Name("dyReplayVideo")
 }
 
 /// 全 App 共用的动作节奏。数值来自官方版 60 帧录屏逐帧测量：松手后约 0.11 秒到位，先快后慢、不回弹，和剩余距离无关。
@@ -54,6 +56,9 @@ final class DYRailSlide: ObservableObject {
         }
     }
 
+    /// 手指正拖着页面，或松手后还在滑
+    var isPaging: Bool { state != nil && (owner as? DYPagingDelegate)?.isMoving == true }
+
     nonisolated static func placement(id: String, current: Bool, state: State?) -> (y: CGFloat, opacity: Double) {
         guard let state, let index = state.ids.firstIndex(of: id) else { return (0, current ? 1 : 0) }
         let away = CGFloat(index) - state.page
@@ -75,7 +80,8 @@ struct DYRailSlideEffect: ViewModifier {
         content
             .offset(y: p.y)
             .opacity(p.opacity)
-            .allowsHitTesting(current && p.opacity > 0.5)
+            // 看得见就能点：新按钮列显示出来约 0.1 秒后当前条才切，只认当前条的话这段时间会点穿到视频上
+            .allowsHitTesting(p.opacity > 0.5)
             .accessibilityHidden(!current)
     }
 }

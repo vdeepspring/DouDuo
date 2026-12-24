@@ -1071,10 +1071,25 @@ struct DYDanmakuLayer: View {
     let items: [DYDanmaku]
     let clock: DYDanmakuClock
     let topInset: CGFloat
+    /// 这一侧挨着按钮列：字到边上淡掉，不切成半个
+    var fadesLeading = false
+    var fadesTrailing = false
     @AppStorage(DYDanmakuPolicy.densityKey) private var densityRaw = DYDanmakuPolicy.Density.standard.rawValue
     @AppStorage(DYDanmakuStyle.fontSizeKey) private var fontSizeSetting = DYDanmakuStyle.defaultFontSize
     @AppStorage(DYDanmakuStyle.opacityKey) private var opacitySetting = DYDanmakuStyle.defaultOpacity
     private let deduplicate = DYDanmakuPolicy.deduplicate
+    /// 折叠屏平时的顶部让位，按画面高度分开记（内外屏、横竖拿各不相同）。各页共用：开着评论翻到下一条时新页也认得
+    private static var resting: [(height: CGFloat, inset: CGFloat)] = []
+
+    /// 折叠屏一开评论，状态栏从竖排改成横排，顶部安全区变高，弹幕区会被推下去、只剩一行。
+    /// 这时频道栏已经收起，用不着让，弹幕留在原来那几行。其他手机安全区不变，照旧。
+    private func inset(height: CGFloat) -> CGFloat {
+        let now = max(topInset, DYDuoMetrics.windowSafeTop)
+        guard DYDuoMetrics.isDuoHardware, let i = Self.restingIndex(height) else { return now }
+        return min(now, Self.resting[i].inset)
+    }
+    /// 开评论时标签栏改到底部，高度会少 32，差一点也算同一种摆法
+    private static func restingIndex(_ height: CGFloat) -> Int? { resting.firstIndex { abs($0.height - height) < 40 } }
 
     private var renderItems: [DYDanmaku] {
         #if DEBUG
@@ -1090,15 +1105,20 @@ struct DYDanmakuLayer: View {
             let density = DYDanmakuPolicy.Density(rawValue: densityRaw) ?? .standard
             // 全出血容器可能报 0 安全区，弹幕会从标题栏里开始；取窗口安全区兜底，避开灵动岛和标题栏
             let region = DYDanmakuPolicy.region(height: g.size.height,
-                                                topInset: max(topInset, DYDuoMetrics.windowSafeTop),
+                                                topInset: inset(height: g.size.height),
                                                 density: density)
             // 字号变大后轨道变高：按新行高重算这块区域能放几条轨道
             let lanes = min(density.maxLanes, Int(max(0, (region.bottom - region.top) / DYDanmakuStyle.laneHeight)))
             DYDanmakuLiveSurface(items: renderItems, clock: clock, regionTop: region.top,
                                  regionHeight: max(0, region.bottom - region.top), lanes: lanes,
                                  density: density, deduplicate: deduplicate,
-                                 fontSize: CGFloat(fontSizeSetting), opacity: CGFloat(opacitySetting))
+                                 fontSize: CGFloat(fontSizeSetting), opacity: CGFloat(opacitySetting),
+                                 fadesLeading: fadesLeading, fadesTrailing: fadesTrailing)
                 .frame(width: g.size.width, height: g.size.height)
+                .onChange(of: inset(height: g.size.height), initial: true) { _, now in
+                    if let i = Self.restingIndex(g.size.height) { Self.resting[i].inset = now }
+                    else { Self.resting.append((g.size.height, now)) }
+                }
         }
         .allowsHitTesting(false)
     }
@@ -1166,6 +1186,24 @@ private struct DYOptionalRefresh: ViewModifier {
     }
 }
 
+/// 列表尾部的报错：翻页断在半路时留一个能点的重试，不然这个列表就永远到头了
+struct DYListErrorRow: View {
+    let text: String
+    let onRetry: () -> Void
+    var body: some View {
+        VStack(spacing: 8) {
+            Text(text).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Button("点此重试", action: onRetry).font(.footnote.weight(.semibold))
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("douyin.list.retry")
+        }
+        .padding(24)
+    }
+}
+
+/// 网格里此刻在屏上的格子。只记账不触发重画，不然滚动时每进出一格都要重算整个网格
+private final class DYVisibleCells { var ids: Set<String> = [] }
+
 struct DYGrid: View {
     let items: [DYAweme]
     let hasMore: Bool
@@ -1190,6 +1228,7 @@ struct DYGrid: View {
     /// 作品固定 3 列，外屏、内屏横竖都一样
     private static let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
     @State private var focusVisible = false
+    @State private var visible = DYVisibleCells()
     @State private var userScrolled = false
 
     @ViewBuilder
@@ -1213,8 +1252,14 @@ struct DYGrid: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("douyin.grid.item.\(a.id)")
             .id(a.id)
-            .onAppear { if a.id == focusID { focusVisible = true } }
-            .onDisappear { if a.id == focusID { focusVisible = false } }
+            .onAppear {
+                visible.ids.insert(a.id)
+                if a.id == focusID { focusVisible = true }
+            }
+            .onDisappear {
+                visible.ids.remove(a.id)
+                if a.id == focusID { focusVisible = false }
+            }
         if selection == nil, let onRemove, let removeTitle {
             button.contextMenu {
                 Button(removeTitle, systemImage: "minus.circle", role: .destructive) { onRemove(a) }
@@ -1238,8 +1283,7 @@ struct DYGrid: View {
         }
         Group {
             if let error {
-                Text(error).font(.footnote).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center).padding(24)
+                DYListErrorRow(text: error, onRetry: onLoadMore)
             } else if loading {
                 ProgressView().tint(.primary).padding(24)
             } else if items.isEmpty {
@@ -1263,8 +1307,7 @@ struct DYGrid: View {
                     }
                 }
                 if let error {
-                    Text(error).font(.footnote).foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center).padding(24)
+                    DYListErrorRow(text: error, onRetry: onLoadMore)
                 } else if loading {
                     ProgressView().tint(.primary).padding(24)
                 } else if items.isEmpty {
@@ -1310,6 +1353,8 @@ struct DYGrid: View {
                 }
             }
             .animation(.snappy, value: focusVisible)
+            // 看完一条回来，「刚刚看过」换成了另一格：那一格早就在屏上，不会再报一次出现
+            .onChange(of: focusID) { _, id in focusVisible = id.map { visible.ids.contains($0) } ?? false }
           }
         }
     }
@@ -1478,6 +1523,7 @@ struct DYListPlayer: View {
     @State private var failedOfflineVideos: Set<String> = []
     @State private var userScrolling = false
     @State private var scrollEndTask: Task<Void, Never>?
+    @State private var toastTask: Task<Void, Never>?
 
     init(bridge: DouyinBridge, title: String, items: [DYAweme], start: Int,
          loadMore: (() async -> [DYAweme])? = nil, onAuthor: @escaping (DYAweme) -> Void,
@@ -1738,16 +1784,25 @@ struct DYListPlayer: View {
         }
         guard let i = playback.items.firstIndex(where: { $0.id == id }) else { return }
         if i + 1 < playback.items.count { advance(from: id, to: playback.items[i + 1].id); return }
-        guard let loadMore, !playback.loadingMore else { return }
+        // 后面没有了（或下一页还在拉）：从头再放一遍，别定在最后一帧
+        guard let loadMore, !playback.loadingMore else { replay(id); return }
         playback.loadingMore = true
         Task {
             let more = await loadMore()
             playback.mergeIncoming(more, prepend: false)
             playback.loadingMore = false
+            // 等的时候已经划走，就不再动
+            guard playback.currentID == id else { return }
             if let j = playback.items.firstIndex(where: { $0.id == id }), j + 1 < playback.items.count {
                 advance(from: id, to: playback.items[j + 1].id)
+            } else {
+                replay(id)
             }
         }
+    }
+
+    private func replay(_ id: String) {
+        NotificationCenter.default.post(name: .dyReplayVideo, object: id)
     }
 
     /// 作品被作者隐藏时没有完整作者资料：有 sec_uid 直接开，只有 uid 的先补 sec_uid，补不到才提示
@@ -1766,7 +1821,12 @@ struct DYListPlayer: View {
 
     private func show(_ s: String) {
         toast = s
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if toast == s { toast = nil } }
+        // 每次重新计时：连着出两条一样的提示时，上一条的计时会把这一条提前收掉
+        toastTask?.cancel()
+        toastTask = Task {
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            toast = nil
+        }
     }
 
     private func toggleLike(_ id: String, force: Bool?) {
@@ -2029,8 +2089,9 @@ final class DYPagedModel: ObservableObject {
 
     func reset() { items = []; cursor = "0"; hasMore = true; error = nil; hasLoadedFirstPage = false }
 
-    /// 下拉刷新：重新拉第一页。拉到了才替换（旧内容先留着，失败也不清空页面）
-    func refresh(explicit: Bool = true) async {
+    /// 下拉刷新：重新拉第一页。拉到了才替换（旧内容先留着，失败也不清空页面）。返回这次有没有拉到
+    @discardableResult
+    func refresh(explicit: Bool = true) async -> Bool {
         while loading { try? await Task.sleep(for: .milliseconds(100)) }
         loading = true
         defer { loading = false }
@@ -2050,9 +2111,11 @@ final class DYPagedModel: ObservableObject {
                 cursor = r.cursor
             }
             error = nil
+            return true
         } catch {
             if items.isEmpty { self.error = error.localizedDescription }
             DYLiveModel.log("DDMINE refresh err " + error.localizedDescription)
+            return false
         }
     }
 
@@ -2061,6 +2124,7 @@ final class DYPagedModel: ObservableObject {
         guard !loading, hasMore else { return [] }
         let reqCursor = cursor
         loading = true
+        error = nil
         defer { loading = false }
         do {
             let r = try await fetch(reqCursor)
@@ -2085,8 +2149,8 @@ final class DYPagedModel: ObservableObject {
             error = nil
             return fresh
         } catch {
+            // 不动 hasMore 和游标：断一次网不等于到头，列表尾部的报错能点重试接着拉
             self.error = error.localizedDescription
-            hasMore = false
             return []
         }
     }
@@ -2263,9 +2327,10 @@ struct DYSearchScreen: View {
         .task(id: state.keyword) {
             let value = state.keyword
             guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                state.suggestions = []; return
+                // 一步删空和点 × 一样：结果收掉，回到搜索历史和热搜
+                state.suggestions = []; state.model = nil; state.lastRun = ""; return
             }
-            guard value != state.lastRun else { return }
+            guard value != state.lastRun || state.model == nil else { return }
             state.model = nil
             #if DEBUG
             if ProcessInfo.processInfo.environment["DOUDUO_SEARCH_FIXTURE"] == "1" { return }
@@ -2368,9 +2433,20 @@ struct DYSearchScreen: View {
                 Task { await m.loadMore() }
             }
         case .user:
-            if state.users == nil { let kw = state.lastRun; state.users = DYSearchPager { [bridge] cur in try await bridge.searchUsers(kw, offset: cur) } }
+            if state.users == nil {
+                let kw = state.lastRun
+                let pager = DYSearchPager { [bridge] cur in try await bridge.searchUsers(kw, offset: cur) }
+                state.users = pager
+                // 同一个词再搜一次时列表还挂着，它自己的首次加载不会重跑
+                Task { await pager.loadMore() }
+            }
         case .live:
-            if state.lives == nil { let kw = state.lastRun; state.lives = DYSearchPager { [bridge] cur in try await bridge.searchLive(kw, offset: cur) } }
+            if state.lives == nil {
+                let kw = state.lastRun
+                let pager = DYSearchPager { [bridge] cur in try await bridge.searchLive(kw, offset: cur) }
+                state.lives = pager
+                Task { await pager.loadMore() }
+            }
         }
     }
 
@@ -2378,10 +2454,14 @@ struct DYSearchScreen: View {
     private func startGeneral(keepGuide: Bool) {
         let w = effectiveKeyword
         let session = state
+        session.generalRun += 1
+        let run = session.generalRun
         let m = DYPagedModel { [bridge] cur in
             let r = try await bridge.searchGeneral(w, offset: cur)
             if cur == "0" {
                 await MainActor.run {
+                    // 上一个词回来得晚：别把它的用户卡和细分词塞进这个词的结果
+                    guard session.generalRun == run else { return }
                     session.generalUsers = r.users
                     if !keepGuide || session.guide.isEmpty { session.guide = r.guide }
                 }
@@ -2608,6 +2688,7 @@ struct DYMineScreen: View {
         cancelLikeResync()
         DYLikeSyncCenter.shared.reset(reason: "accountChanged")
         user = nil; userErr = nil; models = [:]
+        managing = false; picked = []; manageMsg = nil
         Self.cachedUser = nil; Self.cachedModels = [:]
         bridge.reload()
         onLogin()   // 外层刷新推荐流
@@ -2862,6 +2943,8 @@ struct DYMineScreen: View {
         if kind == .like { cancelLikeResync() }
         async let profile: Void = refreshProfile()
         await m.refresh(explicit: true)
+        // 换回第一页后，不在列表里的勾选一起去掉
+        picked.formIntersection(m.items.map(\.id))
         await profile
         let current = kind
         for k in models.keys where k != current { models[k] = nil }
@@ -2949,7 +3032,7 @@ struct DYMineScreen: View {
     private func batchBar(_ m: DYPagedModel) -> some View {
         let ids = m.items.filter { picked.contains($0.id) }.map(\.id)
         return HStack(spacing: 12) {
-            Text("已选 \(picked.count)").font(.footnote).foregroundStyle(.secondary).fixedSize()
+            Text("已选 \(ids.count)").font(.footnote).foregroundStyle(.secondary).fixedSize()
             Button("全选") { picked = Set(m.items.map(\.id)) }
                 .buttonStyle(.plain).disabled(batchBusy)
                 .accessibilityIdentifier("douyin.mine.batch.all")
@@ -2990,6 +3073,8 @@ struct DYMineScreen: View {
     /// 执行批量操作：抖音确认了才从列表里拿掉；部分失败的留着并说明
     private func runBatch(_ b: DYMineBatch) async {
         guard !batchBusy, let m = models[kind] else { return }
+        // 等结果时可能已经切到别的栏：提示和勾选只写回发起的那一栏
+        let started = kind
         batchBusy = true
         defer { batchBusy = false }
         let chosen = m.items.filter { b.ids.contains($0.id) }
@@ -3007,21 +3092,24 @@ struct DYMineScreen: View {
                 if case .unlike = b {
                     for id in done { DYLikeSyncCenter.shared.record(id: id, item: nil, liked: false) }
                 }
-                manageMsg = r.failedIDs.isEmpty ? "\(b.button)完成（\(done.count) 条）" : "\(done.count) 条成功，\(r.failedIDs.count) 条没处理掉"
-                picked = Set(r.failedIDs)
-                if r.failedIDs.isEmpty { managing = false }
+                if kind == started {
+                    manageMsg = r.failedIDs.isEmpty ? "\(b.button)完成（\(done.count) 条）" : "\(done.count) 条成功，\(r.failedIDs.count) 条没处理掉"
+                    picked = Set(r.failedIDs)
+                    if r.failedIDs.isEmpty { managing = false }
+                }
                 if case .works(let a, _) = b {
                     await refreshProfile()
                     // 改了可见范围：作品 ⇄ 私密作品 两栏都可能变，另一栏下次进来重拉
                     if a != .delete {
-                        m.items.removeAll { done.contains($0.id) && ((kind == .secret) != (a == .makePrivate)) }
-                        for other in [DYListKind.post, .secret] where other != kind { models[other] = nil; Self.cachedModels[other] = nil }
+                        m.items.removeAll { done.contains($0.id) && ((started == .secret) != (a == .makePrivate)) }
+                        for other in [DYListKind.post, .secret] where other != started { models[other] = nil; Self.cachedModels[other] = nil }
+                        ensure(kind)
                     }
                 }
-            case .notLoggedIn: manageMsg = "抖音未登录"
-            case .failed(let why): manageMsg = "\(b.button)失败：" + why
+            case .notLoggedIn: if kind == started { manageMsg = "抖音未登录" }
+            case .failed(let why): if kind == started { manageMsg = "\(b.button)失败：" + why }
             }
-        } catch { manageMsg = "\(b.button)失败：" + error.localizedDescription }
+        } catch { if kind == started { manageMsg = "\(b.button)失败：" + error.localizedDescription } }
     }
 
     private func ensure(_ k: DYListKind) {
@@ -3408,7 +3496,8 @@ struct DYAuthorScreen: View {
             if !last.isEmpty, posts.contains(where: { $0.id == last }) { recentID = last }
         }) { p in
             DYListPlayer(bridge: bridge, title: author.name.isEmpty ? "作品" : author.name, playback: p.playback,
-                         loadMore: { await loadPosts() }, onAuthor: { _ in })
+                         // 本来就是从这个人的主页点进来的：点头像、左滑就是回到主页
+                         loadMore: { await loadPosts() }, onAuthor: { _ in player = nil })
         }
         .task {
             guard let s = author.secUid else { err = "没有作者信息"; hasMore = false; postsSettled = true; return }
@@ -3443,6 +3532,7 @@ struct DYAuthorScreen: View {
             guard hasMore, !Task.isCancelled else { break }
             while loading { try? await Task.sleep(for: .milliseconds(120)) }
             _ = await loadPosts()
+            if postErr != nil { break }
             if posts.contains(where: { $0.id == id }) {
                 recentID = id
                 DYLiveModel.log("DDAUTHOR recent found page=\(page) id=\(id)")
@@ -3537,6 +3627,7 @@ struct DYAuthorScreen: View {
             guard !loading else { return [] }
             loading = true
         }
+        postErr = nil
         defer { loading = false; postsSettled = true }
         do {
             let r = try await bridge.userPosts(sec, cursor: cursor)
@@ -3550,7 +3641,6 @@ struct DYAuthorScreen: View {
             return fresh
         } catch {
             postErr = error.localizedDescription
-            hasMore = false
             DYLiveModel.log("DDPOST error \(error.localizedDescription)")
             return []
         }
@@ -3646,6 +3736,7 @@ struct DYFollowFeed: View {
                                 }
                             }
                                 .buttonStyle(.borderedProminent)
+                                .tint(.pink)   // 首页的强调色是白的，不指定就成了白底白字
                             Button("登录") { onLogin() }.buttonStyle(.bordered)
                         }
                     } else if m.loading || m.hasMore {
@@ -3710,7 +3801,8 @@ struct DYFollowFeed: View {
                   abs(value.translation.width) > abs(value.translation.height) * 1.2 else { return }
             onShowRecommendations?()
         })
-        .task {
+        // 登录回来会换一个空的列表模型，这一页还挂着：跟着换代重新拉，不然一直转圈
+        .task(id: list.generation) {
             // 进关注页先收掉可能残留的沉浸/清屏状态，保证顶部页签和右侧按钮都在。
             DYImmersiveState.shared.on = false
             #if DEBUG
@@ -3729,8 +3821,10 @@ struct DYFollowFeed: View {
             }
             #endif
             if m.items.isEmpty { await m.loadMore() }
+            // 看列表换没换代，不看任务取消没取消：加载中切走再切回，这次加载回来仍要由这里定当前条
+            guard m === list.model(bridge) else { return }
             // 进关注就把第二页也拉回来：原来要划到第 5 条才补，前几条滑动时常常还没下一条可播。
-            if m.hasMore { Task { await m.loadMore() } }
+            if m.hasMore, !m.items.isEmpty { Task { await m.loadMore() } }
             let restored = DYFollowFeedSelection.restored(preserved: currentID.wrappedValue, ids: m.items.map(\.id))
             if currentID.wrappedValue != restored { currentID.wrappedValue = restored }
         }
@@ -3756,6 +3850,11 @@ struct DYFollowFeed: View {
             }
             // 跟推荐流同一阈值：后面不足 6 条就补，快划时不会等到只剩 4 条才拉。
             if i >= m.items.count - 6 { Task { await m.loadMore() } }
+        }
+        // 划到最后一条、下一页又没拉到：说一声，不然像是划不动
+        .onChange(of: m.error) { _, error in
+            guard error != nil, active, let last = m.items.last?.id, last == currentID.wrappedValue else { return }
+            onToast("下一页没加载出来，往回划一条会再试")
         }
         // 再次点顶部「关注」= 手动刷新；不需要额外按钮。
         .onReceive(NotificationCenter.default.publisher(for: .dyRefreshFollowFeed)) { _ in
@@ -3787,8 +3886,9 @@ struct DYFollowFeed: View {
         let m = list.model(bridge)
         guard !m.loading else { return }
         onToast("正在刷新关注…")
-        await m.refresh(explicit: true)
+        let ok = await m.refresh(explicit: true)
         guard !Task.isCancelled, !m.items.isEmpty else { return }
+        guard ok else { onToast("没刷新成功，稍后再试"); return }
         if let id = currentID.wrappedValue, m.items.contains(where: { $0.id == id }) {
             // 还在列表里就停在原视频，不打断播放
         } else {
@@ -3852,6 +3952,8 @@ struct DYFollowFeed: View {
 final class DYPagedModelHolder: ObservableObject {
     private var m: DYPagedModel?
     private var sub: Any?
+    /// 换过几次模型。页面据此知道该重新拉第一页
+    private(set) var generation = 0
     func model(_ b: DouyinBridge) -> DYPagedModel {
         if let m { return m }
         let n = DYPagedModel { cur in try await b.followFeed(cursor: cur) }
@@ -3863,6 +3965,7 @@ final class DYPagedModelHolder: ObservableObject {
     func resetModel() {
         sub = nil
         m = nil
+        generation += 1
         objectWillChange.send()
     }
 }

@@ -17,7 +17,6 @@ struct DYForwardFeedbackPresentation: ViewModifier {
     let bottomInset: CGFloat
     var isCurrent = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @ObservedObject private var results = DYForwardResults.shared
     @State private var chat: DYForwardReceipt?
 
@@ -31,19 +30,15 @@ struct DYForwardFeedbackPresentation: ViewModifier {
                         if let openChat { openChat(entry.receipt) } else { chat = entry.receipt }
                         results.entry = nil
                     }, onClose: { results.entry = nil })
+                    .onChange(of: entry.id, initial: true) { _, id in results.shown(id) }
                     .frame(maxWidth: 560)
                     .padding(.horizontal, 16)
                     .padding(.bottom, max(16, bottomInset + 12))
                     .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            .animation(reduceMotion ? .easeOut(duration: 0.12) : .snappy(duration: 0.25), value: entry?.id)
-            .sensoryFeedback(.warning, trigger: entry?.id) { _, next in next != nil }
-            .task(id: entry?.id) {
-                guard let id = entry?.id, !voiceOverEnabled else { return }
-                do { try await Task.sleep(for: .seconds(10)) } catch { return }
-                if results.entry?.id == id { results.entry = nil }
-            }
+            // 看的是全局那条结果：划到下一条时横幅原样留着，不再滑进来一次
+            .animation(reduceMotion ? .easeOut(duration: 0.12) : .snappy(duration: 0.25), value: results.entry?.id)
             .fullScreenCover(item: $chat) { receipt in
                 DYForwardChatScreen(receipt: receipt)
             }

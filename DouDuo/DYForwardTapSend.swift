@@ -194,5 +194,22 @@ struct DYForwardTapSurface: UIViewRepresentable {
         var detail: String? = nil
         var id: UUID { receipt.id }
     }
-    @Published var entry: Entry?
+    @Published var entry: Entry? {
+        didSet { if entry?.id != oldValue?.id { expiry?.cancel(); shownID = nil } }
+    }
+    private var expiry: Task<Void, Never>?
+    private var shownID: UUID?
+
+    /// 横幅露面时调。同一条只算第一次：刷到下一条视频不重新计时、不再振一次；
+    /// 出结果时人在别的页面，就等回到视频页看见了再开始倒计时
+    func shown(_ id: UUID) {
+        guard entry?.id == id, shownID != id else { return }
+        shownID = id
+        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        guard !UIAccessibility.isVoiceOverRunning else { return }
+        expiry = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            if let self, self.entry?.id == id { self.entry = nil }
+        }
+    }
 }

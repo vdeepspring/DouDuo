@@ -285,6 +285,8 @@ final class DYPhotoPage: UIViewController, UIScrollViewDelegate, UIGestureRecogn
     /// 图片按比例铺进可视区，放大后居中
     private func layoutImage() {
         guard let img = imageView.image, scroll.bounds.width > 0 else { return }
+        // 原图到位前可能已经双击放大：带着倍数改 frame，尺寸会按倍数算错
+        scroll.setZoomScale(1, animated: false)
         let b = scroll.bounds.size
         let s = min(b.width / img.size.width, b.height / img.size.height)
         let size = CGSize(width: img.size.width * s, height: img.size.height * s)
@@ -308,6 +310,7 @@ final class DYPhotoPage: UIViewController, UIScrollViewDelegate, UIGestureRecogn
 
     /// 双击：没放大就放大到点的位置（2.5 倍或铺满），放大了就还原
     @objc private func doubleTap(_ g: UITapGestureRecognizer) {
+        guard imageView.image != nil else { return }
         if scroll.zoomScale > scroll.minimumZoomScale + 0.01 {
             scroll.setZoomScale(scroll.minimumZoomScale, animated: true)
             return

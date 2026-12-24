@@ -83,6 +83,23 @@ enum DYVideoFit {
                        height: from.height + (end.offset.height - from.height) * progress))
     }
 
+    /// 侧栏评论开合时画面宽度在变，中途会从「完整显示」换成铺满。系统那段过渡要等宽度停下才开始，
+    /// 看着是先平移、停一下、再放大。所以移动期间一律按完整画面画，用这个倍数连续缩放，到位再换成铺满。
+    /// rest / pane 是关着、开着评论时的宽度；这一帧实际多宽按 progress 推（布局里读到的是终点宽度）。
+    /// progress 0 是关着，1 是开着
+    static func paneScale(height: CGFloat, rest: CGFloat, pane: CGFloat, videoAspect: Double,
+                          fillWidth: Bool, progress: CGFloat) -> CGFloat {
+        guard videoAspect > 0, height > 1, rest > 1, pane > 1 else { return 1 }
+        func shownHeight(_ width: CGFloat, fill: Bool) -> CGFloat {
+            let size = CGSize(width: width, height: height)
+            let fitted = contentSize(container: size, videoAspect: videoAspect, fillWidth: false)
+            let fills = presentation(fillWidth: fill, videoAspect: videoAspect, screenAspect: size.width / size.height) == .aspectFill
+            return fitted.height * (fills ? max(size.width / fitted.width, size.height / fitted.height) : 1)
+        }
+        let from = shownHeight(rest, fill: fillWidth), to = shownHeight(pane, fill: fillWidth)
+        return (from + (to - from) * progress) / shownHeight(rest + (pane - rest) * progress, fill: false)
+    }
+
     /// VLC 先按等比 fit 画，再只在需要铺满时放大。Fit 的倍数是 1。
     static func vlcScale(fillWidth: Bool, videoAspect: Double, screenAspect: Double) -> CGFloat {
         guard videoAspect > 0, screenAspect > 0 else { return 1 }

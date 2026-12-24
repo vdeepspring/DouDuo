@@ -14,6 +14,8 @@ check('out.append(NSAttributedString(string: e.user + "："' in dv and "if shows
 check("let top = max(0, topInset) + 100" in dv and "size.height / 3" in dv, "飘屏区域与视频弹幕一致")
 check('Toggle("飘屏弹幕", systemImage: "captions.bubble", isOn: $floatDanmaku)' in room, "直播间「更多」里能切")
 check("isCurrent && model.entered && !isLandscape && floatDanmaku" in room, "竖屏打开后顶部飘")
-check("DYLiveChatOverlay(messages: floatDanmaku ? [] : messages" in room, "飘屏时左下评论列不再重复显示")
+check(room.count("DYLiveChatOverlay(messages: floatDanmaku ? giftNote : messages") == 2, "飘屏时左下评论列不再重复显示")
+note = room[room.index("private var giftNote"):][:260]
+check("$0.kind == .gift || $0.kind == .social" in note and ".chat" not in note, "飘屏时左下只留礼物 / 关注，不留文字评论")
 check('"发弹幕"' in feed and "dm.showInput = true" in feed and 'Text("弹")' not in feed, "发弹幕在长按菜单里，左下角不放按钮")
 sys.exit(1 if fails else 0)

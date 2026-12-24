@@ -40,12 +40,24 @@ struct DYChatTextEditor: UIViewRepresentable {
         // 改成拦住输入（shouldChangeTextIn 返回 false），键盘留着，发完接着打
         if view.isFirstResponder || editable { if !view.isEditable { view.isEditable = true } }
         else if view.isEditable { view.isEditable = false }
-        if view.text != text, view.markedTextRange == nil {
-            context.coordinator.updating = true
-            let selection = view.selectedRange
-            view.text = text
-            view.selectedRange = NSRange(location: min(selection.location, (text as NSString).length), length: 0)
-            context.coordinator.updating = false
+        // 拼音没选字就点发送：输入框该清空了，未上屏的字母却还占着，先让它落定再清
+        let cleared = text.isEmpty && !context.coordinator.shown.isEmpty
+        let changed = text != context.coordinator.shown
+        context.coordinator.shown = text
+        if view.text != text, view.markedTextRange != nil, !cleared {
+            // 正在选拼音，先不动输入框，不然候选会断；记下还回来的那段，打完再拼上。
+            // 模型的字没变就不算还回来的：那是这次输入没被收下
+            if changed { context.coordinator.waiting = DYChatTextMerge.insertion(from: view.text, to: text) }
+        } else {
+            context.coordinator.waiting = nil
+            if view.text != text {
+                context.coordinator.updating = true
+                if view.markedTextRange != nil { view.unmarkText() }
+                let caret = DYChatTextMerge.caret(old: view.text, at: view.selectedRange.location, new: text)
+                view.text = text
+                view.selectedRange = NSRange(location: caret, length: 0)
+                context.coordinator.updating = false
+            }
         }
         if !active || !focused {
             if view.isFirstResponder {
@@ -69,7 +81,18 @@ struct DYChatTextEditor: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: DYChatTextEditor
         var updating = false
+        /// 上一次按模型画出来的字：用来认出「刚被清空」
+        var shown = ""
+        /// 选拼音时还回来的字：输入框里还没有，报给模型时补上
+        var waiting: (at: Int, text: String)?
         init(_ parent: DYChatTextEditor) { self.parent = parent }
+        private func report(_ view: UITextView) {
+            let text = view.text ?? "", selection = view.selectedRange
+            guard let waiting, waiting.at <= (text as NSString).length else { return parent.onEdit(text, selection) }
+            let full = (text as NSString).replacingCharacters(in: NSRange(location: waiting.at, length: 0), with: waiting.text)
+            let shift = selection.location >= waiting.at ? (waiting.text as NSString).length : 0
+            parent.onEdit(full, NSRange(location: selection.location + shift, length: selection.length))
+        }
         func textViewDidBeginEditing(_ textView: UITextView) { parent.focused = true }
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
             parent.editable
@@ -79,12 +102,12 @@ struct DYChatTextEditor: UIViewRepresentable {
         }
         func textViewDidChange(_ textView: UITextView) {
             guard !updating else { return }
-            parent.onEdit(textView.text, textView.selectedRange)
+            report(textView)
             textView.invalidateIntrinsicContentSize()
         }
         func textViewDidChangeSelection(_ textView: UITextView) {
             guard !updating, textView.isFirstResponder, textView.markedTextRange == nil else { return }
-            parent.onEdit(textView.text, textView.selectedRange)
+            report(textView)
         }
     }
 }

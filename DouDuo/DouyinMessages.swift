@@ -723,6 +723,8 @@ struct DYMessagesScreen: View {
     var onClose: (() -> Void)? = nil
     /// 标签栏角标：停在信息页时用手上最新的列表实时算
     var onUnread: (Int) -> Void = { _ in }
+    /// 在这页登录完，外层刷新推荐流；没给就不显示登录入口
+    var onLogin: (() -> Void)? = nil
     let onWeb: (URL) -> Void
     var forwardedShare: DYForwardReceipt? = nil
 
@@ -771,6 +773,9 @@ struct DYMessagesScreen: View {
     @State private var videoPlay: DYMessagePlay?
     /// 点分享视频打不开时的短提示
     @State private var videoTip: String?
+    @State private var openingVideo: String?
+    @State private var openVideoTask: Task<Void, Never>?
+    @State private var openVideoTurn = 0
     /// 私信里点开的图片（原生看大图）
     @State private var photo: DYPhotoViewerTarget?
     /// 朋友（互相关注），来自 familiar/atlist，不是粉丝；搜索时用
@@ -779,10 +784,18 @@ struct DYMessagesScreen: View {
     @State private var recent: [DYNotice] = []
     @State private var loading = false
     @State private var error: String?
+    /// App 内登录页：只在点「去登录」时打开
+    @State private var showLogin = false
 
     var body: some View {
         let _ = DYMessageOpenProbe.built()
         connected
+        .sheet(isPresented: $showLogin, onDismiss: {
+            // 跟「我的」同一套：签名页重载后再重新读一次列表
+            bridge.reload()
+            Task { try? await Task.sleep(for: .seconds(2)); await loadRoot() }
+            onLogin?()
+        }) { DYAppLoginScreen() }
         .dyPhotoViewer($photo)
         .fullScreenCover(item: $videoPlay) { p in
             // 信息里点开的分享视频：一关掉就把它的声音彻底收掉（见 DYListPlayer.hardStopOnDismiss）
@@ -906,6 +919,7 @@ struct DYMessagesScreen: View {
             }
         }
         .onChange(of: navigation.chatID) { _, id in
+            openVideoTask?.cancel(); openingVideo = nil
             if id == nil {
                 if !nativeChat.conversationID.isEmpty { markChatRead("conversation:" + nativeChat.conversationID, fallbackLast: nil) }
                 composer.disconnect(); nativeChat.close(); composerAttach?.cancel(); composerAttach = nil; composerAttachFailed = nil
@@ -942,9 +956,19 @@ struct DYMessagesScreen: View {
                 }
             }
         }
-        .onChange(of: cache.accountScope) { _, scope in composer.setAccountScope(scope) }
+        .onChange(of: cache.accountScope) { _, scope in
+            composer.setAccountScope(scope)
+            // 重新登录会清掉当前会话，不退回列表的话会停在一个空壳聊天页
+            if cache.selectedChat == nil, navigation.isChat { navigation.closeChat() }
+        }
         .onAppear {
-            if let row = selectedChat { navigation.openChat(row.id) } else { navigation.closeChat() }
+            guard let row = selectedChat else { navigation.closeChat(); return }
+            navigation.openChat(row.id)
+            // 当前会话是全局共用的：在转发弹出的聊天里换过人，这边的消息还停在上一个人，按现在这个重新打开
+            if forwardedShare == nil, cache.directRouteID == nil, DYNativeChat.enabled, row.id.hasPrefix("conversation:"),
+               "conversation:" + nativeChat.conversationID != row.id {
+                Task { await openConversation(row) }
+            }
         }
         .onChange(of: cache.directRouteID) { _, id in
             if let id {
@@ -1152,6 +1176,8 @@ struct DYMessagesScreen: View {
         return items
     }
 
+    /// 通知接口和私信接口各报各的未登录，先到哪个都算
+    private var needsLogin: Bool { error?.contains("未登录") == true || chatStatus.hasPrefix("私信需要登录") }
     private var matchedConversations: [DYConversationRow] {
         friendConversations.filter { $0.name.localizedStandardContains(trimmedQuery) || $0.preview.localizedStandardContains(trimmedQuery) }
     }
@@ -1200,7 +1226,14 @@ struct DYMessagesScreen: View {
             if !trimmedQuery.isEmpty {
                 if matchedConversations.isEmpty && matchedFriends.isEmpty { ContentUnavailableView.search(text: trimmedQuery) }
             } else if conversations.isEmpty {
-                if let error {
+                if needsLogin, onLogin != nil {
+                    ContentUnavailableView {
+                        Label("还没登录抖音", systemImage: "person.crop.circle.badge.questionmark")
+                    } description: { Text("登录后可以查看私信和通知") } actions: {
+                        Button("去登录") { showLogin = true }.buttonStyle(.borderedProminent).tint(.pink)
+                            .accessibilityIdentifier("douyin.messages.login")
+                    }
+                } else if let error {
                     ContentUnavailableView {
                         Label("消息加载失败", systemImage: "exclamationmark.bubble")
                     } description: { Text(error) } actions: {
@@ -1239,7 +1272,8 @@ struct DYMessagesScreen: View {
             .accessibilityIdentifier("douyin.conversation.row")
             .accessibilityValue(row.isPinned == true ? "已置顶" : "")
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                Button("删除", systemImage: "trash", role: .destructive) { deletingConversation = row }
+                // 不标 destructive：系统会当场把这一行收掉，可这时还没确认，取消了又弹回来
+                Button("删除", systemImage: "trash") { deletingConversation = row }.tint(.red)
                 pinButton(row).tint(.orange)
                 hideButton(row).tint(.gray)
             }
@@ -1396,9 +1430,19 @@ struct DYMessagesScreen: View {
 
     /// 聊天里点分享的视频 → 原生播放器
     private func openSharedVideo(_ id: String) {
-        Task { @MainActor in
+        // 正在打开这条就别再开一遍；换点另一条，以后点的为准
+        guard openingVideo != id else { return }
+        openVideoTask?.cancel()
+        openingVideo = id
+        openVideoTurn += 1
+        let chatID = navigation.chatID, turn = openVideoTurn
+        openVideoTask = Task { @MainActor in
+            // 按第几次点来认：失败后马上再点同一条，上一次收尾不能把这一次的转圈关掉
+            defer { if openVideoTurn == turn { openingVideo = nil } }
             do {
                 let item = try await bridge.awemeDetail(id)
+                // 等的时候已经离开这条聊天，就不再弹出来
+                guard !Task.isCancelled, navigation.chatID == chatID else { return }
                 var items = nativeChat.sharedWorkCards
                 if let i = items.firstIndex(where: { $0.id == id }) {
                     items[i] = item
@@ -1409,6 +1453,8 @@ struct DYMessagesScreen: View {
                 DYLiveModel.log("DDMSGVIDEO jump \(id) via=native kind=\(item.images.isEmpty ? "video" : "gallery\(item.images.count)") list=\(items.count)")
             } catch {
                 DYLiveModel.log("DDMSGVIDEO detail fail \(id): \(error.localizedDescription)")
+                guard !Task.isCancelled, navigation.chatID == chatID else { return }
+                openingVideo = nil
                 let tip = "视频暂时打不开，请稍后再试"
                 videoTip = tip
                 try? await Task.sleep(for: .seconds(2))
@@ -1718,7 +1764,7 @@ struct DYMessagesScreen: View {
                             photo = DYPhotoViewerTarget(urls: [URL(string: "about:blank")!], start: 0, fallbacks: [d])
                         }
                     },
-                    onProfile: chatProfile(row),
+                    onProfile: chatProfile(row), openingVideo: openingVideo,
                     onDelete: DYNativeSwitch.deleteMessage.on ? { m in Task { await deleteNativeMessage(m) } } : nil)
                     .task { await DYEmojiStore.shared.load(bridge: bridge) }
                     // 标题后面只剩背景，消息在标题下沿淡出，头像不会叠在一起
@@ -1950,7 +1996,9 @@ struct DYNoticeCenterScreen: View {
     let counts: [Int: Int]
     let onWeb: (URL) -> Void
     let onViewedGroup: (Int) -> Void
+    @Environment(\.colorScheme) private var scheme
     @State private var route: DYMsgRoute = .interactive
+    @State private var landed = false
 
     private func unread(_ r: DYMsgRoute) -> Int { r.readGroups.reduce(0) { $0 + (counts[$1] ?? 0) } }
 
@@ -1966,11 +2014,17 @@ struct DYNoticeCenterScreen: View {
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 16).padding(.bottom, 8)
                 .accessibilityIdentifier("douyin.notice.segments")
+                // 首页把标签栏定成深色，去过首页再回来，这条栏里的内容会一直留在深色：白字叠在浅底上看不清
+                .environment(\.colorScheme, scheme)
             }
             .navigationTitle("通知")
             .navigationBarTitleDisplayMode(.inline)
-            // 互动没有未读、别的有：直接停在有未读的那一段
-            .onAppear { if unread(route) == 0, let r = DYMsgRoute.allCases.first(where: { unread($0) > 0 }) { route = r } }
+            // 互动没有未读、别的有：直接停在有未读的那一段。只在刚进来时挑，切走标签再回来不改用户选的
+            .onAppear {
+                guard !landed else { return }
+                landed = true
+                if unread(route) == 0, let r = DYMsgRoute.allCases.first(where: { unread($0) > 0 }) { route = r }
+            }
     }
 }
 
@@ -1993,6 +2047,9 @@ struct DYNoticeListScreen: View {
     @State private var player: DYMessagePlay?
     @State private var opening = false
     @State private var loadGen = 0
+    /// 刷新完成的次数：刷新后条数没变，底部转圈也要能再触发一次
+    @State private var refreshes = 0
+    @State private var moreFailed = false
     @State private var loadedGroup: DYNoticeGroup?
     @State private var activationGeneration = 0
     /// 长评论展开
@@ -2009,6 +2066,7 @@ struct DYNoticeListScreen: View {
     @State private var diggList: String?
     @State private var approved: Set<String> = []
     @State private var toast: String?
+    @State private var toastTask: Task<Void, Never>?
     @FocusState private var replyFocused: Bool
     init(bridge: DouyinBridge, route: DYMsgRoute, onWeb: @escaping (URL) -> Void, onViewedGroup: @escaping (Int) -> Void,
          isActive: Bool = true) {
@@ -2208,7 +2266,11 @@ struct DYNoticeListScreen: View {
 
     private func showToast(_ s: String) {
         toast = s
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if toast == s { toast = nil } }
+        toastTask?.cancel()
+        toastTask = Task {
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            toast = nil
+        }
     }
 
     /// 互动「全部」走 700 分组，要剔掉关注和系统类；推荐没拿到分组号时同样借 700，只留推荐类
@@ -2252,7 +2314,7 @@ struct DYNoticeListScreen: View {
                     }
                     .alignmentGuide(.listRowSeparatorLeading) { _ in 54 }
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button("删除", systemImage: "trash", role: .destructive) { Task { await deleteNotice(n) } }
+                        Button("删除", systemImage: "trash") { Task { await deleteNotice(n) } }.tint(.red)
                             .accessibilityIdentifier("douyin.notice.delete")
                     }
                     .contextMenu {
@@ -2261,11 +2323,18 @@ struct DYNoticeListScreen: View {
                 }
                 if hasMore {
                     // id 跟条数走：加载完一页后转圈仍在屏幕上也会重新触发下一页
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                        .listRowSeparator(.hidden)
-                        .id(items.count)
-                        .onAppear { Task { await reload(reset: false) } }
+                    if moreFailed {
+                        Button("没加载出来，点此重试") { Task { await reload(reset: false) } }
+                            .font(.footnote)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .listRowSeparator(.hidden)
+                    } else {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                            .listRowSeparator(.hidden)
+                            .id("\(items.count)-\(refreshes)")
+                            .onAppear { Task { await reload(reset: false) } }
+                    }
                 }
             }
             .listStyle(.plain)
@@ -2475,7 +2544,13 @@ struct DYNoticeListScreen: View {
         let requestedGroup = group.requestGroup
         let cache = DYMessageCache.shared
         loading = true
-        defer { if gen == loadGen { loading = false } }
+        moreFailed = false
+        defer {
+            if gen == loadGen {
+                loading = false
+                if reset { refreshes += 1 }
+            }
+        }
         if reset {
             let cached = cache.page(requestedGroup)
             items = cached?.items ?? []
@@ -2505,6 +2580,8 @@ struct DYNoticeListScreen: View {
                 DYLiveModel.log("DDNOTICE more group=\(requestedGroup) added=\(added.count) more=\(more)")
             }
             guard gen == loadGen, !Task.isCancelled else { return }
+            // 翻了好几页都没有新的，别一直自动翻，留给用户点
+            if !reset, page.hasMore, page.items.count == items.count { moreFailed = true }
             items = page.items
             maxTime = page.maxTime
             hasMore = page.hasMore
@@ -2513,6 +2590,7 @@ struct DYNoticeListScreen: View {
         } catch {
             guard gen == loadGen, !Task.isCancelled else { return }
             if items.isEmpty { self.error = error.localizedDescription }
+            else if !reset { moreFailed = true }
             DYLiveModel.log("DDNOTICE error \(error.localizedDescription)")
         }
     }
@@ -2539,7 +2617,8 @@ struct DYNoticeListScreen: View {
             focus?.startReply = reply
             player = DYMessagePlay(item: item, focus: focus)
         } catch {
-            self.error = error.localizedDescription
+            DYLiveModel.log("DDNOTICE open fail \(id): \(error.localizedDescription)")
+            if generation == activationGeneration { showToast("视频打不开，可能已删除") }
         }
     }
 }
@@ -4282,7 +4361,6 @@ private struct DYChatWorkPlayer: View {
     @State private var playback: DYListPlayback
     @State private var resolved: Set<String>
     @State private var failed: Set<String> = []
-    @State private var toast: String?
 
     init(bridge: DouyinBridge, play: DYMessagePlay, chat: DYNativeChatModel) {
         self.bridge = bridge
@@ -4297,8 +4375,10 @@ private struct DYChatWorkPlayer: View {
             DYListPlayer(bridge: bridge, title: "聊天视频", playback: playback,
                          loadOlder: { await loadOlderCards() },
                          onAuthor: { _ in }, hardStopOnDismiss: true, presentsAuthor: true)
-            if let toast {
-                Text(toast).font(.footnote.weight(.medium)).foregroundStyle(.white)
+            // 解析不出来的那条是一片黑，提示一直留着，不是闪两秒就没
+            if let id = playback.currentID, failed.contains(id) {
+                Label("视频不可用", systemImage: "video.slash")
+                    .font(.footnote.weight(.medium)).foregroundStyle(.white)
                     .padding(.horizontal, 16).padding(.vertical, 8)
                     .background(Capsule().fill(.black.opacity(0.62)))
                     .padding(.bottom, DYSideColumn.noticeBottom)
@@ -4308,7 +4388,11 @@ private struct DYChatWorkPlayer: View {
             }
         }
         .onChange(of: playback.currentID) { _, new in
-            if let new { resolveAround(new) }
+            if let new {
+                // 预先解析时没成的，真划到了再试一次（可能只是当时网断了一下）
+                if failed.contains(new) { failed.remove(new) }
+                resolveAround(new)
+            }
         }
         .onAppear { if let id = playback.currentID { resolveAround(id) } }
     }
@@ -4330,7 +4414,6 @@ private struct DYChatWorkPlayer: View {
             } catch {
                 resolved.remove(id)
                 failed.insert(id)
-                if playback.currentID == id { showToast("视频不可用") }
                 DYLiveModel.log("DDMSGVIDEO resolve fail \(id): \(error.localizedDescription)")
             }
         }
@@ -4340,14 +4423,6 @@ private struct DYChatWorkPlayer: View {
         let known = Set(playback.items.map(\.id))
         await chat.loadOlder()
         return chat.sharedWorkCards.filter { !known.contains($0.id) }
-    }
-
-    @MainActor private func showToast(_ text: String) {
-        toast = text
-        Task {
-            try? await Task.sleep(for: .seconds(2))
-            if toast == text { toast = nil }
-        }
     }
 }
 

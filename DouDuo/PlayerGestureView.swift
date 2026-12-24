@@ -51,6 +51,7 @@ struct PlayerGestureView: UIViewRepresentable {
         let single = UITapGestureRecognizer(target: c, action: #selector(Coordinator.handleSingle(_:)))
         single.numberOfTapsRequired = 1
         single.delegate = c
+        c.single = single
 
         let double = UITapGestureRecognizer(target: c, action: #selector(Coordinator.handleDouble(_:)))
         double.numberOfTapsRequired = 2
@@ -101,6 +102,9 @@ struct PlayerGestureView: UIViewRepresentable {
         weak var edge: UIScreenEdgePanGestureRecognizer?
         weak var long: UILongPressGestureRecognizer?
         weak var pinch: UIPinchGestureRecognizer?
+        weak var single: UITapGestureRecognizer?
+        /// 按下时页面还在滑：不当成点视频，免得刚划到的这条被暂停
+        private var tappedWhilePaging = false
         /// 视频上按着的手指，只用来认出第二根
         private let fingers = NSHashTable<UITouch>.weakObjects()
         private var pressStartY: CGFloat = 0
@@ -122,7 +126,7 @@ struct PlayerGestureView: UIViewRepresentable {
 
         @objc func handleSingle(_ g: UITapGestureRecognizer) {
             // UIKit may deliver a tap when a recognized hold ends.
-            if longActive || Date().timeIntervalSince(lastLongEnd) < 0.8 { return }
+            if longActive || tappedWhilePaging || Date().timeIntervalSince(lastLongEnd) < 0.8 { return }
             parent.onSingleTap()
         }
 
@@ -301,6 +305,7 @@ struct PlayerGestureView: UIViewRepresentable {
 
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             if g === pan, let v = view { touchDownX = touch.location(in: v).x }
+            if g === single { tappedWhilePaging = DYRailSlide.shared.isPaging }
             if g === pinch {
                 if fingers.allObjects.contains(where: { $0 !== touch && $0.phase != .ended && $0.phase != .cancelled }) {
                     // 等这根手指也派发给别的识别器之后再取消，两根一起丢掉

@@ -92,7 +92,8 @@ enum DYLiveAdaptiveLayoutEngine {
         }
     }
 
-    /// 展开状态下手动分屏（没有折痕）。横屏画面 + 竖向屏幕：上画面下交互；其余左画面右交互。
+    /// 展开状态下手动分屏（没有折痕）。竖向屏幕：上画面下交互；横向屏幕：左画面右交互。
+    /// 竖向屏幕不左右分：内屏竖拿只有 669 宽，右边剩两百多，输入框和那排按钮放不下，× 会被挤出屏幕。
     /// 画面窗格按画面比例取大小并夹在 35%–65% 之间，交互区至少留 35%。
     static func manualSplit(bounds: CGRect, videoSize: CGSize?) -> DYLiveAdaptiveDecision {
         let bounds = bounds.standardized
@@ -102,8 +103,8 @@ enum DYLiveAdaptiveLayoutEngine {
             guard let v = videoSize, v.width.isFinite, v.height.isFinite, v.width > 1, v.height > 1 else { return 0 }
             return v.width / v.height
         }()
-        if orientation(videoSize: videoSize) == .landscape, bounds.height >= bounds.width {
-            let wanted = bounds.width / aspect + 56
+        if bounds.height >= bounds.width {
+            let wanted = aspect > 0 ? bounds.width / aspect + 56 : bounds.height * 0.5
             let h = min(max(wanted, bounds.height * 0.35), bounds.height * 0.65)
             return DYLiveAdaptiveDecision(
                 layout: .layoutA,

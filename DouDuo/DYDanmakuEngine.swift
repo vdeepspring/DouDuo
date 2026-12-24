@@ -55,6 +55,9 @@ private struct DYFlying {
 
 final class DYDanmakuEngineView: UIView {
     private let clip = CALayer()
+    /// 挨着按钮列的那一侧渐隐；两侧都不用时不挂遮罩
+    private let edgeFade = CAGradientLayer()
+    private static let fadeWidth: CGFloat = 28
     private var queue: [DYDanmaku] = []        // 已拉到的全部弹幕（按 offset 排序）；跳回前面时从这里重排
     private var queued = Set<String>()        // 已收进 queue 的 id，防重复
     private var cursor = 0                    // queue 中下一条要看的位置
@@ -97,7 +100,7 @@ final class DYDanmakuEngineView: UIView {
 
     func update(items: [DYDanmaku], clock c: DYDanmakuClock, regionTop: CGFloat, regionHeight: CGFloat,
                 lanes l: Int, density: DYDanmakuPolicy.Density, deduplicate dd: Bool,
-                fontSize fs: CGFloat, opacity op: CGFloat) {
+                fontSize fs: CGFloat, opacity op: CGFloat, fadesLeading: Bool = false, fadesTrailing: Bool = false) {
         let jumped = c.epoch != clock.epoch
         clock = c
         lanes = l
@@ -112,6 +115,15 @@ final class DYDanmakuEngineView: UIView {
         maxPerSecond = density.maxPerSecond * 3   // 抖音密度：每秒能出的条数比原来宽
         CATransaction.begin(); CATransaction.setDisableActions(true)
         clip.frame = CGRect(x: 0, y: regionTop, width: bounds.width, height: regionHeight)
+        if fadesLeading || fadesTrailing, bounds.width > Self.fadeWidth * 2 {
+            let edge = NSNumber(value: Self.fadeWidth / bounds.width), far = NSNumber(value: 1 - Self.fadeWidth / bounds.width)
+            let solid = UIColor.black.cgColor, gone = UIColor.clear.cgColor
+            edgeFade.startPoint = CGPoint(x: 0, y: 0.5); edgeFade.endPoint = CGPoint(x: 1, y: 0.5)
+            edgeFade.colors = [fadesLeading ? gone : solid, solid, solid, fadesTrailing ? gone : solid]
+            edgeFade.locations = [0, edge, far, 1]
+            edgeFade.frame = clip.bounds
+            if clip.mask == nil { clip.mask = edgeFade }
+        } else if clip.mask != nil { clip.mask = nil }
         CATransaction.commit()
         if DDPerfExperiment.off("DANMAKU") {
             // 只停显示链路不够：update 仍会 render，屏上的字还会换。对照开关要清掉已画的层。
@@ -394,12 +406,14 @@ struct DYDanmakuLiveSurface: UIViewRepresentable {
     let deduplicate: Bool
     var fontSize: CGFloat = CGFloat(DYDanmakuStyle.defaultFontSize)
     var opacity: CGFloat = CGFloat(DYDanmakuStyle.defaultOpacity)
+    var fadesLeading = false
+    var fadesTrailing = false
 
     func makeUIView(context: Context) -> DYDanmakuEngineView { DYDanmakuEngineView() }
     func updateUIView(_ v: DYDanmakuEngineView, context: Context) {
         v.update(items: items, clock: clock, regionTop: regionTop, regionHeight: regionHeight,
                  lanes: lanes, density: density, deduplicate: deduplicate,
-                 fontSize: fontSize, opacity: opacity)
+                 fontSize: fontSize, opacity: opacity, fadesLeading: fadesLeading, fadesTrailing: fadesTrailing)
     }
     static func dismantleUIView(_ v: DYDanmakuEngineView, coordinator: ()) { v.stop() }
 }

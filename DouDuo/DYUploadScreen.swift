@@ -14,6 +14,15 @@ struct DYUploadScreen: View {
             ZStack {
                 DYUploadWebHost(page: page)
                     .ignoresSafeArea(edges: .bottom)
+                if page.failed {
+                    ContentUnavailableView {
+                        Label("页面没加载出来", systemImage: "wifi.exclamationmark")
+                    } description: { Text("检查一下网络再试") } actions: {
+                        Button("重试") { page.reload() }.buttonStyle(.borderedProminent)
+                            .accessibilityIdentifier("douyin.upload.retry")
+                    }
+                    .background(Color.ddBackground)
+                }
                 if page.loading {
                     ProgressView().controlSize(.large)
                 }
@@ -32,7 +41,7 @@ struct DYUploadScreen: View {
                         Button("发布图文", systemImage: "photo.on.rectangle") { page.open(.image) }
                         Button("作品管理", systemImage: "list.bullet.rectangle") { page.open(.manage) }
                         Divider()
-                        Button("重新加载", systemImage: "arrow.clockwise") { page.web.reload() }
+                        Button("重新加载", systemImage: "arrow.clockwise") { page.reload() }
                     } label: {
                         Label("更多", systemImage: "ellipsis.circle")
                     }
@@ -59,6 +68,8 @@ final class DYUploadPage: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     }
 
     @Published var loading = true
+    @Published private(set) var failed = false
+    private var target = Target.video
     let web: WKWebView
 
     /// 创作者中心是桌面布局（最窄约 1000px）：布局宽取 max(屏宽, 1040) 等比缩进屏幕，允许双指放大看细节
@@ -78,6 +89,8 @@ final class DYUploadPage: NSObject, ObservableObject, WKNavigationDelegate, WKUI
       document.addEventListener('DOMContentLoaded', fit);
       new MutationObserver(fit).observe(document.documentElement, { childList: true, subtree: false });
       window.addEventListener('orientationchange', () => setTimeout(fit, 200));
+      // 开合手机只改宽度，不一定算转屏；内容没变时 fit 什么都不做，不会来回触发
+      window.addEventListener('resize', () => setTimeout(fit, 200));
     })();
     """#
 
@@ -101,8 +114,14 @@ final class DYUploadPage: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     }
 
     func open(_ t: Target) {
+        target = t
         loading = true
         web.load(URLRequest(url: t.url))
+    }
+
+    /// 第一次就没连上时网页里还没有页面，reload 没东西可重载，得重新打开目标地址
+    func reload() {
+        if failed || web.url == nil { open(target) } else { web.reload() }
     }
 
     // MARK: 导航
@@ -122,7 +141,7 @@ final class DYUploadPage: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         decisionHandler(.allow)
     }
 
-    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { loading = true }
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { loading = true; failed = false }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         loading = false
         // 只记路径，不记查询参数（里面可能有登录票据）
@@ -131,7 +150,10 @@ final class DYUploadPage: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { loading = false }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         loading = false
-        DYLiveModel.log("DDUPLOAD fail \((error as NSError).code)")
+        let code = (error as NSError).code
+        // 被新的跳转顶掉、或跳 App 的地址被拦下，都不算没加载出来
+        if code != NSURLErrorCancelled, code != 102 { failed = true }
+        DYLiveModel.log("DDUPLOAD fail \(code)")
     }
 
     // MARK: 新窗口 / 弹框

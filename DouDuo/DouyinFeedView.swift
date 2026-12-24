@@ -2356,6 +2356,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
         }
         // 单列侧栏：频道和搜索在画面顶上，按画面宽度居中（外屏竖拿画面靠左，要扣掉侧栏那一条）
         .overlay {
+            ZStack {
             if !(tab == .live && (live.clean || live.entered)), !commentChromeHidden, !authorPaneOpen,
                !DYImmersiveState.shared.on || DYPlaybackVisibility.shared.paused && !DYImmersiveState.shared.fullPicture {
                 DYSideColumnTabs(tab: tab, onTab: { tapChannel($0, switchTab: selectTab) }, onSearch: { openSearch() })
@@ -2367,11 +2368,18 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                              hingeClosed && feedHost.height > feedHost.width ? DYSideColumn.width : 0)
                     .ignoresSafeArea(.container, edges: DYSideColumn.tabsBesideClock(width: feedHost.width) ? [.horizontal, .top] : .horizontal)
             }
+            }
+            .opacity(sidePanelHidesChrome ? 0 : 1)
+            .animation(nil, value: sidePanelHidesChrome)
         }
         .overlayPreferenceValue(DYFeedRailPreference.self) { entries in
-            if !commentChromeHidden, !authorPaneOpen {
-                conceptTopRail(entries.filter { $0.tab == tab })
+            ZStack {
+                if !commentChromeHidden, !authorPaneOpen {
+                    conceptTopRail(entries.filter { $0.tab == tab })
+                }
             }
+            .opacity(sidePanelHidesChrome ? 0 : 1)
+            .animation(nil, value: sidePanelHidesChrome)
         }
         .overlay {
             if !(tab == .live && (live.clean || live.entered)), !commentChromeHidden, !authorPaneOpen {
@@ -2419,7 +2427,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
         TabView(selection: columnTab) {
             Tab(value: DYMainTab.home) {
                 chrome
-                    .environment(\.dyUnderPushedPage, authorCovers)
+                    .environment(\.dyUnderPushedPage, homeCovered)
                     .tint(nil)
                     .environment(\.colorScheme, scheme)   // 评论等面板仍跟随系统
                     .background(Color.black.ignoresSafeArea())   // 放视频的地方，出画前保持黑底
@@ -2429,6 +2437,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             Tab(value: DYMainTab.messages) {
                 DYMessagesScreen(bridge: bridge,
                                  onUnread: { noticeUnread = $0 },
+                                 onLogin: { reloadAfterLogin() },
                                  onWeb: { u in
                     showMessages = false
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { web = DYWebTarget(url: u) }
@@ -2487,16 +2496,23 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             // 一开始返回就恢复播放。等作者页消失再恢复的话，视频会先播一下、停住、再接着播
             if covers { DDPlayback.shared.pauseAll(reason: .cover); return }
             DDPlayback.shared.releaseCover()
-            // 返回动画走完，没再出现的播放页就是真没了，补上收尾
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                if !authorCovers { DYPushedPage.shared.flush() }
-            }
+            flushHeldPages()
         }
         // 签名网页放在导航外面：推入作者页时首页会被系统移走，网页跟着走就取不到数据了
         .background(DouyinBridgeHost(bridge: bridge).frame(width: 1, height: 1).allowsHitTesting(false))
         .modifier(DYFeedLifecycle(host: self, feed: feed, live: live, handoffID: handoffID, settingsCoverID: settingsCoverID,
                                   onLaunch: { Task { myUser = try? await bridge.selfProfile() } },
                                   debugOpen: debugOpen))
+    }
+
+    /// 首页被作者页或信息 / 我的盖着，马上会回来：播放器先留着，回来接着是原来那一帧，不重建。
+    /// messagesCovering 晚一步复位，要一起算，否则切回首页那一下弹幕会被拆掉重来
+    private var homeCovered: Bool { authorCovers || showMessages || messagesCovering }
+    /// 返回动画走完，没再出现的播放页就是真没了，补上收尾
+    private func flushHeldPages() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            if !homeCovered { DYPushedPage.shared.flush() }
+        }
     }
 
     /// 调试 DOUDUO_OPEN：需要本界面私有状态的入口
@@ -2589,6 +2605,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             } else {
                 messagesCovering = false
                 DDPlayback.shared.releaseCover()   // 系统标签栏切页没有 onDismiss
+                flushHeldPages()
                 Task { await refreshNoticeUnread() }
             }
         }
@@ -2656,6 +2673,9 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     private var commentChromeHidden: Bool { commentsOpen || commentRailSettle }
     /// 评论面板滑下去要这么久，按钮列等它走完再回来
     private static let commentRailSettleDelay: Duration = .seconds(DYCommentMotion.seconds)
+    /// 宽屏的侧栏评论是当场出现的，频道栏和按钮列也当场收起。只靠上面的 if 拆掉，启动后第一次打开时
+    /// 玻璃会慢慢散，半透明地压在评论上，所以外面这层容器直接不可见
+    private var sidePanelHidesChrome: Bool { commentsOpen && feedHost.width >= DYDuoMetrics.legacyWideMin }
 
     private func settleCommentRail() {
         commentRailSettle = true
@@ -2990,6 +3010,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                         HStack {
                             Button("重试") { Task { await retryEmptyRecommendations() } }
                                 .buttonStyle(.borderedProminent)
+                                .tint(.pink)   // 首页的强调色是白的，不指定就成了白底白字
                             Button("打开网页版") { web = DYWebTarget(url: DouyinWeb.home) }
                                 .buttonStyle(.bordered)
                         }
@@ -4051,7 +4072,7 @@ struct DYCommentPanel: View {
     private var classicBody: some View {
         panelContent
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(fillsPane ? Color(uiColor: .secondarySystemBackground) : .clear)
+            .background(fillsPane ? Color.ddBackground : .clear)   // 跟下面输入栏同色，不然中间有一道色差
             .clipped()
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("douyin.comments.panel")
@@ -4238,7 +4259,7 @@ struct DYCommentPanel: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("douyin.comment.at")
-                PhotosPicker(selection: $pickedPhoto, matching: .images, photoLibrary: .shared()) {
+                PhotosPicker(selection: $pickedPhoto, matching: .images) {
                     Image(systemName: "photo").font(.body)
                         .foregroundStyle(imageDraft != nil ? theme.accent.color(for: scheme) : .themeTextSecondary)
                 }
@@ -4920,15 +4941,18 @@ struct DYCommentPanel: View {
 /// 评论里的图片与贴纸：缩略图按原比例限高显示，点开全屏横滑看原图（同图集用 TabView 分页）
 struct DYCommentMedia: View {
     let comment: DYComment
-    @State private var viewer: DYCommentViewerTarget?
+    /// 点开时建一次：id 是现生成的，每次重画都新建会被当成换了一张，先关再弹
+    @State private var viewer: DYPhotoViewerTarget?
 
     private var pics: [DYCommentImage] { comment.images ?? [] }
 
     var body: some View {
         // 评论图片也走原生看大图（照片 App 同款：缩放 / 双击 / 下滑关闭）
-        content.dyPhotoViewer(Binding(
-            get: { viewer.map { t in DYPhotoViewerTarget(urls: t.images.compactMap { URL(string: $0.full) }, start: t.start, tapToClose: true) } },
-            set: { if $0 == nil { viewer = nil } }))
+        content.dyPhotoViewer($viewer)
+    }
+
+    private func open(_ images: [DYCommentImage], start: Int) {
+        viewer = DYPhotoViewerTarget(urls: images.compactMap { URL(string: $0.full) }, start: start, tapToClose: true)
     }
 
     private var content: some View {
@@ -4940,7 +4964,7 @@ struct DYCommentMedia: View {
         if let s = comment.sticker {
             // 贴纸：表情包尺寸，不放大
             thumb(s, maxSide: 96)
-                .onTapGesture { viewer = DYCommentViewerTarget(images: [s], start: 0) }
+                .onTapGesture { open([s], start: 0) }
                 .accessibilityIdentifier("douyin.comment.sticker")
         }
         if !pics.isEmpty {
@@ -4954,7 +4978,7 @@ struct DYCommentMedia: View {
                                     .padding(4)
                             }
                         }
-                        .onTapGesture { viewer = DYCommentViewerTarget(images: pics, start: i) }
+                        .onTapGesture { open(pics, start: i) }
                 }
             }
             .accessibilityIdentifier("douyin.comment.images")
@@ -4971,12 +4995,6 @@ struct DYCommentMedia: View {
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .contentShape(Rectangle())
     }
-}
-
-struct DYCommentViewerTarget: Identifiable {
-    let id = UUID()
-    let images: [DYCommentImage]
-    let start: Int
 }
 
 private struct DYTopChromeFrameKey: PreferenceKey {

@@ -9,16 +9,19 @@ final class DYEmojiStore: ObservableObject {
     @Published private(set) var images: [String: UIImage] = [:]
     /// 官方表情顺序（表情面板按这个排）
     @Published private(set) var names: [String] = []
+    /// 上一次没拉全：面板据此显示「重试」，不一直转圈
+    @Published private(set) var failed = false
     private var started = false
 
     func load(bridge: DouyinBridge) async {
         guard !started else { return }
         started = true
+        failed = false
         let list = await bridge.emojiList()
-        guard !list.isEmpty else { started = false; return }
+        guard !list.isEmpty else { started = false; failed = true; return }
         await withTaskGroup(of: (String, UIImage?).self) { group in
             for e in list {
-                guard let s = e.url, let u = URL(string: s) else { continue }
+                guard images[e.displayName] == nil, let s = e.url, let u = URL(string: s) else { continue }
                 group.addTask {
                     guard let (d, _) = try? await URLSession.shared.data(from: u),
                           let img = UIImage(data: d) else { return (e.displayName, nil) }
@@ -31,6 +34,8 @@ final class DYEmojiStore: ObservableObject {
             }
         }
         names = list.map(\.displayName).filter { images[$0] != nil }
+        // 一张都没下下来（多半是断网）：放开，下次打开面板或点「重试」再拉
+        if names.isEmpty { started = false; failed = true }
     }
 
     /// 等比缩放到指定边长（pt），供 Text 内联使用

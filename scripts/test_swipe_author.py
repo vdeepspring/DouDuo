@@ -51,7 +51,8 @@ check("authorTarget" not in feed and "onAuthor: { openAuthorPage(item.author) }"
       "点头像直接进整页作者主页，没有半屏卡片")
 player = (R / "ShortVideoPlayer.swift").read_text()
 check("guard underPushedPage else { leavePage(); return }" in player and "DYPushedPage.shared.cancel(playbackID)" in player
-      and ".environment(\\.dyUnderPushedPage, authorCovers)" in host and "DYPushedPage.shared.flush()" in host,
+      and ".environment(\\.dyUnderPushedPage, homeCovered)" in host and "DYPushedPage.shared.flush()" in host
+      and "private var homeCovered: Bool { authorCovers || showMessages || messagesCovering }" in host,
       "进作者页不拆首页播放器，返回从停下的地方接着播；没再出现的页补收尾")
 others = extras + (R / "DouyinMessages.swift").read_text() + (R / "DouyinLiveRoom.swift").read_text()
 check(not any(f".sheet(item: ${n}" in others for n in ("authorSheet", "chatAuthor", "author)", "liveAuthor")),

@@ -10,16 +10,20 @@ final class DYSideColumn {
     static let hintKey = "douyin_concept_side_column_hint_v1"
     static let hint = "长按视频中间打开更多，左滑看作者"
 
-    /// 合上用外屏（由根视图 DYHingeStateRoot 写入）
-    var closed = false
+    /// 合上用外屏（由根视图 DYHingeStateRoot 写入）。系统启动后约一秒才报开合，
+    /// 这之前先按上次的来，不然频道栏先按内屏摆、再跳到外屏的位置
+    var closed = DYDuoMetrics.isDuoHardware && UserDefaults.standard.bool(forKey: DYSideColumn.lastClosedKey)
+    nonisolated static let lastClosedKey = "douyin_duo_last_closed_v1"
     /// 系统竖栏（摄像头 / 时间那一侧）在左边：外屏横放时可能出现，由根视图写入
     var systemEdgeLeft = false
     /// 系统把标签栏横放在底部（内屏竖着拿），由根视图写入
     var barAtBottom = false
     /// 窗口窄（直板 iPhone、分屏的窄窗），由根视图写入：标签栏几乎占满底边，右下角没地方再放按钮列
     var narrow = false
+    /// 窗口是横的（内屏横着拿），由根视图写入。开侧栏评论时标签栏也会被挪到底部，光看它会当成竖着拿
+    var wide = false
     /// 内屏竖拿：竖视频默认铺满，双指捏拢看完整画面（同时收起界面），不写进「铺满」偏好
-    static var fillsByDefault: Bool { shared.barAtBottom && !shared.closed && !shared.narrow }
+    static var fillsByDefault: Bool { shared.barAtBottom && !shared.wide && !shared.closed && !shared.narrow }
     /// 系统竖栏里状态栏下面能放按钮的起点（离窗口顶）；没有竖栏时为 0。由根视图写入
     private(set) var barTop: CGFloat = 0
     func setBarTop(_ top: CGFloat) {

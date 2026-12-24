@@ -129,6 +129,7 @@ final class DYRelationModel: ObservableObject {
     func loadMore() async -> [DYRelationUser] {
         guard !loading, hasMore else { return [] }
         loading = true
+        error = nil
         defer { loading = false }
         do {
             let asked = cursor
@@ -147,7 +148,6 @@ final class DYRelationModel: ObservableObject {
             return fresh
         } catch {
             self.error = error.localizedDescription
-            hasMore = false
             return []
         }
     }
@@ -178,21 +178,7 @@ struct DYRelationsScreen: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.left").font(.headline.weight(.semibold)).foregroundStyle(Color.primary)
-                        .frame(width: 40, height: 40)
-                }
-                .accessibilityIdentifier("douyin.relations.back")
-                // 有总数时显示「已加载 / 总数」，否则显示已加载条数
-                Text(model.total > model.items.count ? "\(kind.title)（\(model.items.count)/\(model.total)）"
-                                                     : "\(kind.title)（\(model.items.count)）")
-                    .font(.headline).foregroundStyle(Color.primary).shadow(radius: 3)
-                Spacer()
-            }
-            .padding(.leading, 4).padding(.top, 8)   // 点按区 40 宽，箭头本身跟下面内容左对齐
-
+        NavigationStack {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(model.items) { u in
@@ -213,7 +199,7 @@ struct DYRelationsScreen: View {
                     if model.loading {
                         ProgressView().tint(.primary).padding(.vertical, 16)
                     } else if let e = model.error {
-                        Text(e).font(.footnote).foregroundStyle(Color.primary.opacity(0.7)).padding(.vertical, 16)
+                        DYListErrorRow(text: e) { Task { await model.loadMore() } }
                     } else if !model.hasMore, !model.items.isEmpty {
                         Text("到底了").font(.dyNote).foregroundStyle(Color.primary.opacity(0.5)).padding(.vertical, 16)
                     } else if model.items.isEmpty {
@@ -222,9 +208,20 @@ struct DYRelationsScreen: View {
                     }
                 }
             }
+            // 只挂在列表上：整页都挂的话，左缘那条感应带会压住返回键的左半边
+            .dyEdgeBack { dismiss() }
+            .background(Color.ddBackground.ignoresSafeArea())
+            // 有总数时显示「已加载 / 总数」，否则显示已加载条数
+            .navigationTitle(model.total > model.items.count ? "\(kind.title)（\(model.items.count)/\(model.total)）"
+                                                             : "\(kind.title)（\(model.items.count)）")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("返回", systemImage: "chevron.backward") { dismiss() }
+                        .accessibilityIdentifier("douyin.relations.back")
+                }
+            }
         }
-        .background(Color.ddBackground.ignoresSafeArea())
-        .dyEdgeBack { dismiss() }
         .task { await model.loadMore() }
         .alert("移除这位粉丝？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("移除", role: .destructive) {
@@ -276,5 +273,6 @@ struct DYRelationsScreen: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 16).padding(.vertical, 8)
+        .contentShape(Rectangle())   // 名字右边的空白也算这一行，点得开
     }
 }

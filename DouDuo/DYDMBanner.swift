@@ -541,6 +541,8 @@ struct DYDMBannerCard: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(.white)
+        // 白字配深底：浅色外观下材质会变成近白色，字就看不见了
+        .environment(\.colorScheme, .dark)
         .accessibilityIdentifier(identifier)
         .accessibilityLabel(title)
         .accessibilityValue(message)

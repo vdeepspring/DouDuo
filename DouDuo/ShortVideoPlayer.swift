@@ -446,6 +446,12 @@ struct PlayerPage: View {
     @Environment(\.duoCleanScreen) private var cleanScreen
     @Environment(\.dyFullPicture) private var fullPicture
     @Environment(\.duoContentInsets) private var chromeInsets
+    @Environment(\.dyCommentsOpen) private var commentsOpen
+    /// 弹幕给按钮列让出的边；开着评论时按钮列已经收起，左右铺满
+    private var danmakuInsets: EdgeInsets {
+        guard commentsOpen || restrictsPlaybackToPane else { return chromeInsets }
+        return EdgeInsets(top: chromeInsets.top, leading: 0, bottom: restrictsPlaybackToPane ? 0 : chromeInsets.bottom, trailing: 0)
+    }
     @Environment(\.ddCoverLevel) private var coverLevel
     let id: String
     let url: URL
@@ -616,14 +622,21 @@ struct PlayerPage: View {
 
     /// 关评论时位置立刻没了，画面还要从那里放大回来：留着上一次的
     @State private var lastCommentFrame: CGRect?
+    @Environment(\.dyPaneWidths) private var paneWidths
+    /// 关侧栏评论时那个宽度已经没了，缩回来还要用
+    @State private var lastPaneWidth: CGFloat?
+
+    private func paneScale(_ size: CGSize, progress: CGFloat) -> CGFloat {
+        guard let paneWidths, let pane = restrictsPlaybackToPane ? paneWidths.video : lastPaneWidth else { return 1 }
+        return DYVideoFit.paneScale(height: size.height, rest: paneWidths.rest, pane: pane, videoAspect: videoAspect,
+                                    fillWidth: fillWidth, progress: progress)
+    }
 
     /// 评论打开且要把画面缩到评论上方
     private var showsVideoAboveComments: Bool { isActive && commentVideoFrame != nil }
 
-    /// 画面没被放大、没给评论让位、不是看完整画面时才画环境光
-    private var showsAmbient: Bool {
-        videoAspect > 0 && videoScale == 1 && !restrictsPlaybackToPane && !fullPicture
-    }
+    /// 画面没被放大、不是看完整画面时才画环境光。开侧栏评论时照画：画面只是换了位置
+    private var showsAmbient: Bool { videoAspect > 0 && videoScale == 1 && !fullPicture }
     /// 用户自己暂停了才显示进度条；缓冲、切后台不算。看完整画面时一直显示
     private var showsProgress: Bool { isActive && (seeking || fullPicture || userPaused && !cleanScreen) }
     private var fillsVideoPlane: Bool { fillWidth && !showsVideoAboveComments }
@@ -705,11 +718,8 @@ struct PlayerPage: View {
                         : (scale: CGFloat(1), offset: CGSize.zero)
                     ZStack {
                         videoPlane(fills: fillsVideoPlane)
-                            .modifier(DDOptionalMask(on: DDOptionalMask<Rectangle>.needed(zoom: videoScale, moved: showsVideoAboveComments || restrictsPlaybackToPane)) {
-                                Rectangle()
-                                    .frame(width: fitted.width, height: fitted.height)
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            })
+                            .clipShape(DDVideoClip(on: DDVideoClip.needed(zoom: videoScale, moved: showsVideoAboveComments || restrictsPlaybackToPane),
+                                                   videoAspect: videoAspect, fills: fillsVideoPlane))
                             .scaleEffect(showsVideoAboveComments ? 1 : videoScale)
                             .modifier(DYClosedPortraitAlignment(viewport: geometry.size,
                                                                videoAspect: videoAspect, fills: fillsVideoPlane,
@@ -726,10 +736,14 @@ struct PlayerPage: View {
                 }
             } else {
                 // 同一个画面层只改填充、缩放和位移，不重建，打开评论时不闪黑、不断播
+                DYCommentLift(progress: restrictsPlaybackToPane ? 1 : 0) { pane in
                 DYCommentLift(progress: showsVideoAboveComments ? 1 : 0) { progress in
                 GeometryReader { outer in
                     let lifted = progress > 0
-                    let fills = fillWidth && !lifted
+                    // 侧栏评论开合途中按完整画面画、自己缩放，到位再换成铺满（见 DYVideoFit.paneScale）
+                    let sliding = pane > 0 && pane < 1 && !lifted
+                    let fills = fillWidth && !lifted && !sliding
+                    let slide = sliding ? paneScale(outer.size, progress: pane) : 1
                     let lift = lifted
                         ? DYVideoFit.commentLift(viewport: outer.frame(in: .global),
                                                  fitted: DYVideoFit.contentSize(container: outer.size, videoAspect: videoAspect, fillWidth: false),
@@ -737,31 +751,32 @@ struct PlayerPage: View {
                                                  target: commentVideoFrame ?? lastCommentFrame, progress: progress)
                         : (scale: CGFloat(1), offset: CGSize.zero)
                     videoPlane(fills: fills)
-                    .modifier(DDOptionalMask(on: DDOptionalMask<Rectangle>.needed(zoom: videoScale, moved: restrictsPlaybackToPane)) {
-                    GeometryReader { geometry in
-                        let fitted = DYVideoFit.contentSize(container: geometry.size, videoAspect: videoAspect, fillWidth: fills)
-                        Rectangle()
-                            .frame(width: fitted.width, height: fitted.height)
-                            .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
-                    }
-                    })
+                    .clipShape(DDVideoClip(on: DDVideoClip.needed(zoom: videoScale, moved: restrictsPlaybackToPane),
+                                           videoAspect: videoAspect, fills: fills))
                     .scaleEffect(lifted ? 1 : videoScale)
                     .allowsHitTesting(false)
                         // 仅系统铰链 closed 时左贴边；展开、半折、分屏均保持原来的居中。
                         .modifier(DYClosedPortraitAlignment(viewport: outer.size,
-                                                           videoAspect: videoAspect, fills: fills,
+                                                           videoAspect: videoAspect, fills: fillWidth && !lifted,
                                                            raisesFit: !lifted))
-                    .scaleEffect(lift.scale)
+                    .scaleEffect(lift.scale * slide)
                     .offset(x: lift.offset.width, y: lift.offset.height)
                 }
                 }
                 .animation(commentReduceMotion ? nil : DYCommentMotion.animation, value: showsVideoAboveComments)
+                }
+                .animation(DYMotion.panel, value: restrictsPlaybackToPane)
                 .onChange(of: commentVideoFrame) { _, frame in if let frame { lastCommentFrame = frame } }
+                .onChange(of: restrictsPlaybackToPane ? paneWidths?.video : nil, initial: true) { _, width in
+                    if let width { lastPaneWidth = width }
+                }
             }
             if showsAmbient {
+                DYCommentLift(progress: restrictsPlaybackToPane ? 1 : 0) { pane in
                 DYCommentLift(progress: showsVideoAboveComments ? 1 : 0) { progress in
-                    // 画面在动的时候环境光对不上位置：垫到画面下面淡出，到位后再按新位置盖上来
-                    let settled = progress == 0 || progress == 1
+                    // 画面在动的时候（移到评论上方、侧栏开关）环境光对不上位置：垫到画面下面淡出，到位后再按新位置盖上来
+                    // 侧栏跟目标值比：刚开始那一帧进度还是旧值，但环境光已经按新位置排好了
+                    let settled = (progress == 0 || progress == 1) && pane == (restrictsPlaybackToPane ? 1 : 0)
                     let lifted = progress == 1 || progress > 0 && !showsVideoAboveComments
                     DYAmbientStage(engine: ambient, item: vlc == nil ? player?.currentItem : nil, cover: posterURL,
                                    videoAspect: videoAspect, fills: fillWidth, running: isActive && isPlaying && settled,
@@ -771,14 +786,18 @@ struct PlayerPage: View {
                         .zIndex(settled ? 0 : -1)
                 }
                 .animation(commentReduceMotion ? nil : DYCommentMotion.animation, value: showsVideoAboveComments)
+                }
+                .animation(DYMotion.panel, value: restrictsPlaybackToPane)
             }
             // 弹幕只跟随弹幕开关（danmaku 数组在开关关闭时本来就是空），不跟清屏 / 沉浸走：
             // 沉浸只藏菜单和按钮，弹幕照常显示；弹幕层不吃点击（allowsHitTesting(false)），放开不会挡手势和按钮。
-            if isActive && !touchpadEngaged && (!danmaku.isEmpty || dmStress) {
-                DYDanmakuLayer(items: danmaku, clock: dmClock, topInset: topInset)
+            // 被作者页 / 信息 / 我的盖着时也留着：暂停时切走再回来，屏上的弹幕还在原处
+            if (isActive || underPushedPage) && !touchpadEngaged && (!danmaku.isEmpty || dmStress) {
+                DYDanmakuLayer(items: danmaku, clock: dmClock, topInset: topInset,
+                               fadesLeading: danmakuInsets.leading > 0, fadesTrailing: danmakuInsets.trailing > 0)
                     // 单列侧栏：弹幕只在画面这一侧滚，不进时间 / 按钮那一列
                     .modifier(DDClipIf(on: true))
-                    .padding(chromeInsets)
+                    .padding(danmakuInsets)
             }
             // 手势层铺满整页（含视频上下黑边）：横滑快进 / 单击 / 双击 / 长按，竖滑漏给分页
             if player != nil || vlc != nil { gestures }
@@ -1000,6 +1019,7 @@ struct PlayerPage: View {
         }
         // 出声权（分页器统一交接，见 DDAudioFloor）：撤权立刻断声；回弹 / 提交后再按当前状态还声
         .onReceive(NotificationCenter.default.publisher(for: DYPagingDelegate.prestart)) { prestart($0) }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name.dyReplayVideo)) { replayIfFinished($0) }
         .onReceive(NotificationCenter.default.publisher(for: DDAudioFloor.changed)) { note in
             applyAudioFloor(phase: note.userInfo?["phase"] as? String, to: note.userInfo?["to"] as? String)
         }
@@ -2482,19 +2502,32 @@ struct PlayerPage: View {
                     onEnded()
                 } else {
                     // 抖音同款：单条循环
-                    p.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { _ in
-                        DispatchQueue.main.async {
-                            guard canControlPlayback, isPlaying, player === p else { return }
-                            if seamAudio.isEngaged {
-                                seamAudio.loopToZero(rate: playRate, muted: outMuted)
-                            } else if isPlaying {
-                                p.rate = playRate
-                            }
-                        }
-                    }
+                    loopToStart(p)
                 }
             }
         }
+    }
+
+    private func loopToStart(_ p: AVPlayer) {
+        p.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { _ in
+            DispatchQueue.main.async {
+                guard canControlPlayback, isPlaying, player === p else { return }
+                if seamAudio.isEngaged {
+                    seamAudio.loopToZero(rate: playRate, muted: outMuted)
+                } else if isPlaying {
+                    p.rate = playRate
+                }
+            }
+        }
+    }
+
+    /// 自动连播但后面没有下一条：还停在片尾才从头放，等下一页时用户自己拖回去了就不打断
+    private func replayIfFinished(_ note: Notification) {
+        guard note.object as? String == id, canControlPlayback, isPlaying, !pictureInPicture.windowOpen else { return }
+        if let v = vlc { v.seekTo(0); v.resume(); return }
+        guard let p = player, let total = p.currentItem?.duration.seconds, total.isFinite,
+              p.currentTime().seconds >= total - 0.5 else { return }
+        loopToStart(p)
     }
 
     private func teardownPlayerOnly() {
@@ -3006,13 +3039,18 @@ struct DDClockReader<Content: View>: View {
     var body: some View { content(clock.current) }
 }
 
-/// 视频层的裁剪遮罩只在放大画面时才需要：平时画面层自己已按比例铺好，多套一层遮罩会让每帧走离屏合成，
-/// 系统没法把视频直接交给屏幕显示（多耗 GPU / 屏幕）。DOUDUO_PERF_TRY=MASK 可强制恢复旧做法做对照
-struct DDOptionalMask<M: View>: ViewModifier {
+/// 视频画面的裁剪框：只在缩放画面、开侧栏评论时收到画面大小，平时放到页面外，等于不裁。
+/// 一直挂着、只换大小：以前按需套遮罩，开关那一下视图类型变了，画面层被拆掉重建，
+/// 开侧栏评论时旧画面按原尺寸淡出、新画面再跳出来。
+/// 用矩形裁剪不用遮罩：遮罩会让每帧走离屏合成（多耗 GPU / 屏幕）。DOUDUO_PERF_TRY=MASK 可强制一直收紧做对照
+struct DDVideoClip: Shape {
     static func needed(zoom: CGFloat, moved: Bool) -> Bool { moved || abs(zoom - 1) > 0.001 || DDPerfExperiment.on("MASK") }
     let on: Bool
-    @ViewBuilder let mask: () -> M
-    func body(content: Content) -> some View {
-        if on { content.mask { mask() } } else { content }
+    let videoAspect: Double
+    let fills: Bool
+    func path(in rect: CGRect) -> Path {
+        guard on else { return Path(rect.insetBy(dx: -200, dy: -200)) }
+        let fitted = DYVideoFit.contentSize(container: rect.size, videoAspect: videoAspect, fillWidth: fills)
+        return Path(rect.insetBy(dx: (rect.width - fitted.width) / 2, dy: (rect.height - fitted.height) / 2))
     }
 }

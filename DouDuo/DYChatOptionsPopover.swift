@@ -88,7 +88,8 @@ struct DYChatOptionsPopover: View {
                 DYLiveModel.log("DDCHATOPT native pin=\(c.pinned) mute=\(c.muted)")
                 if let rest = try? await DYChatWebBridge.options(web, id: conversationID) {
                     let skip = ["置顶", "免打扰"]
-                    options = native + rest.filter { o in !skip.contains { o.title.contains($0) } }
+                    // 等网页这会儿可能已经拨过开关，置顶 / 免打扰以界面上现在的为准
+                    options = options.filter { $0.id.hasPrefix("native:") } + rest.filter { o in !skip.contains { o.title.contains($0) } }
                 }
                 return
             } catch {
@@ -106,15 +107,15 @@ struct DYChatOptionsPopover: View {
     private func perform(_ option: DYChatOption) async {
         guard working == nil else { return }
         working = option.id
+        error = nil
         defer { working = nil }
         do {
             if option.id.hasPrefix("native:"), let id = nativeID {
                 let next = !(option.checked ?? false)
+                // 先拨过去再等结果，不然开关会弹回来又跳过去；没成再拨回
+                setChecked(option, next)
                 try await DYNativeIM.shared.setConversationSetting(id, pin: option.id == "native:pin" ? next : nil,
                                                                    mute: option.id == "native:mute" ? next : nil)
-                if let i = options.firstIndex(where: { $0.id == option.id }) {
-                    options[i] = DYChatOption(id: option.id, title: option.title, checked: next, disabled: false)
-                }
                 onChange()
                 return
             }
@@ -122,7 +123,13 @@ struct DYChatOptionsPopover: View {
             onChange()
             if option.checked == nil { dismiss() } else { await reload() }
         } catch {
+            if option.id.hasPrefix("native:") { setChecked(option, option.checked ?? false) }
             self.error = "操作未完成，请稍后重试。"
         }
+    }
+
+    private func setChecked(_ option: DYChatOption, _ on: Bool) {
+        guard let i = options.firstIndex(where: { $0.id == option.id }) else { return }
+        options[i] = DYChatOption(id: option.id, title: option.title, checked: on, disabled: false)
     }
 }

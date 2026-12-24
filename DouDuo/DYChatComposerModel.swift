@@ -37,6 +37,8 @@ final class DYChatComposerModel: ObservableObject {
     private var accountScope = ""
     private var drafts: [String: (text: String, previous: String, uncertain: Bool)] = [:]
     private var deliveryUncertain = false
+    /// 各条聊天里已经还回输入框最前面的字：连着几条没发出去时按原来的先后接着排
+    private var returned: [String: String] = [:]
 
     /// 别处没发出去、要人自己来发的字（转发时捎的话）。键：账号|会话；进这条聊天时放进输入框
     static var handoff: [String: String] = [:]
@@ -48,6 +50,7 @@ final class DYChatComposerModel: ObservableObject {
         guard scope != accountScope else { return }
         disconnect()
         drafts.removeAll()
+        returned.removeAll()
         accountScope = scope
     }
 
@@ -205,6 +208,27 @@ final class DYChatComposerModel: ObservableObject {
 
     func isConnected(to id: String?) -> Bool { ready && id == conversationID }
 
+    /// 上一条结果没确认：要去聊天记录里核对，再决定要不要重发
+    var needsRecovery: Bool { deliveryUncertain }
+
+    func dismissError() {
+        guard !deliveryUncertain else { return }
+        error = nil
+    }
+
+    /// 没发出去的字还给用户：输入框空着就放回去，正在打下一条就拼在前面，已经离开这条聊天就存成它的草稿
+    private func giveBack(_ draft: String, to id: String, scope: String) {
+        guard accountScope == scope else { return }
+        let kept = conversationID == id ? nil : drafts[id]
+        let merged = DYChatTextMerge.putBack(draft, into: conversationID == id ? text : kept?.text ?? "", after: returned[id] ?? "")
+        returned[id] = merged.returned
+        if conversationID == id {
+            replaceLocalText(merged.text)
+        } else {
+            drafts[id] = (merged.text, kept?.previous ?? "", kept?.uncertain ?? false)
+        }
+    }
+
     func copyAndRecover() async {
         guard let web, !working else { return }
         let id = conversationID
@@ -228,6 +252,7 @@ final class DYChatComposerModel: ObservableObject {
         let convID = String(id.dropFirst("conversation:".count))
         let clientID = UUID().uuidString.lowercased()
         error = nil
+        returned[id] = nil
         replaceLocalText("")
         onNativeStart?(draft, clientID)
         DYLiveModel.log("DDCHAT send via=native optimistic len=\(draft.count)")
@@ -250,6 +275,7 @@ final class DYChatComposerModel: ObservableObject {
             guard let self else { return }
             DYLiveModel.log("DDCHAT send via=native \(outcome) ms=\(Int(Date().timeIntervalSince(t0) * 1000)) \(why)")
             self.onNativeResult?(convID, clientID, outcome)
+            if outcome == .failed { self.giveBack(draft, to: id, scope: scope) }
             guard self.conversationID == id, self.accountScope == scope else { return }
             switch outcome {
             case .sent:
@@ -261,7 +287,6 @@ final class DYChatComposerModel: ObservableObject {
                 self.deliveryUncertain = true
                 self.error = "发送结果未确认，请先查看聊天记录。"
             case .failed:
-                if self.text.isEmpty { self.replaceLocalText(draft) }
                 if why.hasPrefix("rejected") {
                     self.error = "抖音没有接受这条消息，可能被对方设置或平台限制拦截。"
                 } else {
@@ -282,6 +307,7 @@ final class DYChatComposerModel: ObservableObject {
         let convID = String(id.dropFirst("conversation:".count))
         let clientID = "local-" + UUID().uuidString.lowercased()
         error = nil
+        returned[id] = nil
         replaceLocalText("")
         onNativeStart?(draft, clientID)
         DYLiveModel.log("DDCHAT send via=queue len=\(draft.count) web=\(web != nil)")
@@ -310,6 +336,7 @@ final class DYChatComposerModel: ObservableObject {
             }
             DYLiveModel.log("DDCHAT send via=queue-\(via) \(outcome) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
             self.onNativeResult?(convID, clientID, outcome)
+            if outcome == .failed { self.giveBack(draft, to: id, scope: scope) }
             guard self.conversationID == id, self.accountScope == scope else { return }
             switch outcome {
             case .sent: break
@@ -317,7 +344,6 @@ final class DYChatComposerModel: ObservableObject {
                 self.deliveryUncertain = true
                 self.error = "发送结果未确认，请先查看聊天记录。"
             case .failed:
-                if self.text.isEmpty { self.replaceLocalText(draft) }
                 self.error = "没发出去，请再点一次发送。"
             }
         }
@@ -404,5 +430,39 @@ final class DYChatComposerModel: ObservableObject {
                 self.error = action == .send ? "暂时无法发送，请再次点发送。" : "操作未完成，请重试。"
             }
         }
+    }
+}
+
+/// 没发出去的字拼回输入框时的几处算法，单独放着好测
+enum DYChatTextMerge {
+    /// 还回来的字放最前面；前面已经有还回来的，就排在它后面、正在打的字前面
+    static func putBack(_ draft: String, into text: String, after returned: String) -> (text: String, returned: String) {
+        guard !text.isEmpty else { return (draft, draft) }
+        if !returned.isEmpty, text.hasPrefix(returned) {
+            let rest = text.dropFirst(returned.count)
+            if rest.isEmpty || rest.hasPrefix("\n") {
+                let head = returned + "\n" + draft
+                return (head + rest, head)
+            }
+        }
+        return (draft + "\n" + text, draft)
+    }
+
+    /// 新文字是不是在旧文字中间插了一段；尽量往前认，正在打的字算没动过
+    static func insertion(from old: String, to new: String) -> (at: Int, text: String)? {
+        let a = Array(old.utf16), b = Array(new.utf16)
+        guard b.count > a.count else { return nil }
+        var tail = 0
+        while tail < a.count, a[a.count - 1 - tail] == b[b.count - 1 - tail] { tail += 1 }
+        let head = a.count - tail
+        guard a[..<head] == b[..<head] else { return nil }
+        return (head, String(decoding: b[head..<(b.count - tail)], as: UTF16.self))
+    }
+
+    /// 换掉文字后光标该在哪：光标后面的字没变就跟着它走，不停在原来的字数上
+    static func caret(old: String, at location: Int, new: String) -> Int {
+        let a = Array(old.utf16), b = Array(new.utf16)
+        let rest = a[min(location, a.count)...]
+        return b.count >= rest.count && b.suffix(rest.count) == rest ? b.count - rest.count : min(location, b.count)
     }
 }

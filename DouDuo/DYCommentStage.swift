@@ -67,10 +67,13 @@ struct DYCommentStage<Feed: View, Author: View>: View {
         let padActive = padLayout && ((padShown && aweme != nil) || liveHere)
 
         return ZStack(alignment: .topLeading) {
+            // 宽屏关评论：面板当场撤掉，视频区还在往外展开，露出来的那一截垫封面模糊底，不闪黑
+            DYPaneBackdrop(on: layout.sideBySide && !layout.resident, url: aweme?.cover.flatMap(URL.init(string:)))
             feed()
                 .environment(\.dyTouchpadEngaged, padActive)
                 .frame(width: layout.videoSize.width, height: layout.videoSize.height, alignment: .topLeading)
                 .environment(\.dyRestrictsPlaybackToPane, layout.showsPane && layout.sideBySide)
+                .environment(\.dyPaneWidths, DYPaneWidths(rest: w, video: layout.videoSize.width))
                 // 侧栏评论时视频区要裁边：播放器的黑边填充底会铺满整屏宽，盖住右侧评论栏
                 .modifier(DDClipIf(on: layout.showsPane && layout.sideBySide))
             if layout.showsPane {
@@ -79,12 +82,14 @@ struct DYCommentStage<Feed: View, Author: View>: View {
                         author()
                             .padding(.trailing, layout.trailingInset)
                     } else if let cur = aweme {
-                        DYCommentPanel(bridge: bridge, aweme: cur,
-                                       onClose: layout.resident && !showsCaption ? nil : { showComments = false },
-                                       fillsPane: true,
-                                       trailingInset: horizontalCommentStatus ? geo.safeAreaInsets.trailing : layout.trailingInset,
-                                       horizontalStatus: horizontalCommentStatus)
-                            .id(cur.id)
+                        DYPaneContentGate(waits: !layout.resident) {
+                            DYCommentPanel(bridge: bridge, aweme: cur,
+                                           onClose: layout.resident && !showsCaption ? nil : { showComments = false },
+                                           fillsPane: true,
+                                           trailingInset: horizontalCommentStatus ? geo.safeAreaInsets.trailing : layout.trailingInset,
+                                           horizontalStatus: horizontalCommentStatus)
+                                .id(cur.id)
+                        }
                             .opacity(padActive ? 0 : 1)
                             .allowsHitTesting(!padActive)
                             .background(DYTouchSniffer { lastTouch = Date() })
@@ -223,6 +228,45 @@ extension EnvironmentValues {
     @Entry var dyCommentsOpen = false
     /// 侧栏评论打开时限制画面和环境光的安全区扩展，保持播放器视图身份。
     @Entry var dyRestrictsPlaybackToPane = false
+    /// 视频区的宽度：没有侧栏时、眼下要到的。画面按这两个数从头到尾只缩放一次
+    @Entry var dyPaneWidths: DYPaneWidths? = nil
+}
+
+struct DYPaneWidths: Equatable {
+    var rest: CGFloat
+    var video: CGFloat
+}
+
+/// 侧栏评论：先摆好底色让视频滑到位，再装评论内容。整块面板第一次装好要占住主线程约 0.15 秒，
+/// 跟滑动挤在同一刻时，视频会先被面板盖住一截、愣一下才动。
+struct DYPaneContentGate<Content: View>: View {
+    let waits: Bool
+    @ViewBuilder var content: () -> Content
+    @State private var ready = false
+
+    var body: some View {
+        ZStack {
+            Color.ddBackground
+            if ready || !waits { content().transition(.identity) }
+        }
+        .task {
+            guard !ready else { return }
+            if waits { try? await Task.sleep(for: .seconds(DYMotion.panelSeconds + 0.03)) }
+            if !Task.isCancelled { ready = true }
+        }
+    }
+}
+
+/// 宽屏（侧栏评论）时垫在视频区下面的封面模糊底；其它布局不画
+struct DYPaneBackdrop: View {
+    let on: Bool
+    let url: URL?
+
+    var body: some View {
+        if on {
+            DYCoverBackdrop(url: url).ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
 }
 
 /// 侧栏评论时把视频区裁到自己的框内（环境光底铺满整屏会盖住右侧评论栏，dd405e6 拿掉后评论纯黑）。

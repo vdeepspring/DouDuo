@@ -47,6 +47,29 @@ struct DYVideoFitTests {
         #expect(abs(end.offset.height - placed.offset.height) < 0.001)
     }
 
+    /// 侧栏评论：起点、终点都和静止时一样大，中间连续变化，没有哪一帧突然变大
+    @Test(arguments: [9.0 / 16, 3.0 / 4, 1.0, 16.0 / 9], [true, false])
+    func paneScaleMovesOnceBetweenRestingSizes(_ aspect: Double, fills: Bool) {
+        let rest: CGFloat = 951, pane: CGFloat = 571, height: CGFloat = 669
+        func still(_ width: CGFloat) -> CGFloat {
+            let screen = width / height
+            let fitted = min(height, width / aspect)
+            guard fills, (aspect < 1) == (screen < 1) else { return fitted }
+            return max(height, width / aspect)
+        }
+        var heights: [CGFloat] = []
+        for step in 0...20 {
+            let progress = CGFloat(step) / 20, width = rest + (pane - rest) * progress
+            let scale = DYVideoFit.paneScale(height: height, rest: rest, pane: pane,
+                                             videoAspect: aspect, fillWidth: fills, progress: progress)
+            heights.append(min(height, width / aspect) * scale)
+        }
+        #expect(abs(heights[0] - still(rest)) < 0.01)
+        #expect(abs(heights[20] - still(pane)) < 0.01)
+        let whole = abs(still(pane) - still(rest))
+        for (a, b) in zip(heights, heights.dropFirst()) { #expect(abs(b - a) <= whole / 20 + 0.01) }
+    }
+
     @Test(arguments: [
         PinchCase(magnitude: 0.80, committed: false),
         PinchCase(magnitude: 0.93, committed: false),

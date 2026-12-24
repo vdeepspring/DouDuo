@@ -98,6 +98,31 @@ enum DYChatSendOutcome { case sent, failed, unconfirmed }
         model.setAccountScope("other account")
         await model.refresh(web: other, id: "offline")
         precondition(model.text.isEmpty && model.error == nil, "Drafts must not cross accounts")
+        // 连发两条都没发出去：按原来的先后还回来，正在打的下一条留在最后
+        let chat = DYChatComposerModel()
+        chat.webWaitLimit = .zero
+        var tried: [String] = []
+        chat.detachedSend = { _, text in tried.append(text); return .failed }
+        chat.attachNative(id: "conversation:1")
+        for text in ["甲", "乙"] {
+            chat.edit(text: text, selection: NSRange(location: 1, length: 0))
+            await chat.perform(.send)
+        }
+        chat.edit(text: "好", selection: NSRange(location: 1, length: 0))
+        for _ in 0..<100 where tried.count < 2 || chat.text == "好" || !chat.text.contains("乙") { try? await Task.sleep(for: .milliseconds(10)) }
+        precondition(tried == ["甲", "乙"] && chat.text == "甲\\n乙\\n好", chat.text)
+
+        precondition(DYChatTextMerge.putBack("甲", into: "", after: "旧") == ("甲", "甲"))
+        precondition(DYChatTextMerge.putBack("乙", into: "甲改过", after: "甲") == ("乙\\n甲改过", "乙"), "改过的就不算还回来的")
+        // 选拼音时还回来一条：打完以后两边都在
+        precondition(DYChatTextMerge.insertion(from: "hao", to: "hello\\nhao")! == (0, "hello\\n"))
+        precondition(DYChatTextMerge.insertion(from: "甲\\nhao", to: "甲\\n乙\\nhao")! == (1, "\\n乙"))
+        precondition(DYChatTextMerge.insertion(from: "hao", to: "别的") == nil)
+        // 光标跟着正在打的字走
+        precondition(DYChatTextMerge.caret(old: "好", at: 1, new: "上一条\\n好") == 5)
+        precondition(DYChatTextMerge.caret(old: "好的", at: 1, new: "上一条\\n好的") == 5)
+        precondition(DYChatTextMerge.caret(old: "ab[笑]cd", at: 5, new: "abcd") == 2)
+        precondition(DYChatTextMerge.caret(old: "一二三", at: 2, new: "") == 0)
         print("PASS: local typing, draft restore, sync-before-dispatch, retry, uncertain delivery, account isolation; fake sends only")
 
     }

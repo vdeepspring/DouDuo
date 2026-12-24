@@ -195,10 +195,18 @@ struct DYNativeForwardPanel: View {
         }
     }
 
+    /// 从「更多」里选了排不进前 10 的人：挨着「更多」补上他，能看到打勾，也能再点一次取消
+    private var shownContacts: [DYForwardContact] {
+        let recent = Array(contacts.prefix(10))
+        guard let selectedID, !recent.contains(where: { $0.id == selectedID }),
+              let picked = contacts.first(where: { $0.id == selectedID }) else { return recent }
+        return recent + [picked]
+    }
+
     private var contactRow: some View {
         row {
             // 只排最近联系的 10 个，其余从末尾「更多」里搜
-            ForEach(Array(contacts.prefix(10))) { contact in
+            ForEach(shownContacts) { contact in
                 Button { onContact(contact) } label: {
                     tile(contact.name, lines: 2) {
                         CachedAsyncImage(url: contact.avatar.flatMap(URL.init(string:))) { image in

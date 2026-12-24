@@ -78,7 +78,9 @@ struct DYStreakTargetsScreen: View {
     var body: some View {
         List {
             Section {
-                if rows.isEmpty {
+                if rows.isEmpty, !keeper.choices.isEmpty {
+                    ContentUnavailableView.search(text: query)
+                } else if rows.isEmpty {
                     Button {
                         reload()
                     } label: {

@@ -8,7 +8,8 @@ struct DYChatComposer: View {
     @State private var focused = false
     @State private var emojiOpen = false
     @State private var pickedPhoto: PhotosPickerItem?
-    @State private var photoDraft: DYCommentImageDraft?
+    /// 选图时生成一次，id 不变。放进 Binding 里现建的话每次重画都是新 id，点「发送」卡片会先掉下去再弹一次
+    @State private var photoItem: DYChatPhotoConfirm.Item?
     @State private var photoLoading = false
     @State private var photoError: String?
 
@@ -17,7 +18,12 @@ struct DYChatComposer: View {
             if let error = model.error {
                 HStack(spacing: 12) {
                     Text(error)
-                    Button("复制输入并恢复") { Task { await model.copyAndRecover() } }
+                    // 只有结果没确认时才需要「恢复」；别的提示看完关掉就行
+                    if model.needsRecovery {
+                        Button("复制输入并恢复") { Task { await model.copyAndRecover() } }
+                    } else {
+                        Button("关闭提示", systemImage: "xmark") { model.dismissError() }.labelStyle(.iconOnly)
+                    }
                 }
                     .font(.footnote)
                     .padding(.horizontal, 16).padding(.vertical, 8)
@@ -25,7 +31,8 @@ struct DYChatComposer: View {
                     .accessibilityIdentifier("douyin.messages.composer.error")
             }
             if emojiOpen {
-                DYChatEmojiPanel(onInsert: model.insert, onDelete: model.deleteBackward)
+                DYChatEmojiPanel(onInsert: model.insert, onDelete: model.deleteBackward,
+                                 onRetry: { if let bridge { Task { await DYEmojiStore.shared.load(bridge: bridge) } } })
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             // 图片单独一颗圆玻璃，文字、表情、发送在胶囊里；放同一个容器，靠近时玻璃才会融合
@@ -90,14 +97,14 @@ struct DYChatComposer: View {
             guard let item else { return }
             Task { await loadPhoto(item) }
         }
-        .sheet(item: Binding(get: { photoDraft.map(DYChatPhotoConfirm.Item.init) }, set: { if $0 == nil { photoDraft = nil } })) { item in
+        .sheet(item: $photoItem) { item in
             DYChatPhotoConfirm(image: item.draft.preview, sending: model.working,
-                onCancel: { photoDraft = nil },
+                onCancel: { photoItem = nil },
                 onSend: {
                     let draft = item.draft
                     Task {
                         _ = await model.sendImage(draft)
-                        photoDraft = nil
+                        photoItem = nil
                     }
                 })
                 .presentationDetents([.height(380)])
@@ -111,7 +118,7 @@ struct DYChatComposer: View {
     }
 
     private var photoButton: some View {
-        PhotosPicker(selection: $pickedPhoto, matching: .images, photoLibrary: .shared()) {
+        PhotosPicker(selection: $pickedPhoto, matching: .images) {
             Group {
                 if photoLoading { ProgressView() }
                 else { Image(systemName: "photo").font(.title3).foregroundStyle(.primary) }
@@ -133,7 +140,7 @@ struct DYChatComposer: View {
             return
         }
         let prepared = await Task.detached(priority: .userInitiated) { DYCommentImagePrep.prepare(raw) }.value
-        if let prepared { photoDraft = prepared } else { photoError = "这张图片用不了（格式不支持或太大）" }
+        if let prepared { photoItem = .init(draft: prepared) } else { photoError = "这张图片用不了（格式不支持或太大）" }
     }
 
     private var emojiButton: some View {
@@ -172,6 +179,7 @@ private struct DYChatEmojiPanel: View {
     @ObservedObject private var store = DYEmojiStore.shared
     let onInsert: (String) -> Void
     let onDelete: () -> Void
+    let onRetry: () -> Void
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 8)
 
     var body: some View {
@@ -194,7 +202,12 @@ private struct DYChatEmojiPanel: View {
             .padding(.bottom, 36)
         }
         .frame(height: 220)
-        .overlay { if store.names.isEmpty { ProgressView() } }
+        .overlay {
+            if store.names.isEmpty {
+                if store.failed { Button("表情没加载出来，点此重试", action: onRetry).font(.footnote) }
+                else { ProgressView() }
+            }
+        }
         .overlay(alignment: .bottomTrailing) {
             Button(action: onDelete) {
                 Image(systemName: "delete.left").font(.title3)

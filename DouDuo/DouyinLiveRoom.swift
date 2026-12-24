@@ -330,7 +330,8 @@ final class DYLiveModel: ObservableObject {
             }
             guard !self.ready, self.loadedRoom != nil, time > 0,
                   self.liveCanProgress,
-                  self.vlc.mediaPlayer.hasVideoOut else { return }
+                  // 语音直播没有画面，等画面会一直转圈、反复换线路
+                  self.vlc.mediaPlayer.hasVideoOut || self.roomRef?.isAudioOnly == true else { return }
             self.ready = true
             self.retryTask?.cancel()
             Self.log("DDLIVE_READY room=\(self.loadedRoom ?? "-") elapsed=\(String(format: "%.3f", ProcessInfo.processInfo.systemUptime - self.startedAt)) videoOut=true")
@@ -1184,7 +1185,8 @@ final class DYLiveModel: ObservableObject {
     }
     func leaveRoom() {
         // 退出直播间就把方向锁收回竖屏：横屏是直播间的局部状态，不能跟到推荐页。
-        DYLiveOrientation.shared.exit()
+        // 没锁过横屏就别动：内屏横着拿时系统不让转，会莫名弹一句「把手机竖过来就能竖屏看」
+        if DYLiveOrientation.shared.landscape { DYLiveOrientation.shared.exit() }
         guard visit.followed, let saved = savedFeed else {
             entered = false; clean = false
             Self.log("DDLIVE_LEAVE room=\(currentID ?? "-") reused=true")
@@ -1326,6 +1328,9 @@ final class DYLiveModel: ObservableObject {
         guard refresh || sessionChanged || Date().timeIntervalSince(followLiveFetchedAt) > 120 else { return }
         if sessionChanged {
             followLive = []
+            followLiveKind = nil
+        } else if refresh, followLive.isEmpty {
+            // 点了重试先换回「正在查看」，不然字和按钮都不变，像没点上
             followLiveKind = nil
         }
         followLiveFetchedAt = Date()
@@ -1659,6 +1664,8 @@ struct DYLiveFeed: View {
     @State private var queuedSend: String?
     /// 表情面板（跟官网直播间输入框的「小表情」一样：点一下把 [名称] 插进输入框）
     @State private var emojiOpen = false
+    /// 横着看几秒没碰、房间页把控件收起来了：外层的「整屏 / 分屏」跟着收
+    @State private var roomChromeDimmed = false
     @State private var sendError: String?
     @State private var showCategories = false
     @State private var showFollowLive = false
@@ -1819,7 +1826,8 @@ struct DYLiveFeed: View {
                     .animation(DYMotion.panel, value: showDiscover)
                     .animation(DYMotion.panel, value: followStripExpanded)
                 }
-                if placement.role != .hidden {
+                // 清屏、横着看自动收起界面时，它也一起收起
+                if placement.role != .hidden, !model.clean, !roomChromeDimmed {
                     layoutToggle(placement, eligible: layout.stable.decision.layout)
                 }
                 #if DEBUG
@@ -1885,7 +1893,7 @@ struct DYLiveFeed: View {
         }
         .onChange(of: model.currentID) { _, id in
             if let id, scrollID != id { scrollID = id }
-            draft = ""; sendError = nil; inputFocused = false; queuedSend = nil
+            draft = ""; sendError = nil; inputFocused = false; queuedSend = nil; emojiOpen = false; roomChromeDimmed = false
             presentCurrentRoom()
             model.warmNeighbors()
             if !model.isFollowedVisit, !model.isFollowedCatalog, let id, let i = model.rooms.firstIndex(where: { $0.id == id }), i >= model.rooms.count - 3 {
@@ -1928,7 +1936,8 @@ struct DYLiveFeed: View {
         .onChange(of: model.entered) { _, entered in
             if entered { dismissPreviewOverlays() }
             else {
-                inputFocused = false; draft = ""; sendError = nil
+                // 排队没发的那句也清掉，不然再进同一间会自己发出去
+                inputFocused = false; draft = ""; sendError = nil; queuedSend = nil; emojiOpen = false; roomChromeDimmed = false
                 if model.isFollowedCatalog, currentRoom?.liveStreams.isEmpty == true { presentCurrentRoom() }
             }
         }
@@ -2035,10 +2044,9 @@ struct DYLiveFeed: View {
         var shown = manual
             ? DYLiveAdaptiveDecision(layout: .existing, video: bounds, interaction: bounds)
             : stable.decision
-        if canManualSplit, manualSplit {
-            shown = DYLiveAdaptiveLayoutEngine.manualSplit(
-                bounds: bounds,
-                videoSize: DYLiveAdaptiveLayoutEngine.presentationSize(ready: model.ready, videoSize: model.playbackVideoSize))
+        // 只在房间里分屏：退到预览就没有「整屏」入口了，停在分屏改不回来
+        if canManualSplit, manualSplit, model.entered {
+            shown = DYLiveAdaptiveLayoutEngine.manualSplit(bounds: bounds, videoSize: manualSplitVideoSize)
         }
         return (shown, stable)
     }
@@ -2059,6 +2067,11 @@ struct DYLiveFeed: View {
            !DYLiveChromePlacement.closeOnBottomTrailing(regularWidth: hSize == .regular, foldActive: DYDuoMetrics.foldIsActive(geo)) {
             placement.frame = placement.frame.offsetBy(dx: -(DYLiveStage.headerHeight + DYLiveLayoutToggle.spacing), dy: 4)
         }
+        // 整屏时右边是按钮列（预览时是标签栏），「分屏」排在它左侧，不压在一起
+        if placement.role == .restoreSplit, !DYSideColumn.followsLeft {
+            let edge = geo.size.width - DYLiveRoomPage.columnWidth(left: false)
+            placement.frame.origin.x = min(placement.frame.origin.x, edge - placement.frame.width)
+        }
         return placement
     }
 
@@ -2066,6 +2079,13 @@ struct DYLiveFeed: View {
         return geo.reservedRegions(kind: .division).map {
             DYLiveDivision(frame: $0.frame, isActive: $0.isActive)
         }
+    }
+
+    /// 手动分屏时画面那一格的大小按它算。还没出画（换台、重连）时按房间标的横竖占个位，出画后不会跳一大截。
+    /// 只影响大小：上下分还是左右分看屏幕横竖，折痕自动分屏只认真实画面尺寸，都不看这个标记（接口没写时一律当竖屏，拿不准）
+    private var manualSplitVideoSize: CGSize? {
+        DYLiveAdaptiveLayoutEngine.presentationSize(ready: model.ready, videoSize: model.playbackVideoSize)
+            ?? currentRoom.map { $0.portrait ? CGSize(width: 9, height: 16) : CGSize(width: 16, height: 9) }
     }
 
     /// 「更多」里的分屏/整屏：内屏完全展开时随时可点；半折叠沿用原来的资格判断；其余（外屏/普通手机）灰掉。
@@ -2353,7 +2373,8 @@ struct DYLiveFeed: View {
 
     private var emptyState: some View {
         VStack(spacing: 16) {
-            if let error = model.error {
+            // 重试时先换成转圈，不然点了像没反应
+            if let error = model.error, !model.loading {
                 Text(error).font(.footnote)
                 Button("重试") { Task { await model.load(bridge, reset: true) } }
                 Button("网页版 / 登录") { onWeb(URL(string: "https://live.douyin.com/")!) }
@@ -2386,7 +2407,9 @@ struct DYLiveFeed: View {
                                    previewFillTop: previewFillTop,
                                    previewFillTrailing: previewFillTrailing,
                                    previewMenu: previewMenu,
-                                   avoidsRail: true)
+                                   avoidsRail: true,
+                                   holdsChrome: emojiOpen,
+                                   onChromeDimmed: { dimmed in withAnimation(.easeInOut(duration: 0.2)) { roomChromeDimmed = dimmed } })
                         .containerRelativeFrame([.horizontal, .vertical])
                         .contentShape(Rectangle())
                         .accessibilityHidden(model.currentID != room.id)
@@ -2490,7 +2513,7 @@ struct DYLiveFeed: View {
     private var commentInput: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let sendError { Text(sendError).font(.caption).foregroundStyle(theme.status.warning.color(for: scheme)) }
-            if emojiOpen { DYLiveEmojiPanel { draft += $0 } }
+            if emojiOpen { DYLiveEmojiPanel(bridge: bridge) { draft += $0 } }
             HStack(spacing: 8) {
                 // 官方同款：表情按钮在输入框里面右侧
                 HStack(spacing: 4) {
@@ -2580,7 +2603,9 @@ struct DYLiveFeed: View {
 /// 直播间「小表情」面板：官方表情（跟评论区同一套），点一下把 [名称] 插进输入框，发出去跟官网一样是表情代码
 private struct DYLiveEmojiPanel: View {
     @ObservedObject private var store = DYEmojiStore.shared
+    let bridge: DouyinBridge
     let insert: (String) -> Void
+    static let height: CGFloat = 168
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 8)
 
     var body: some View {
@@ -2598,8 +2623,14 @@ private struct DYLiveEmojiPanel: View {
             }
             .padding(8)
         }
-        .frame(height: 168)
-        .overlay { if store.names.isEmpty { ProgressView() } }
+        .frame(height: Self.height)
+        .overlay {
+            if store.names.isEmpty {
+                if store.failed { Button("表情没加载出来，点此重试") { Task { await store.load(bridge: bridge) } }.font(.footnote) }
+                else { ProgressView() }
+            }
+        }
+        .task { await store.load(bridge: bridge) }
         .background(RoundedRectangle(cornerRadius: 16).fill(.black.opacity(0.55)))
         .accessibilityIdentifier("live.chat.emojiPanel")
     }
@@ -2683,6 +2714,10 @@ private struct DYLiveRoomPage: View {
     var previewMenu: () -> [DYMoreAction] = { [] }
     /// 简洁 / 极简模式的预览态右缘由功能栏占着：横屏钮要往画面里让一格，不压在模块圆钮上
     var avoidsRail = false
+    /// 表情面板开着：在里面翻找不算「没碰过」，不自动收起
+    var holdsChrome = false
+    /// 控件自动收起 / 叫回来时告诉外层
+    var onChromeDimmed: (Bool) -> Void = { _ in }
     /// 横屏观看的状态镜像：系统的旋转回调不会通知 SwiftUI，靠这个单例的 @Published 驱动按钮
     @StateObject private var orientation = DYLiveOrientation.shared
     /// 横屏挂机：若干秒无操作就把主播栏、输入框、礼物/转发/更多、横屏钮全部隐去，
@@ -2736,9 +2771,10 @@ private struct DYLiveRoomPage: View {
             let video = livePane(videoPane, fallback: geo.size)
             let interaction = livePane(interactionPane, fallback: geo.size)
             let isLandscape = orientation.landscape || geo.size.width > geo.size.height
-            let chromeDimmed = chromeHidden && isLandscape && model.entered && !model.clean
-            let safeTop = max(geo.safeAreaInsets.top, screenTop, DYDuoMetrics.windowSafeTop)
+            // 分屏时控件在另外半边，不挡画面，不用自动收起
             let split = videoPane != interactionPane
+            let chromeDimmed = chromeHidden && isLandscape && !split && model.entered && !model.clean
+            let safeTop = max(geo.safeAreaInsets.top, screenTop, DYDuoMetrics.windowSafeTop)
             let topInset = split || !model.entered
                 ? DYLiveLayoutToggle.returnTopInset(paneMinY: interaction.minY, compact: hSize == .compact,
                                                     statusHidden: model.entered, safeTop: safeTop)
@@ -2752,15 +2788,17 @@ private struct DYLiveRoomPage: View {
                     ZStack {
                         // 视频画面区出画前保持纯黑，不随亮色外观变白
                         Color.black
+                        // 分屏时画面只占自己那一格，封面也按那一格摆，出画时才不会突然变小
+                        let area = split ? video.size : geo.size
                         // 省电预加载截到的真实画面优先（划的过程中、现连出画前都垫着它），没有才用封面
                         let frame = model.previewFrame(for: room.id)
                         let inColumn = hingeClosed
-                        let fills = model.fillScreen && !(inColumn && !model.entered) && room.portrait == (geo.size.height >= geo.size.width)
+                        let fills = model.fillScreen && !(inColumn && !model.entered) && room.portrait == (area.height >= area.width)
                         let aspect = frame.map { $0.size.width / max($0.size.height, 1) } ?? (room.portrait ? 9.0 / 16 : 16.0 / 9)
-                        let box = fills ? geo.size
-                            : DYVideoFit.contentSize(container: geo.size, videoAspect: aspect, fillWidth: false)
+                        let box = fills ? area
+                            : DYVideoFit.contentSize(container: area, videoAspect: aspect, fillWidth: false)
                         let place = inColumn && !fills
-                            ? DYSideColumn.placement(viewport: geo.size, videoAspect: aspect, column: DYSideColumn.width) : nil
+                            ? DYSideColumn.placement(viewport: area, videoAspect: aspect, column: DYSideColumn.width) : nil
                         Group {
                             if let frame {
                                 Image(uiImage: frame).resizable().aspectRatio(contentMode: .fill)
@@ -2771,12 +2809,12 @@ private struct DYLiveRoomPage: View {
                         }
                         .frame(width: box.width, height: box.height).clipped()
                         .scaleEffect(place?.scale ?? 1)
-                        .position(x: geo.size.width / 2 + (place?.x ?? DYDuoMetrics.closedPortraitVideoOffset(
-                                      viewport: geo.size, videoAspect: aspect, fills: fills,
+                        .position(x: area.width / 2 + (place?.x ?? DYDuoMetrics.closedPortraitVideoOffset(
+                                      viewport: area, videoAspect: aspect, fills: fills,
                                       isDuo: DYDuoMetrics.isDuoHardware, isClosed: hingeClosed)),
-                                  y: stage?.midY ?? geo.size.height / 2)
+                                  y: stage?.midY ?? area.height / 2)
                     }
-                    .frame(width: geo.size.width, height: geo.size.height)
+                    .frame(width: split ? video.width : geo.size.width, height: split ? video.height : geo.size.height)
                     .allowsHitTesting(false)
                 }
                 if isCurrent, room.isAudioOnly {
@@ -2817,7 +2855,8 @@ private struct DYLiveRoomPage: View {
                 // 横屏弹幕贴着播放画面走：只在画面上三分之一区域，从画面右边缘飞到左边缘。
                 // 独立于左下角评论列；礼物 / 进场 / 点赞事件在弹幕层内部就被剔除。
                 if isCurrent && model.entered && isLandscape && flyDanmakuOn {
-                    DYLiveDanmakuView(events: messages, fontSize: bigDanmakuFont ? 22 : 16, showsName: floatDanmaku)
+                    DYLiveDanmakuView(events: messages, fontSize: bigDanmakuFont ? 22 : 16, showsName: floatDanmaku,
+                                      fadesTrailing: danmakuReserve > 0 || split)
                         .frame(width: max(0, video.width - danmakuReserve), height: video.height / 3)
                         .clipped()
                         .position(x: video.minX + max(0, video.width - danmakuReserve) / 2, y: video.minY + video.height / 6)
@@ -2827,7 +2866,8 @@ private struct DYLiveRoomPage: View {
                 // 竖屏飘屏：跟视频弹幕同一块区域（顶栏下方到屏幕上三分之一），同字号设置
                 if isCurrent && model.entered && !isLandscape && floatDanmaku {
                     let region = DYLiveFloatDanmaku.region(size: geo.size, topInset: topInset)
-                    DYLiveDanmakuView(events: messages, fontSize: bigDanmakuFont ? 22 : CGFloat(videoDanmakuFont), showsName: true)
+                    DYLiveDanmakuView(events: messages, fontSize: bigDanmakuFont ? 22 : CGFloat(videoDanmakuFont), showsName: true,
+                                      fadesTrailing: danmakuReserve > 0)
                         .frame(width: max(0, geo.size.width - danmakuReserve), height: region.height)
                         .clipped()
                         .position(x: max(0, geo.size.width - danmakuReserve) / 2, y: region.midY)
@@ -2848,10 +2888,21 @@ private struct DYLiveRoomPage: View {
                     Color.clear.allowsHitTesting(false)
                 } else if model.clean {
                     // 清屏：界面上什么都不留（官方同款），点任意处或左滑恢复，再右滑退出
-                    Button { withAnimation(DYMotion.panel) { model.clean = false } } label: {
+                    // 双击照样点赞，不把界面叫回来
+                    GeometryReader { g in
                         Color.clear.contentShape(Rectangle())
+                            .gesture(ExclusiveGesture(SpatialTapGesture(count: 2), TapGesture()).onEnded { tap in
+                                switch tap {
+                                case .first(let double):
+                                    likeTapped(at: CGPoint(x: double.location.x + (split ? interaction.minX : 0),
+                                                           y: double.location.y + (split ? interaction.minY : 0)), in: g.size)
+                                case .second: withAnimation(DYMotion.panel) { model.clean = false }
+                                }
+                            })
                     }
-                    .buttonStyle(.plain)
+                    .accessibilityElement()
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { withAnimation(DYMotion.panel) { model.clean = false } }
                     .accessibilityLabel("恢复直播间界面")
                     .accessibilityIdentifier("live.room.restore")
                 } else if model.entered, !split {
@@ -2866,10 +2917,11 @@ private struct DYLiveRoomPage: View {
                         Spacer(minLength: 12)
                         HStack(alignment: .bottom, spacing: 12) {
                             VStack(alignment: .leading, spacing: 12) {
-                                // 横屏交给贴着播放画面的弹幕层（上三分之一），左下角评论列只在竖屏出现
+                                // 横着半折叠时这半边也照常列评论，不然整块是空的。
                                 // 飘屏时评论去顶部飘，左下只留进场 / 礼物那一行提示
-                                if !isLandscape, showsChat {
-                                    DYLiveChatOverlay(messages: floatDanmaku ? [] : messages, ticker: ticker, rows: floatDanmaku ? 1 : 8)
+                                if showsChat {
+                                    DYLiveChatOverlay(messages: floatDanmaku ? giftNote : messages, ticker: ticker,
+                                                      rows: floatDanmaku ? (giftNote.isEmpty ? 1 : 3) : 8)
                                 }
                                 // 底对齐：表情面板展开时别的按钮不跟着飘上去
                                 HStack(alignment: .bottom, spacing: 12) {
@@ -2945,7 +2997,8 @@ private struct DYLiveRoomPage: View {
                     }
                 }
                 }
-                .frame(width: interaction.width, height: interaction.height)
+                // 分屏时弹键盘，半格可能放不下：往上溢出，输入框始终贴着键盘
+                .frame(width: interaction.width, height: interaction.height, alignment: split ? .bottom : .center)
                 .padding(.leading, interaction.minX)
                 .padding(.top, interaction.minY)
                 // 横屏空闲时整层隐去（含输入框），不吃点击，让底下的画面接住「点一下恢复」。
@@ -2956,24 +3009,30 @@ private struct DYLiveRoomPage: View {
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             .foregroundStyle(foreground)
             .task(id: chromeIdleToken) {
-                guard isCurrent, model.entered, isLandscape, !model.clean, keyboardOverlap <= 0 else { return }
+                guard isCurrent, model.entered, isLandscape, !split, !model.clean, keyboardOverlap <= 0, !holdsChrome else { return }
                 try? await Task.sleep(for: .seconds(5))
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
-                    guard isCurrent, model.entered, isLandscape, !model.clean, keyboardOverlap <= 0 else { return }
+                    guard isCurrent, model.entered, isLandscape, !split, !model.clean, keyboardOverlap <= 0, !holdsChrome else { return }
                     withAnimation(.easeInOut(duration: 0.25)) { chromeHidden = true }
                 }
             }
             .onChange(of: isLandscape) { _, _ in wakeChrome() }
+            .onChange(of: split) { _, _ in wakeChrome() }
             .onChange(of: model.entered) { _, _ in wakeChrome() }
             .onChange(of: keyboardOverlap) { _, _ in wakeChrome() }
+            // 换台划到这一间、清屏后左滑恢复、开关表情面板，都算一次操作，重新计时
+            .onChange(of: isCurrent) { _, _ in wakeChrome() }
+            .onChange(of: model.clean) { _, _ in if isCurrent { wakeChrome() } }
+            .onChange(of: holdsChrome) { _, _ in if isCurrent { wakeChrome() } }
+            .onChange(of: chromeDimmed) { _, dimmed in if isCurrent { onChromeDimmed(dimmed) } }
             .overlay(alignment: .topLeading) {
                 // 横屏按钮跟画面走：右边缘内缩（横屏时再让开刘海侧安全区），垂直居中。
                 // 不再顶进主播栏那一排，也不跟底部输入框/关闭按钮抢宽度。
                 // 整页进房后它在侧边那根胶囊里，这里只管预览和分屏。
                 if isCurrent, !model.clean, !chromeDimmed, !model.entered || split {
-                    landscapeButton
-                        .position(x: video.maxX - Self.landscapeButtonInset(geo, besideRail: avoidsRail && !model.entered),
+                    landscapeButton(geo.size)
+                        .position(x: video.maxX - Self.landscapeButtonInset(geo, besideRail: avoidsRail && !model.entered && !split),
                                   y: video.midY)
                 }
             }
@@ -3031,7 +3090,8 @@ private struct DYLiveRoomPage: View {
     /// besideRail：右缘有功能栏（54pt 一列 + 外边距）时，按钮整颗落在这一列的左侧。
     private static func landscapeButtonInset(_ geo: GeometryProxy, besideRail: Bool = false) -> CGFloat {
         let edge = max(26, geo.safeAreaInsets.trailing + 26)
-        return besideRail ? max(edge, 94) : edge
+        // 外屏竖放时画面让出整条侧边列，按钮再往里收，不骑在画面右边缘上
+        return besideRail ? max(max(edge, 94), DYSideColumn.width + 28) : edge
     }
 
     private var avatar: some View {
@@ -3044,7 +3104,11 @@ private struct DYLiveRoomPage: View {
         if let n = stats.online { return "\(DYLiveRoomStats.short(n))人在看" }
         return room.viewers.isEmpty ? "" : "\(room.viewers)人在看"
     }
-    private var showsChat: Bool { floatDanmaku ? ticker != nil : (!messages.isEmpty || ticker != nil) }
+    private var showsChat: Bool { floatDanmaku ? ticker != nil || !giftNote.isEmpty : (!messages.isEmpty || ticker != nil) }
+    /// 飘屏时文字评论在上面飘，礼物和关注不飘，左下留最近的一条；被后面的评论顶远了就不再留
+    private var giftNote: [DYLiveIMEvent] {
+        messages.suffix(12).last { $0.kind == .gift || $0.kind == .social }.map { [$0] } ?? []
+    }
 
     /// 侧边列占多宽：右边跟视频页同一个值，系统竖栏在左（外屏横放）时量左边
     static func columnWidth(left: Bool) -> CGFloat {
@@ -3065,14 +3129,18 @@ private struct DYLiveRoomPage: View {
         let safeBottom = min(geo.safeAreaInsets.bottom, max(DYDuoMetrics.windowBottomInset, 0))
         let rest = DYLiveKeyboardLayout.bottomPadding(safeBottom: safeBottom, keyboardOverlap: 0)
         let bottom = DYLiveKeyboardLayout.bottomPadding(safeBottom: geo.safeAreaInsets.bottom, keyboardOverlap: keyboardOverlap)
-        // 横屏直播的评论从画面下面开始排；键盘弹起、下面放不下两三条时才压到画面上
-        let below = stage.map { geo.size.height - bottom - 44 - 12 - ($0.maxY + 12) } ?? 0
+        // 横屏直播的评论从画面下面开始排；键盘或表情面板弹起、下面放不下两三条时才压到画面上。
+        // 表情面板的高度不扣掉，整层会比屏幕高，主播栏和按钮列跟着错开
+        let panel = holdsChrome ? DYLiveEmojiPanel.height + 4 : 0
+        let room: CGFloat = geo.size.height - bottom - panel - 68
+        let below: CGFloat = stage.map { room - $0.maxY } ?? 0
         let onVideo = below < 80
         let chatTop = onVideo ? topInset + DYLiveStage.headerHeight + 12 : (stage?.maxY ?? 0) + 12
         return ZStack(alignment: .topLeading) {
             VStack(alignment: .leading, spacing: 12) {
                 if !isLandscape, showsChat {
-                    DYLiveChatOverlay(messages: floatDanmaku ? [] : messages, ticker: ticker, rows: floatDanmaku ? 1 : stage != nil ? 3 : 8,
+                    DYLiveChatOverlay(messages: floatDanmaku ? giftNote : messages, ticker: ticker,
+                                      rows: floatDanmaku ? (giftNote.isEmpty ? 1 : 3) : stage != nil ? 3 : 8,
                                       fills: !onVideo && !floatDanmaku, onVideo: onVideo)
                 }
                 input
@@ -3296,9 +3364,10 @@ private struct DYLiveRoomPage: View {
     }
 
     /// 横屏观看 / 退出横屏：真旋转窗口并锁方向，实现见 DYLiveLandscape.swift
-    @ViewBuilder private var landscapeButton: some View {
-        if model.entered { DYLiveLandscapeButton(tint: foreground, bare: true).modifier(DYSideColumnGlass()) }
-        else { DYLiveLandscapeButton(tint: foreground) }
+    @ViewBuilder private func landscapeButton(_ page: CGSize) -> some View {
+        let landscape = page.width > page.height
+        if model.entered { DYLiveLandscapeButton(tint: foreground, bare: true, pageLandscape: landscape).modifier(DYSideColumnGlass()) }
+        else { DYLiveLandscapeButton(tint: foreground, pageLandscape: landscape) }
     }
 
     /// 铺满 / 还原（预览和进房都一直显示）：画面和屏幕同方向时裁剪铺满（横对横、竖对竖）；方向不同点了画面不变

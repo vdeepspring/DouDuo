@@ -391,7 +391,8 @@ struct DYAccountsScreen: View {
                         } label: { row(a) }
                         .accessibilityIdentifier("douyin.account.\(a.id)")
                         .swipeActions {
-                            Button("移除", role: .destructive) { removing = a }
+                            // 不标 destructive：系统会当场把这一行收掉，可这时还没确认
+                            Button("移除") { removing = a }.tint(.red)
                         }
                     }
                 } header: { Text("已保存的账号") } footer: {

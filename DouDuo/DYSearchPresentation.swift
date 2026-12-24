@@ -10,6 +10,8 @@ final class DYSearchSession: Identifiable {
     var hot: [DYHot] = []
     var model: DYPagedModel?
     var lastRun = ""
+    /// 综合结果第几次搜：回来晚的旧结果据此丢弃
+    @ObservationIgnored var generalRun = 0
     var initialized = false
     // Keep the host suspended through the result player's dismissal animation.
     var presentsVideo = false
@@ -261,6 +263,7 @@ final class DYSearchPager<T: Identifiable>: ObservableObject {
     func loadMore() async {
         guard !loading, hasMore else { return }
         loading = true
+        error = nil
         defer { loading = false }
         do {
             let r = try await fetch(cursor)
@@ -270,8 +273,8 @@ final class DYSearchPager<T: Identifiable>: ObservableObject {
             cursor = r.cursor
             error = nil
         } catch {
+            // 留着 hasMore：断一次网不等于到头，尾部能点重试
             self.error = error.localizedDescription
-            hasMore = false
         }
     }
 }
@@ -550,7 +553,7 @@ struct DYSearchUserList: View {
                         .onAppear { if u.id == pager.items.last?.id { lastVisible = true } }
                         .onDisappear { if u.id == pager.items.last?.id { lastVisible = false } }
                 }
-                DYSearchFooter(loading: pager.loading, error: pager.error, empty: pager.items.isEmpty)
+                DYSearchFooter(loading: pager.loading, error: pager.error, empty: pager.items.isEmpty) { Task { await pager.loadMore() } }
             }
         }
         .modifier(DYLoadOnScrollBottom(lastVisible: lastVisible) { Task { await pager.loadMore() } })
@@ -576,7 +579,7 @@ struct DYSearchLiveList: View {
                 }
             }
             .padding(.horizontal, 8)
-            DYSearchFooter(loading: pager.loading, error: pager.error, empty: pager.items.isEmpty)
+            DYSearchFooter(loading: pager.loading, error: pager.error, empty: pager.items.isEmpty) { Task { await pager.loadMore() } }
         }
         .modifier(DYLoadOnScrollBottom(lastVisible: lastVisible) { Task { await pager.loadMore() } })
         .onChange(of: pager.items.count) { _, _ in lastVisible = false }
@@ -608,9 +611,10 @@ struct DYSearchFooter: View {
     let loading: Bool
     let error: String?
     let empty: Bool
+    let onRetry: () -> Void
     var body: some View {
         if let error {
-            Text(error).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(24)
+            DYListErrorRow(text: error, onRetry: onRetry)
         } else if loading {
             ProgressView().tint(.primary).padding(24)
         } else if empty {

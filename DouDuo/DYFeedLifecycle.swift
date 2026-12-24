@@ -190,7 +190,7 @@ struct DYFeedLifecycle<Host: DYRecommendFeedHost>: ViewModifier {
         }
         // 开 App 时推荐没拉到（签名还没好 / 网络抖一下）：签名一就绪立刻补拉，之后每 2 秒检查一次（补拉本身 3 秒节流）
         .onReceive(host.bridge.$signReady) { ok in if ok { host.refillIfStuck(reason: "sign") } }
-        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in host.refillIfStuck(reason: "timer"); host.topUp() }
+        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in host.refillIfStuck(reason: "timer"); host.topUp(); host.topUpGalleries() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             host.saveSession()
         }

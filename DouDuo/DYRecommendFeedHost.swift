@@ -162,6 +162,7 @@ extension DYRecommendFeedHost {
             currentID = first.id   // 两个推荐页的 onChange(currentID) 会接着调 focusCurrent
             scrollID = first.id
         } else if let i = currentIndex {
+            DYFeedGallery.shared.weave(into: feed, current: i)
             preloader.update(feed.items, current: i)
         }
     }
@@ -449,6 +450,20 @@ extension DYRecommendFeedHost {
         }
     }
 
+    /// 图文存货不够就去要，要到了插到后面（见 DYFeedGallery）。和 topUp 同一个定时器
+    func topUpGalleries() {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["DOUDUO_HASHTAG_FIXTURE"] == "1" { return }
+        #endif
+        guard initialized, !refreshing, !feed.offlinePlayback, tab == .recommend,
+              DDPlayback.shared.appIsActive, !DDPlayback.shared.coverHold, let i = currentIndex else { return }
+        Task {
+            await DYFeedGallery.shared.topUp(bridge, feed: feed, current: i)
+            guard !refreshing, let j = currentIndex else { return }
+            DYFeedGallery.shared.weave(into: feed, current: j)
+        }
+    }
+
     func openSearch() {
         let current = currentID.flatMap { id in feed.items.first { $0.id == id } }
         DYSearchSession.transition { showComments = false; searchSession = DYSearchSession(context: current) }
@@ -553,6 +568,7 @@ extension DYRecommendFeedHost {
     }
 
     func reloadRecommendationsAfterLogin() {
+        DYFeedGallery.shared.reset()
         if !feed.offlinePlayback {
             preloader.clear()
             feed.reset()
@@ -625,6 +641,7 @@ extension DYRecommendFeedHost {
         var seen = old.map(DDNowPlaying.takeFinished) ?? false
         if !seen, let old, let prev = feed.items.first(where: { $0.id == old }), prev.duration > 0,
            DDNowPlaying.id == old { seen = DDNowPlaying.time / prev.duration >= 0.95 }
+        if seen, let old { DYFeedGallery.shared.noteFinished(old) }
         Task {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             guard !feed.offlinePlayback, currentID == new else { return }

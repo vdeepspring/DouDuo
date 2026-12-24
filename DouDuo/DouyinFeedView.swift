@@ -1349,11 +1349,17 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
     // 弱网档：档名带 adapt_lowest / lower 且不超过 1080p。
     // 2K / 4K 档也叫 adapt_lowest_1440_1、adapt_lowest_4_1、…_adapt_lower_4_1（H.265，码率不低），不能按名字一起丢掉
     const weakGear = r => /adapt_lowest|lower/i.test(r.gear_name || '') && resOf(r) <= 1080;
+    // 帧率：每档自带 FPS（30 / 59 / 60 …）。高帧档只出现在 2K / 4K（2026-12 实测 89 条里 25 条有），多数时候码率也最高、本来就会选中
+    const fpsOf = r => +r.FPS || 0;
+    const effRate = r => (r.bit_rate || 0) * (r.is_h265 ? 1.4 : 1);
     const bestRate = v => {
       const rs = (v.bit_rate || []).filter(r => r && withAudio(r) && r.play_addr && r.play_addr.url_list && r.play_addr.url_list.length)
         .filter(r => !weakGear(r));
-      rs.sort((a, b) => ((b.bit_rate || 0) * (b.is_h265 ? 1.4 : 1)) - ((a.bit_rate || 0) * (a.is_h265 ? 1.4 : 1)));
-      return rs[0] || null;
+      rs.sort((a, b) => effRate(b) - effRate(a));
+      const top = rs[0] || null;
+      if (!top || fpsOf(top) >= 48) return top;
+      // 画质相近就要高帧：分辨率不低于最高码率那档，有效码率不低于它的 6 成
+      return rs.find(r => fpsOf(r) >= 48 && resOf(r) >= resOf(top) && effRate(r) >= effRate(top) * 0.6) || top;
     };
     const fastRate = v => {
       const rs = (v.bit_rate || []).filter(r => r && withAudio(r) && r.play_addr && r.play_addr.url_list && r.play_addr.url_list.length && resOf(r) >= 540);
@@ -1374,7 +1380,7 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
         if (weakGear(r)) continue;
         const res = resOf(r);
         if (!res) continue;
-        const score = (r.bit_rate || 0) * (r.is_h265 ? 1.4 : 1);
+        const score = effRate(r);
         if (!best[res] || score > best[res].score) best[res] = { score, url: pickRedirect(r.play_addr.url_list) || pickPlay(r.play_addr.url_list) };
       }
       return Object.keys(best).map(k => ({ res: +k, url: best[k].url })).filter(g => g.url).sort((x, y) => y.res - x.res);
@@ -1427,7 +1433,7 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
         playSaver: (() => { const r = saverRate(v); return r ? (pickRedirect(r.play_addr.url_list) || pickPlay(r.play_addr.url_list)) : null; })(),
         gears: gearList(v),
         q: (br ? (br.gear_name || '?') + ' ' + resOf(br) + 'p h265=' + (br.is_h265 ? 1 : 0) + ' ' + Math.round((br.bit_rate || 0) / 1000) + 'k' : 'nolist')
-          + ' | def ' + (pd.width || 0) + 'x' + (pd.height || 0) + ' | gears ' + (v.bit_rate || []).map(r => (r.gear_name || '?') + ':' + Math.round((r.bit_rate || 0) / 1000) + 'k' + (r.is_h265 ? 'h' : '')).join(','),
+          + ' | def ' + (pd.width || 0) + 'x' + (pd.height || 0) + ' | gears ' + (v.bit_rate || []).map(r => (r.gear_name || '?') + ':' + Math.round((r.bit_rate || 0) / 1000) + 'k' + (r.is_h265 ? 'h' : '') + (fpsOf(r) ? '@' + fpsOf(r) : '')).join(','),
         // origin_cover = 原比例首帧（竖屏就是竖的）；cover 是网页推荐用的 4:3 横版裁切，会让竖屏视频先显示成横的
         cover: (a.__ddSelfList ? (first(v.cover) || first(v.origin_cover)) : (first(v.origin_cover) || first(v.cover)))
           || (a.images && a.images[0] && first(a.images[0])) || null,

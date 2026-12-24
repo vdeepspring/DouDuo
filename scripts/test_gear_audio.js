@@ -20,4 +20,15 @@ const gs = gearList(v);
 assert.deepStrictEqual(gs.map(x => x.res), [1080, 540], '每个分辨率一档，高到低');
 assert.strictEqual(gs[0].url, 'https://v/normal_1080_0/mp4', '1080 选带声音的 mp4');
 assert.strictEqual(gs[1].url, 'https://v/normal_540_0/mp4', '540 选有效码率最高的一档');
+// 帧率：画质相近优先高帧；高帧档清晰度更低或码率差太多就不换
+const f = (n, br, h265, FPS) => {
+  const r = { ...g(n, br, 'mp4', h265), FPS }, m = /_(720|1080|1440|4)_/.exec(n), w = m[1] === '4' ? 2160 : +m[1];
+  r.play_addr = { ...r.play_addr, width: w, height: w * 16 / 9 }; return r; // 4K 档名只写 4，清晰度要看宽高
+};
+const best = (...r) => bestRate({ bit_rate: r }).gear_name;
+assert.strictEqual(best(f('normal_1080_0', 485, 0, 30), f('adapt_lowest_1440_1', 306, 1, 60)), 'adapt_lowest_1440_1', '画质相近选 60 帧');
+assert.strictEqual(best(f('normal_1080_0', 485, 0, 30), f('adapt_lowest_1440_1', 100, 1, 60)), 'normal_1080_0', '高帧档码率差太多不换');
+assert.strictEqual(best(f('normal_1080_0', 485, 0, 30), f('normal_720_0', 480, 0, 60)), 'normal_1080_0', '不为高帧降清晰度');
+assert.strictEqual(best(f('adapt_lowest_4_1', 900, 1, 60), f('adapt_lowest_1440_1', 600, 1, 60)), 'adapt_lowest_4_1', '本来就是高帧照旧');
+assert.strictEqual(best(f('normal_1080_0', 485, 0, 30), { ...f('adapt_lowest_1440_1', 400, 1, 60), format: 'dash' }), 'normal_1080_0', '没声音的高帧档不选');
 console.log('ok gear audio');

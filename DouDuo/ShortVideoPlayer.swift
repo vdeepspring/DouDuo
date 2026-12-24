@@ -563,6 +563,7 @@ struct PlayerPage: View {
     @State private var ffWatch = DDFirstFrameWatch()
     /// 环境光：留边跟着画面变色
     @State private var ambient = DYAmbientEngine()
+    @State private var smooth = DYSmoothEngine()
     @State private var ffFellBack = false
     /// 画面卡住（只有声音）已经重建过一次
     @State private var ffRebuilt = false
@@ -900,6 +901,7 @@ struct PlayerPage: View {
             seamAudio.onBackgroundEnded = nil
             ffWatch.detach()
             ambient.detach()
+            smooth.detach()
         }
         // 切后台 / 来电 / 下拉控制中心立刻停声（否则退出 App 声音还在响）
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
@@ -1115,6 +1117,7 @@ struct PlayerPage: View {
                 // 不再「先闪一下封面再播」
                 ZStack {
                     VideoSurface(player: player, fillWidth: fills, prefersFill: fillWidth, onReady: { if !firstFrame { firstFrame = true }; layerReady = true; DYReadiness.mark(id) },
+                                 smooth: smooth, smoothRunning: isActive && hdPlayer == nil && nextPlayer == nil,
                                  pictureInPicture: pictureInPicture,
                                  pictureInPictureEnabled: DYAutoPiP.shortVideoWantsAutomaticPiP(
                                      preference: autoPiP, cleanScreen: cleanScreen, isActive: isActive),
@@ -1443,6 +1446,7 @@ struct PlayerPage: View {
         let np = AVPlayer(playerItem: AVPlayerItem(asset: DYMedia.asset(remote)))
         np.automaticallyWaitsToMinimizeStalling = true
         ambient.attach(np.currentItem, aspect: videoAspect)
+        smooth.attach(np.currentItem)
         player = np
         attachObservers(np)
         isPlaying = true
@@ -1462,6 +1466,7 @@ struct PlayerPage: View {
         let np = AVPlayer(playerItem: AVPlayerItem(asset: DYMedia.asset(src)))
         np.automaticallyWaitsToMinimizeStalling = true
         ambient.attach(np.currentItem, aspect: videoAspect)
+        smooth.attach(np.currentItem)
         np.isMuted = true
         // 缓冲就绪后停住；接续点前后各留一点已缓冲数据，切换时 seek 是瞬时的
         np.seek(to: CMTime(seconds: max(0, h - 0.4), preferredTimescale: 600),
@@ -1565,6 +1570,7 @@ struct PlayerPage: View {
         attachObservers(p)
         ffWatch.attach(p.currentItem)   // 还停着时挂取帧输出，起播时不动管线
         ambient.attach(p.currentItem, aspect: videoAspect)
+        smooth.attach(p.currentItem)
         if let seconds = initialResumePosition { restorePosition(seconds, using: p) }
         if isActive {
             let src = (p.currentItem?.asset as? AVURLAsset)?.url.scheme ?? "-"
@@ -1680,6 +1686,7 @@ struct PlayerPage: View {
         let low = AVPlayer(playerItem: AVPlayerItem(asset: DYMedia.asset(f)))
         low.automaticallyWaitsToMinimizeStalling = false
         ambient.attach(low.currentItem, aspect: videoAspect)
+        smooth.attach(low.currentItem)
         if resume.seconds > 1 { low.seek(to: resume) }
         player = low
         attachObservers(low)
@@ -2050,6 +2057,7 @@ struct PlayerPage: View {
         attachObservers(p)
         ffWatch.attach(item)
         ambient.attach(item, aspect: videoAspect)
+        smooth.attach(item)
         let localResume = rebuildResumePosition
         if let localResume {
             restorePosition(localResume, using: p, exact: exact)
@@ -2470,6 +2478,7 @@ struct PlayerPage: View {
     private func teardownPlayerOnly() {
         ffWatch.detach()
         ambient.detach()
+        smooth.detach()
         stallGuard?.invalidate(); stallGuard = nil; stallReasonGuard?.invalidate(); stallReasonGuard = nil
         pictureInPicture.invalidate()
         seamAudio.reset()
@@ -2686,6 +2695,7 @@ struct PlayerPage: View {
         player?.pause()
         ffWatch.detach()   // 还给预热池前摘掉取帧输出，别跟着 item 回池
         ambient.detach()
+        smooth.detach()
         layerReady = false
         // 还没轮到播就被回收的相邻页：播放器还给预热池接着缓冲，下次滑过来直接用
         if let p = player, returnable, returnPlayer?(p) == true {
@@ -2721,6 +2731,9 @@ struct VideoSurface: UIViewRepresentable {
     var prefersFill: Bool? = nil
     /// 画面层第一次有帧可显示时回调（先按同向规则定好铺满方式再回调，不会先小后跳）
     var onReady: (() -> Void)? = nil
+    /// 补帧 / 超分（设置里默认关）；只有主画面传
+    var smooth: DYSmoothEngine? = nil
+    var smoothRunning = false
     var pictureInPicture: DYPictureInPicture? = nil
     var pictureInPictureEnabled = false
     var onPictureInPictureClose: () -> Void = {}
@@ -2733,6 +2746,7 @@ struct VideoSurface: UIViewRepresentable {
         // 初始用 fit；真正的铺满由 applyGravity 按「是否同向」决定（surface 首帧前隐藏，看不到这中间态）
         v.playerLayer.videoGravity = .resizeAspect
         v.watchSize()
+        v.setSmooth(smooth, running: smoothRunning)
         configurePictureInPicture(v)
         return v
     }
@@ -2743,6 +2757,7 @@ struct VideoSurface: UIViewRepresentable {
         uiView.prefersFill = prefersFill
         uiView.onReady = onReady
         uiView.applyGravity(instant: instant)
+        uiView.setSmooth(smooth, running: smoothRunning)
         configurePictureInPicture(uiView)
     }
     private func configurePictureInPicture(_ view: PlayerUIView) {
@@ -2762,6 +2777,13 @@ final class PlayerUIView: UIView {
     /// 后台播放：进后台前把 player 从画面层摘下，系统才不会因「视频不可见」把声音一起停掉；回前台再挂回
     var detached: AVPlayer?
     private var bgObs: [NSObjectProtocol] = []
+    private var smoothOverlay: DYSmoothOverlay?
+    func setSmooth(_ engine: DYSmoothEngine?, running: Bool) {
+        guard let engine, running && DYSmoothMotion.enabled || smoothOverlay != nil else { return }
+        let o = smoothOverlay ?? DYSmoothOverlay(engine: engine, source: playerLayer)
+        if smoothOverlay == nil { o.frame = bounds; addSubview(o); smoothOverlay = o }
+        o.setRunning(running && DYSmoothMotion.enabled)
+    }
     override static var layerClass: AnyClass { AVPlayerLayer.self }
     var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
     init(player: AVPlayer) {
@@ -2798,6 +2820,7 @@ final class PlayerUIView: UIView {
     /// presentationSize 要等 readyToPlay 才有值，所以 layoutSubviews + KVO 都刷一次。
     override func layoutSubviews() {
         super.layoutSubviews()
+        if let o = smoothOverlay, o.frame != bounds { o.frame = bounds; o.hold() }
         applyGravity()
     }
     private var sizeObs: NSKeyValueObservation?
@@ -2826,6 +2849,7 @@ final class PlayerUIView: UIView {
         if instant { CATransaction.setDisableActions(true) }
         playerLayer.videoGravity = g
         CATransaction.commit()
+        smoothOverlay?.hold()
     }
 }
 

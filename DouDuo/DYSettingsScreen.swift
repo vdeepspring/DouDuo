@@ -17,6 +17,10 @@ struct DYSettingsScreen: View {
     @AppStorage(DYFeedExtras.shortOnlyKey) private var shortOnly = 0
     @AppStorage(DYFeedExtras.portraitOnlyKey) private var portraitOnly = false
     @AppStorage(DYDMNotificationSettings.notifyKey) private var dmNotifications = true
+    @AppStorage(DYSmoothMotion.key) private var smoothMotion = false
+    @AppStorage(DYVideoUpscale.key) private var upscale = false
+    @AppStorage(DYVideoUpscale.fastKey) private var upscaleFast = false
+    @AppStorage(DYSmoothMotion.hudKey) private var smoothHUD = false
     @State private var cacheBytes: Int64?
     @Environment(\.openURL) private var openURL
 
@@ -41,6 +45,27 @@ struct DYSettingsScreen: View {
                     }
                     .accessibilityIdentifier("settings.danmaku")
                 } header: { Text("播放") }
+
+                Section {
+                    Toggle("视频补帧", isOn: $smoothMotion)
+                        .disabled(!DYFrameMixer.supported)
+                        .accessibilityIdentifier("settings.smooth")
+                    Toggle("视频超分", isOn: $upscale)
+                        .disabled(!DYFrameUpscaler.supported)
+                        .accessibilityIdentifier("settings.upscale")
+                    if upscale, DYFrameUpscaler.supported {
+                        Toggle("50、60 帧视频也超分", isOn: $upscaleFast)
+                            .accessibilityIdentifier("settings.upscale.fast")
+                    }
+                    if smoothMotion && DYFrameMixer.supported || upscale && DYFrameUpscaler.supported {
+                        Toggle("显示处理状态", isOn: $smoothHUD)
+                            .accessibilityIdentifier("settings.smooth.hud")
+                    }
+                } header: { Text("实验") } footer: {
+                    Text(DYFrameMixer.supported || DYFrameUpscaler.supported
+                         ? "补帧把 30 帧的视频补到 60 帧；超分把画面放大到 1.5 倍，边缘和文字更清楚。可以同时开，会更费电。2K、4K 视频不处理，低电量模式、手机发热或算不过来时放原画。"
+                         : "这台设备不支持补帧和超分。")
+                }
 
                 Section {
                     Picker("只刷短视频", selection: $shortOnly) {

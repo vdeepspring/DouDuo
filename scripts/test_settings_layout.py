@@ -11,7 +11,8 @@ def check(ok, msg):
 
 root = s[s.index("struct DYSettingsScreen: View"):s.index("struct DYDanmakuSettingsScreen: View")]
 rows = re.findall(r"^ {20}(Picker|Toggle|NavigationLink|Button)\b", root, re.M)
-check(0 < len(rows) <= 15, f"设置主页 {len(rows)} 行，不超过 15")
+# 平时最多 15 行；补帧和超分还在实验，多占 2 行，转正或删掉后改回去
+check(0 < len(rows) <= (17 if "DYSmoothMotion.key" in root else 15), f"设置主页 {len(rows)} 行，不超过 15（补帧、超分实验期 17）")
 check("Form {" in root and "DDSettingRow" not in root and "labelsHidden" not in root, "用系统表单控件，不自己拼行")
 order = ['Text("播放")', 'Text("推荐")', 'Text("私信")', 'Text("储存")', 'Text("帮助")']
 check([root.index(o) for o in order] == sorted(root.index(o) for o in order), "分组顺序")

@@ -14,8 +14,8 @@ auth = (root.parent / "Vendor/OpenDy/sdk/auth.go").read_text()
 wanted = set(re.findall(r'^\t"([\w-]+)":\s+true,', auth, re.M))
 names = login[login.index("static let names = ["):]
 assert wanted and wanted == set(re.findall(r'"([\w-]+)"', names[:names.index("]\n")])), "cookie list differs from the SDK"
-# A phone loses whatever login OpenDy gets, so the web login must never reach it.
-assert not re.search(r"DYNativeCookies|WKWebsiteDataStore|DYLoginState|httpCookieStore|DYNative\.", adapter), "OpenDy must not read the web login"
+# A phone lost every login of the old page that OpenDy got, so it must ask DYOpenDyLogin, which knows them apart.
+assert not re.search(r"DYNativeCookies|WKWebsiteDataStore|DYLoginState|httpCookieStore|DYNative\.", adapter), "OpenDy must not read the login itself"
 model = feed[feed.index("struct DYAweme:"):feed.index("/// 点赞/收藏的结果")]
 
 def js(name):
@@ -33,23 +33,14 @@ fixture = r'''
 }
 enum DYLiveModel { static func log(_ message: String) {} }
 enum DYNative {
-    @MainActor static func account(_ cookies: [String: String], userAgent: String) async -> String {
-        asked.append(cookies)
-        return answer
-    }
+    @MainActor static func account(_ cookies: [String: String]) async -> String { answer }
 }
-enum DYLoginState { @MainActor static func sessionValue() async -> String? { "web" } }
-@MainActor final class DYAccountStore {
-    static let shared = DYAccountStore()
-    var currentID: String? = "777"
-    static var chain: [String: Data] = [:]
-    static func keychainGet(account: String, quiet: Bool = false) -> Data? { chain[account] }
-    static func keychainSet(_ data: Data, account: String) { chain[account] = data }
-    static func keychainDelete(account: String) { chain[account] = nil }
+enum DYNativeCookies {
+    nonisolated(unsafe) static var map: [String: String] = [:]
+    @MainActor static func load(maxAge: TimeInterval) async -> (header: String, map: [String: String]) { ("", map) }
 }
 nonisolated(unsafe) var headers: [String] = []
 nonisolated(unsafe) var answer = "account:777"
-nonisolated(unsafe) var asked: [[String: String]] = []
 nonisolated(unsafe) var hops = "[]"
 func DDOpenDyTrace() -> UnsafeMutablePointer<CChar>? { strdup(hops) }
 
@@ -120,59 +111,49 @@ func DDOpenDyRequest(_ path: String, _ generation: String, _ header: String, _ a
         print("PASS OpenDy video, live, gallery, filtering, fallback and cooldown")
 
         let own = DYOpenDyLogin.shared
-        func jar(_ session: String) -> [HTTPCookie] {
-            [("sessionid", session, ".douyin.com"), ("ttwid", "root", ".douyin.com"), ("ttwid", "www", "www.douyin.com"),
-             ("odin_tt", "o1", ".douyin.com"), ("unrelated", "x", ".douyin.com")].map {
-                HTTPCookie(properties: [.name: $0.0, .value: $0.1, .domain: $0.2, .path: "/"])!
-            }
+        let sessions = "douduo_opendy_sessions_v1"
+        defaults.removeObject(forKey: sessions)
+        defer { defaults.removeObject(forKey: sessions) }
+        func asked() async throws -> String {
+            DYOpenDy.reset()  // no cooldown left from the empty page above
+            headers = []
+            _ = try await get()
+            return headers.first ?? ""
         }
-        precondition(own.state("777") == .none)
-        let web1 = await own.adopt(jar("web"))
-        precondition(web1 != nil && own.state("777") == .none, "the web login itself must be refused")
-        answer = "account:888"
-        let other = await own.adopt(jar("own"))
-        precondition(other != nil && own.state("777") == .none, "another account must be refused")
-        answer = "account:777"
-        let saved = await own.adopt(jar("own"))
-        precondition(saved == nil && own.state("777") == .ready && own.state("888") == .none, "kept per account")
+        let jar = [("sessionid", "one", ".douyin.com"), ("ttwid", "root", ".douyin.com"), ("ttwid", "www", "www.douyin.com"),
+                   ("odin_tt", "o1", ".douyin.com"), ("unrelated", "x", ".douyin.com"), ("sessionid", "bad", ".example.org")].map {
+            HTTPCookie(properties: [.name: $0.0, .value: $0.1, .domain: $0.2, .path: "/"])!
+        }
+        DYNativeCookies.map = DYOpenDyLogin.pick(jar)
+        precondition(DYNativeCookies.map == ["sessionid": "one", "ttwid": "root", "odin_tt": "o1", "unrelated": "x"])
+        let old = try await asked()
+        precondition(old == "next " && own.stale, "a login from the old page must not be sent")
+        own.approve("one")
+        let sent = try await asked()
+        precondition(sent == "next sessionid=one; odin_tt=o1; ttwid=root" && !own.stale, sent)
+        precondition(defaults.stringArray(forKey: sessions)?.contains("one") == false, "only a digest is kept")
 
-        precondition(asked.last?["unrelated"] == "x", "the login check sends the whole jar, as the page would")
+        // Switching accounts goes by the login in use.
+        DYNativeCookies.map["sessionid"] = "two"
+        let other = try await asked()
+        precondition(other == "next ")
+        DYNativeCookies.map["sessionid"] = "one"
 
-        // The login goes out as it was signed in, whatever an answer sets, and only with the SDK's cookies.
-        headers = []; hops = #"[{"status":200,"set":[{"name":"odin_tt","value":"o2"},{"name":"ttreq","value":"g"},{"name":"sid_tt"}]}]"#
-        _ = try await get()
-        hops = "[]"
-        _ = try await get()
-        let feed = headers.filter { $0.hasPrefix("next") }
-        precondition(feed == ["next sessionid=own; odin_tt=o1; ttwid=root", "next sessionid=own; odin_tt=o1; ttwid=root"], "\(feed)")
-
-        // Another account on the phone never sees this login.
-        DYAccountStore.shared.currentID = "888"
-        headers = []
-        _ = try await get()
-        precondition(headers == ["next "])
-        DYAccountStore.shared.currentID = "777"
-
-        // Douyin stops recognizing it: say so once, drop it, go on as a guest.
+        // Douyin stops recognizing it: say so once, go on as a guest until the next login.
         var told = 0
         let watch = own.expired.sink { told += 1 }
-        answer = "error"; own.verify("777", now: true)
+        answer = "error"; own.verify(DYNativeCookies.map, now: true)
         try await Task.sleep(for: .milliseconds(200))
-        precondition(own.state("777") == .ready, "a network error is not a lost login")
-        answer = "login"; own.verify("777", now: true)
+        precondition(own.allows("one"), "a network error is not a lost login")
+        answer = "login"; own.verify(DYNativeCookies.map, now: true)
         try await Task.sleep(for: .milliseconds(2600))
-        precondition(own.state("777") == .lost && told == 1)
-        headers = []
-        _ = try await get()
-        try await Task.sleep(for: .milliseconds(100))
-        precondition(headers == ["next "], "a lost login must not be sent again")
-        answer = "account:777"
-        let again = await own.adopt(jar("own2"))
-        precondition(again == nil && own.state("777") == .ready)
-        own.clear("777")
-        precondition(own.state("777") == .none && own.cookies("777").isEmpty)
+        precondition(!own.allows("one") && told == 1)
+        let lost = try await asked()
+        precondition(lost == "next ", "a lost login must not be sent again")
+        own.approve("three")
+        precondition(own.allows("three") && !own.allows("") && !own.allows("one"))
         watch.cancel()
-        print("PASS OpenDy keeps to its own login")
+        print("PASS OpenDy only gets a login from the current page")
     }
 }
 '''

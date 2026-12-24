@@ -1,23 +1,15 @@
 import Combine
+import CryptoKit
 import SwiftUI
 import WebKit
 
-/// App 推荐（OpenDy）单独用的一份抖音登录，按账号存在钥匙串里。
-/// 真机上抖音会作废交给 OpenDy 的那份登录，但不动同一账号的其他登录（见 docs/opendy-login-revoked.md），
-/// 所以 OpenDy 只能用这里的，任何时候都不能改用网页那份。
-/// 登录页、交接和核对方式照 MyDouyin：拿到就存，之后不改，有没有效用网页接口问。
+/// App 推荐（OpenDy）和消息、关注共用同一份抖音登录，跟 MyDouyin 一样。
+/// 旧登录页产生的登录交给 OpenDy 后，真机上会很快被抖音作废（见 docs/opendy-login-revoked.md），
+/// 所以只交在现在的登录页（DYAppLoginScreen）上登录的；之前的登录照常用，推荐不带账号。
 @MainActor
 final class DYOpenDyLogin: ObservableObject {
     static let shared = DYOpenDyLogin()
-
-    struct Saved: Codable, Equatable {
-        var cookies: [String: String] = [:]
-        var lost = false
-    }
-    enum State { case none, ready, lost }
-
-    /// 登录页和核对登录用的浏览器标识，与 MyDouyin 的登录页一致
-    nonisolated static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+    private static let approvedKey = "douduo_opendy_sessions_v1"
 
     /// 会交给 OpenDy 的几项，与 SDK 的 authCookieNames 一致
     nonisolated static let names = ["sessionid", "sessionid_ss", "sid_tt", "sid_guard", "uid_tt", "uid_tt_ss",
@@ -26,91 +18,69 @@ final class DYOpenDyLogin: ObservableObject {
 
     /// 刚发现登录失效
     let expired = PassthroughSubject<Void, Never>()
+    /// 已登录，但这份登录是旧登录页留下的，推荐还没按账号来
+    @Published private(set) var stale = false
     private var checkedSession = ""
     private var checks = 0
     private var nextCheck = Date.distantPast
 
-    nonisolated static func key(_ uid: String) -> String { uid + "#opendy" }
-
-    func state(_ uid: String?) -> State {
-        guard let saved = uid.flatMap(load) else { return .none }
-        return saved.lost ? .lost : .ready
-    }
-
-    /// 没登录或已失效就是空的，OpenDy 按不带账号请求
-    func cookies(_ uid: String?) -> [String: String] {
-        guard let saved = uid.flatMap(load), !saved.lost else { return [:] }
-        return saved.cookies
-    }
-
-    /// 单独的登录页登录成功后存下来。返回 nil 表示存好了，否则是给用户看的原因。
-    func adopt(_ jar: [HTTPCookie]) async -> String? {
-        guard let uid = DYAccountStore.shared.currentID else { return "请先登录抖音，再登录 App 推荐" }
-        let cookies = Self.pick(jar)
-        let session = cookies["sessionid"] ?? ""
-        guard !session.isEmpty, await DYLoginState.sessionValue() != session else { return "没有拿到单独的登录，请重试" }
-        switch await DYNative.account(cookies, userAgent: Self.userAgent) {
-        case "account:" + uid: break
-        case let other where other.hasPrefix("account:"): return "这不是当前的抖音账号，请用同一个账号登录"
-        case "login": return "抖音没有认可这次登录，请重试"
-        default: break  // 网络不好没问到：先存下，用的时候还会核对
+    /// 只记摘要，不存登录本身；多账号各有一份，留最近 20 个
+    private var approved: [String] {
+        get { UserDefaults.standard.stringArray(forKey: Self.approvedKey) ?? [] }
+        set {
+            UserDefaults.standard.set(Array(newValue.suffix(20)), forKey: Self.approvedKey)
         }
-        store(Saved(cookies: cookies), uid)
-        DYOpenDy.reset()
-        DYLiveModel.log("DDOPENDY login saved fields=\(cookies.count)")
-        return nil
     }
 
-    func clear(_ uid: String) {
-        DYAccountStore.keychainDelete(account: Self.key(uid))
-        objectWillChange.send()
-        DYOpenDy.reset()
+    nonisolated private static func digest(_ session: String) -> String {
+        SHA256.hash(data: Data(session.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    func approve(_ session: String) {
+        let id = Self.digest(session)
+        approved = approved.filter { $0 != id } + [id]
+    }
+
+    func allows(_ session: String) -> Bool { !session.isEmpty && approved.contains(Self.digest(session)) }
+
+    /// 当前登录。没登录、旧登录或已失效就是空的，OpenDy 按不带账号请求
+    func cookies() async -> [String: String] {
+        let map = await DYNativeCookies.load(maxAge: 0).map
+        let session = map["sessionid"] ?? "", allowed = allows(session)
+        if stale != (!session.isEmpty && !allowed) { stale.toggle() }
+        return allowed ? map : [:]
     }
 
     /// 登录失效后推荐照样能翻，只是不再按账号推荐，看回包发现不了，要单独问。
     /// 刚登录时几秒一次，稳定后十分钟一次；`now` 表示回包已经不对劲，马上问。
-    func verify(_ uid: String, now: Bool) {
-        let cookies = cookies(uid), session = cookies["sessionid"] ?? ""
-        guard !session.isEmpty else { return }
+    func verify(_ cookies: [String: String], now: Bool) {
+        let session = cookies["sessionid"] ?? ""
+        guard allows(session) else { return }
         if checkedSession != session { (checkedSession, checks, nextCheck) = (session, 0, .distantPast) }
         guard now || Date() >= nextCheck else { return }
         checks += 1
         nextCheck = Date().addingTimeInterval(checks < 6 ? 5 : 600)
         Task {
-            var answer = await DYNative.account(cookies, userAgent: Self.userAgent)
-            if Self.rejected(answer, uid) {  // 偶尔答错，隔两秒再确认
+            var answer = await DYNative.account(cookies)
+            if answer == "login" {  // 偶尔答错，隔两秒再确认
                 try? await Task.sleep(for: .seconds(2))
-                answer = await DYNative.account(cookies, userAgent: Self.userAgent)
+                answer = await DYNative.account(cookies)
             }
-            let lost = Self.rejected(answer, uid)
+            let lost = answer == "login"
             DYLiveModel.log("DDOPENDY login=\(lost ? "LOST" : answer.hasPrefix("account:") ? "ok" : answer) check=\(checks)")
-            guard lost, load(uid)?.cookies["sessionid"] == session else { return }
-            store(Saved(lost: true), uid)
+            guard lost, allows(session) else { return }
+            approved = approved.filter { $0 != Self.digest(session) }
             DYOpenDy.resume()
             expired.send()
         }
     }
 
-    nonisolated static func rejected(_ answer: String, _ uid: String) -> Bool {
-        answer == "login" || answer.hasPrefix("account:") && answer != "account:" + uid
-    }
-
-    /// 抖音的全部 Cookie。www 与根域同名时以根域为准，跟网页登录同一套规则
+    /// 抖音的全部 Cookie。www 与根域同名时以根域为准，跟 DYNativeCookies 同一套规则
     nonisolated static func pick(_ jar: [HTTPCookie]) -> [String: String] {
         var map: [String: String] = [:]
         for domains in [["www.douyin.com"], [".douyin.com", "douyin.com"]] {
             for c in jar where domains.contains(c.domain) && !c.value.isEmpty { map[c.name] = c.value }
         }
         return map
-    }
-
-    private func load(_ uid: String) -> Saved? {
-        DYAccountStore.keychainGet(account: Self.key(uid), quiet: true).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }
-    }
-
-    private func store(_ saved: Saved, _ uid: String) {
-        guard let data = try? JSONEncoder().encode(saved) else { return }
-        DYAccountStore.keychainSet(data, account: Self.key(uid))
-        objectWillChange.send()
     }
 }

@@ -219,7 +219,7 @@ struct DYFeedLifecycle<Host: DYRecommendFeedHost>: ViewModifier {
             guard host.initialized, !feed.offlinePlayback else { return }
             Task { await host.refreshRecommendations() }
         }
-        .onReceive(DYOpenDyLogin.shared.expired) { host.showToast("App 推荐的登录已失效，可在设置里重新登录") }
+        .onReceive(DYOpenDyLogin.shared.expired) { host.showToast("抖音登录已失效，请重新登录；再次失效可在设置里关闭「App 推荐」") }
         .onChange(of: shortOnlyMax) { _, _ in host.remixUpcoming() }
         .onChange(of: portraitOnly) { _, _ in host.remixUpcoming() }
         .onReceive(DYOfflineDownloads.shared.$isOffline.removeDuplicates()) { offline in

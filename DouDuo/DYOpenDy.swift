@@ -2,7 +2,7 @@ import Foundation
 import JavaScriptCore
 import DDOpenDy
 
-/// OpenDy 只读。SDK 保存匿名设备信息；登录只用 DYOpenDyLogin 那份，绝不能碰网页登录，否则真机会掉登录。
+/// OpenDy 只读。SDK 保存匿名设备信息；登录只经 DYOpenDyLogin 拿，它只放行新登录页上的登录，直接读网页登录会让旧登录在真机上掉。
 @MainActor
 enum DYOpenDy {
     static let preferenceKey = "douyin_opendy_feed_v1"
@@ -35,8 +35,7 @@ enum DYOpenDy {
         busy = true
         defer { busy = false }
         let token = generation
-        let uid = DYAccountStore.shared.currentID ?? ""
-        let cookies = DYOpenDyLogin.shared.cookies(uid)
+        let cookies = await DYOpenDyLogin.shared.cookies()
         let session = cookies["sessionid"] ?? ""
         let header = header(cookies), path = profile
         let mapper = "(function(payload){\n" + DouyinBridge.requestJS + "\n" + normalizeJS + "\n"
@@ -58,7 +57,7 @@ enum DYOpenDy {
         let changed = hops.flatMap(\.set)
         DYLiveModel.log("DDOPENDY action=\(action.rawValue) n=\(result.items.count) restricted=\(result.restricted) login=\(!session.isEmpty) http=\(hops.map { String($0.status) }.joined(separator: ",")) set=\(changed.map(\.name).joined(separator: ",")) device=default-1")
         if !session.isEmpty {
-            DYOpenDyLogin.shared.verify(uid, now: result.restricted || changed.contains { $0.name == "sessionid" })
+            DYOpenDyLogin.shared.verify(cookies, now: result.restricted || changed.contains { $0.name == "sessionid" })
         }
         try Task.checkCancellation()
         guard token == generation, enabled else { throw CancellationError() }

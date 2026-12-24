@@ -189,11 +189,11 @@ extension DYNative {
     }
 
     /// 问抖音网页接口这份登录是谁（同 MyDouyin 的 CheckLogin）：`account:<uid>`、`login`（不认）、`status:<码>` 或 `error`。
-    /// 只用传进来的 Cookie，不碰网页登录。
+    /// 只用传进来的 Cookie。
     @MainActor
-    static func account(_ cookies: [String: String], userAgent: String) async -> String {
-        let version = userAgent.components(separatedBy: "Version/").last?.split(separator: " ").first.map(String.init)
-        var pairs = safariParams.map { $0.0 == "browser_version" ? ($0.0, version ?? $0.1) : $0 }
+    static func account(_ cookies: [String: String]) async -> String {
+        let userAgent = DouyinWeb.userAgent
+        var pairs = safariParams
         if let ms = cookies["msToken"] { pairs.append(("msToken", ms)) }
         if let fp = cookies["s_v_web_id"] { pairs += [("verifyFp", fp), ("fp", fp)] }
         let qs = query(pairs)

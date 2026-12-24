@@ -1713,7 +1713,7 @@ final class DouDuoUITests: XCTestCase {
             guard login.waitForExistence(timeout: 30) else { attach(app, "login-no-button-" + mode); throw XCTSkip("\(mode): 已登录，没有「去登录」") }
             attach(app, "login-before-" + mode)
             login.tap()
-            XCTAssertTrue(app.buttons["douyin.login.sendcode"].firstMatch.waitForExistence(timeout: 10), "\(mode): 点「去登录」没打开登录页")
+            XCTAssertTrue(app.buttons["douyin.login.done"].firstMatch.waitForExistence(timeout: 10), "\(mode): 点「去登录」没打开登录页")
             attach(app, "login-after-" + mode)
             app.terminate()
         }
@@ -1736,12 +1736,12 @@ final class DouDuoUITests: XCTestCase {
         guard login.waitForExistence(timeout: 30) else { attach(app, "msg-mine-no-login"); throw XCTSkip("已登录") }
         attach(app, "msg-mine-login-before")
         login.tap()
-        let opened = app.buttons["douyin.login.sendcode"].firstMatch.waitForExistence(timeout: 10)
+        let opened = app.buttons["douyin.login.done"].firstMatch.waitForExistence(timeout: 10)
         attach(app, "msg-mine-login-after")
         XCTAssertTrue(opened, "信息页里的「我的」点「去登录」没打开登录页")
     }
 
-    /// 点「我的」直接进「我的」；未登录先弹 App 内登录页：验证码 / 扫码两种，扫码页有二维码
+    /// 点「我的」直接进「我的」；未登录先弹登录页，里面是抖音网页
     func testMineOpensAppLoginWhenLoggedOut() throws {
         continueAfterFailure = false
         let modes = ProcessInfo.processInfo.environment["DD_ONLY_MODE"].map { [$0] } ?? ["rail", "classic", "duoClassic"]
@@ -1767,18 +1767,10 @@ final class DouDuoUITests: XCTestCase {
                 XCTAssertTrue(mine.waitForExistence(timeout: 5), "\(mode): 模块菜单里没有「我的」"); mine.tap()
             }
             // 未登录：自动弹登录页
-            let send = app.buttons["douyin.login.sendcode"].firstMatch
-            XCTAssertTrue(send.waitForExistence(timeout: 30), "\(mode): 未登录没自动弹登录页")
-            XCTAssertTrue(app.textFields["douyin.login.phone"].exists, "\(mode): 没有手机号输入框")
-            XCTAssertTrue(app.textFields["douyin.login.code"].exists, "\(mode): 没有验证码输入框")
-            XCTAssertFalse(send.isEnabled, "\(mode): 没填手机号就能点获取验证码")
-            attach(app, "app-login-code-" + mode)
-            // 扫码：显示二维码，提示用另一台手机扫（抖音不认相册里的图）
-            app.segmentedControls["douyin.login.mode"].buttons["扫码登录"].tap()
-            XCTAssertTrue(app.images["douyin.login.qr"].waitForExistence(timeout: 20), "\(mode): 扫码页没出二维码")
-            XCTAssertTrue((app.staticTexts["douyin.login.qr.hint"].label).contains("另一台"), "\(mode): 没提示用另一台手机扫")
-            XCTAssertFalse(app.buttons["douyin.login.qr.save"].exists, "\(mode): 还留着「存到相册」")
-            attach(app, "app-login-qr-" + mode)
+            let done = app.buttons["douyin.login.done"].firstMatch
+            XCTAssertTrue(done.waitForExistence(timeout: 30), "\(mode): 未登录没自动弹登录页")
+            XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 10), "\(mode): 登录页没显示抖音网页")
+            attach(app, "app-login-" + mode)
             // 关掉后停在「我的」（不是信息页），页内有「去登录」
             app.buttons["douyin.login.close"].tap()
             let mineLogin = app.buttons["douyin.mine.login"].firstMatch
@@ -1787,39 +1779,6 @@ final class DouDuoUITests: XCTestCase {
             attach(app, "app-login-closed-" + mode)
             app.terminate()
         }
-    }
-
-    /// App 登录页的按钮真能驱动网页：填号码点「获取验证码」→ 网页发起 send_code；填码点「登录」→ 网页发起登录请求。
-    /// DOUDUO_LOGIN_DRYRUN=1 把这两个请求拦在本地，不会真发短信、不会真登录。
-    func testAppLoginDrivesWebDryRun() throws {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchEnvironment["DOUDUO_CHROME_MODE"] = "classic"
-        app.launchEnvironment["DOUDUO_LOGIN_DRYRUN"] = "1"
-        app.launchArguments += ["-douyin_muted_v1", "YES", "-douyin_autoplay_v1", "NO", "-duoduomain_tab_v1", "首页",
-                                "-douduo_dismissed_update_v1", "9.9.9"]
-        app.launch()
-        XCTAssertTrue(app.buttons["douyin.mine.top"].firstMatch.waitForExistence(timeout: 30)); app.buttons["douyin.mine.top"].firstMatch.tap()
-        let phone = app.textFields["douyin.login.phone"].firstMatch
-        XCTAssertTrue(phone.waitForExistence(timeout: 30), "没弹登录页")
-        sleep(4)   // 等网页登录页加载完
-        phone.tap(); phone.typeText("13800138000")
-        let send = app.buttons["douyin.login.sendcode"].firstMatch
-        XCTAssertTrue(send.isEnabled, "填了 11 位号码「获取验证码」还是灰的")
-        send.tap()
-        // 网页开始倒计时 → App 按钮变成「Ns 后重发」
-        let counting = NSPredicate(format: "label CONTAINS '后重发'")
-        expectation(for: counting, evaluatedWith: send)
-        waitForExpectations(timeout: 10)
-        attach(app, "app-login-dry-sent")
-        let code = app.textFields["douyin.login.code"].firstMatch
-        code.tap(); code.typeText("123456")
-        app.buttons["douyin.login.submit"].tap()
-        // 网页提交后跳走（真机登录成功时就是这样）：App 必须核对登录态并给出结果，不能没反应
-        let msg = app.staticTexts["douyin.login.message"].firstMatch
-        XCTAssertTrue(msg.waitForExistence(timeout: 15), "网页跳走后 App 没有任何反馈")
-        attach(app, "app-login-dry-submit")
-        XCTAssertTrue(msg.label.contains("没登录上"), "提示不对：\(msg.label)")
     }
 
     /// 刚启动签名页还没好就点「我的」，也要弹登录
@@ -1834,31 +1793,7 @@ final class DouDuoUITests: XCTestCase {
         XCTAssertTrue(menu.waitForExistence(timeout: 30)); menu.tap()   // 一出来就点，不等推荐流加载
         let mine = app.buttons["douyin.module.mine"].firstMatch
         XCTAssertTrue(mine.waitForExistence(timeout: 5)); mine.tap()
-        XCTAssertTrue(app.buttons["douyin.login.sendcode"].firstMatch.waitForExistence(timeout: 15), "启动后马上进「我的」没弹登录")
-    }
-
-    /// cookie 里有过期的旧 sessionid、账号其实未登录：登录页要停住让人输入，不能一打开就自己关掉
-    func testLoginSheetStaysOpenWithStaleSession() throws {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchEnvironment["DOUDUO_CHROME_MODE"] = "rail"
-        app.launchEnvironment["DOUDUO_OPEN"] = "mine"
-        app.launchEnvironment["DOUDUO_STALE_SESSION"] = "1"
-        app.launchArguments += ["-douyin_muted_v1", "YES", "-douyin_autoplay_v1", "NO", "-duoduomain_tab_v1", "首页",
-                                "-douduo_dismissed_update_v1", "9.9.9"]
-        app.launch()
-        let login = app.buttons["douyin.mine.login"].firstMatch
-        let send = app.buttons["douyin.login.sendcode"].firstMatch
-        if !send.waitForExistence(timeout: 25) {   // 有旧 cookie 时可能不自动弹，就点「去登录」
-            XCTAssertTrue(login.waitForExistence(timeout: 20), "既没弹登录也没有「去登录」"); login.tap()
-            XCTAssertTrue(send.waitForExistence(timeout: 10), "点「去登录」没出登录页")
-        }
-        sleep(8)   // 旧版这几秒内会自己关掉
-        XCTAssertTrue(send.exists, "登录页自己收回去了")
-        let phone = app.textFields["douyin.login.phone"].firstMatch
-        phone.tap(); phone.typeText("138")
-        XCTAssertTrue((phone.value as? String ?? "").contains("138"), "手机号输不进去")
-        attach(app, "login-stale-session")
+        XCTAssertTrue(app.buttons["douyin.login.done"].firstMatch.waitForExistence(timeout: 15), "启动后马上进「我的」没弹登录")
     }
 
     /// 多账号：账号页列出存着的账号，点一下切换（换 cookie），退出当前账号，左滑移除（假账号，不碰真实账号）

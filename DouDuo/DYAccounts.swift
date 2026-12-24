@@ -35,6 +35,8 @@ final class DYAccountStore: ObservableObject {
         if let d = UserDefaults.standard.data(forKey: Self.listKey),
            let a = try? JSONDecoder().decode([DYSavedAccount].self, from: d) { accounts = a }
         currentID = UserDefaults.standard.string(forKey: Self.currentKey)
+        // 3.1.2.14 到 3.1.2.16 单独存过一份「App 推荐登录」，现在只有一份登录，删掉
+        for a in accounts { Self.keychainDelete(account: a.id + "#opendy") }
     }
 
     #if DEBUG
@@ -144,7 +146,7 @@ final class DYAccountStore: ObservableObject {
     private static func forget(_ id: String) {
         keychainDelete(account: id)
         keychainDelete(account: extrasAccount(id))
-        keychainDelete(account: DYOpenDyLogin.key(id))
+        keychainDelete(account: id + "#opendy")
     }
 
     /// 当前账号的 cookie 刷新一份进 Keychain（只有当前 sessionid 属于记录的那个账号才存）

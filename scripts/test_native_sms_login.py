@@ -4,7 +4,6 @@ import pathlib, sys
 R = pathlib.Path(__file__).resolve().parent.parent / "DouDuo"
 login = (R / "DYNativeLogin.swift").read_text()
 pp = (R / "DYPassport.swift").read_text()
-ui = (R / "DYAppLogin.swift").read_text()
 fails = []
 def check(ok, msg):
     print(("PASS " if ok else "FAIL ") + msg)
@@ -23,6 +22,4 @@ q = pp[pp.index("static func smsQuery"):]
 q = q[:q.index("\n    }\n")]
 check('"sign"' not in q and '"qs"' not in q and "DYABogus.sign" in q, "send_code/sms_login 的 query 不带 sign/qs，只带 a_bogus")
 check('"bd-ticket-guard-web-sign-type": "0"' in pp, "登录绑定头 sign-type=0")
-check("nativeLogin.sendSmsCode" in ui and "nativeLogin.smsLogin" in ui, "原生包登录页手机号走原生")
-check("@State private var mode: Mode = .code" in ui, "登录页默认手机号（不再一打开就清会话轮询二维码）")
 sys.exit(1 if fails else 0)

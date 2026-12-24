@@ -137,6 +137,10 @@ struct DYSideColumnTabs: View {
     let onSearch: () -> Void
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
+    /// 频道栏和搜索圆钮的高度
+    static let height: CGFloat = 36
+    /// 外屏摄像头中心离顶边 48，频道栏跟它平齐
+    static let cameraTop: CGFloat = 48 - height / 2
 
     var body: some View {
         // 频道对准画面正中，搜索挂在右边；放不下时两块一起居中
@@ -151,18 +155,18 @@ struct DYSideColumnTabs: View {
     /// 频道一块玻璃，搜索是单独一颗圆的：它是按钮，不是第四个频道。玻璃跟右侧按钮列同一种
     private func row(balanced: Bool) -> some View {
         HStack(spacing: 8) {
-            if balanced { Color.clear.frame(width: 44, height: 44).allowsHitTesting(false).accessibilityHidden(true) }
+            if balanced { Color.clear.frame(width: Self.height, height: Self.height).allowsHitTesting(false).accessibilityHidden(true) }
             DYChannelPicker(tab: tab, onTab: onTab)
                 .fixedSize()
                 .padding(2)
                 .modifier(DYSideColumnGlass(shadesContent: false))
             Button(action: onSearch) {
                 Image(systemName: "magnifyingglass")
-                    .font(.headline)
+                    .font(.subheadline.weight(.semibold))
                     .dyMediaTypeLimit()   // 圆圈大小固定，图标不能撑满
                     .foregroundStyle(theme.media.onMedia.color(for: scheme))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Circle())
+                    .frame(width: Self.height, height: Self.height)
+                    .contentShape(Circle().inset(by: -4))   // 画小了，能点的范围仍是 44
             }
             .buttonStyle(.plain)
             .modifier(DYSideColumnGlass())
@@ -187,7 +191,7 @@ private struct DYChannelPicker: UIViewRepresentable {
         view.selectedSegmentTintColor = .black.withAlphaComponent(0.4)
         // 每段宽度固定，系统字再大也封顶在 xxLarge，不然标题会变成「…」
         let size = min(UITraitCollection.current.preferredContentSizeCategory, .extraExtraLarge)
-        let body = UIFont.preferredFont(forTextStyle: .headline, compatibleWith: UITraitCollection(preferredContentSizeCategory: size))
+        let body = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: UITraitCollection(preferredContentSizeCategory: size))
         let shade = NSShadow()
         shade.shadowColor = UIColor.black.withAlphaComponent(DYSideColumnGlass.shade.opacity)
         shade.shadowBlurRadius = DYSideColumnGlass.shade.radius
@@ -205,7 +209,7 @@ private struct DYChannelPicker: UIViewRepresentable {
         if view.selectedSegmentIndex != index { view.selectedSegmentIndex = index }
     }
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: Control, context: Context) -> CGSize? {
-        CGSize(width: CGFloat(DYTab.allCases.count) * 64, height: 40)
+        CGSize(width: CGFloat(DYTab.allCases.count) * 54, height: DYSideColumnTabs.height - 4)
     }
 
     @MainActor final class Coordinator: NSObject {

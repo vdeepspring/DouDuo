@@ -21,8 +21,8 @@
 
 ## App 推荐（OpenDy）
 
-- 默认关闭。开启后，手机会直接向抖音的 `log.snssdk.com` 注册由 SDK 生成的匿名设备配置，保存在 App 本机的 `Application Support/OpenDy/device.json`，供之后的请求使用。
-- 推荐和相关视频通过 `api3-normal-c.amemv.com` 请求。原有视频详情接口不可用时，通过 `aweme.snssdk.com` 补查。SDK 会使用当前账号的必要登录 Cookie 和本次推荐会话里的作品 ID，未登录时使用访客身份。登录 Cookie 仅在单次调用期间交给 SDK，不写入设备配置文件，不发往第三方签名服务。
+- 默认开启，可在「设置 → 推荐」关闭。开启时，手机会直接向抖音的 `log.snssdk.com` 注册由 SDK 生成的匿名设备配置，保存在 App 本机的 `Application Support/OpenDy/device-fold8-2.json`，供之后的请求使用。
+- 推荐和相关视频通过 `api3-normal-c.amemv.com` 请求。原有视频详情接口不可用时，通过 `aweme.snssdk.com` 补查。SDK 会使用当前账号的登录 Cookie（含抖音的访客标识 `ttwid`、`odin_tt`、`passport_csrf_token` 和地区标识）和本次推荐会话里的作品 ID，未登录时使用访客身份。登录 Cookie 仅在单次调用期间交给 SDK，不写入设备配置文件，不发往第三方签名服务。
 - 关闭后不再发起新的 OpenDy 请求，已发出的请求可能在超时前完成。切换账号会重建推荐会话。删除 App 可清除匿名设备配置。
 
 ## 国内发布地
@@ -47,4 +47,4 @@ DouDuoDuo, a modified version of DouDuo, does not collect, store or share person
 Domestic publication regions are displayed by default. Missing metadata for displayed works, lazily mounted neighbours and the next two recommendations is fetched directly from aweme.snssdk.com using the work ID, without login cookies or credentials. Only a bounded local region cache is retained. The service receives the normal network source IP. These work fields are not verified IP attribution or real-time location.
 
 
-OpenDy is off by default. If enabled, it registers a generated device profile at log.snssdk.com and stores it locally. Feed, related videos and fallback details go directly to api3-normal-c.amemv.com or aweme.snssdk.com with recent post IDs and, when signed in, the current session cookies. OpenDy retains no separate login file. Switching accounts resets pagination.
+OpenDy is on by default and can be turned off in Settings. While enabled, it registers a generated device profile at log.snssdk.com and stores it locally. Feed, related videos and fallback details go directly to api3-normal-c.amemv.com or aweme.snssdk.com with recent post IDs and, when signed in, the current session cookies, including ttwid, odin_tt, passport_csrf_token and store-region. OpenDy retains no separate login file. Switching accounts resets pagination.

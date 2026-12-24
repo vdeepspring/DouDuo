@@ -116,14 +116,14 @@ struct DYExpandableTitle: View {
             .lineLimit(expanded ? nil : 2)
             .fixedSize(horizontal: false, vertical: true)
             .contentShape(Rectangle())
-            .onTapGesture { if canExpand { withAnimation(.snappy) { expanded.toggle() } } }
+            .onTapGesture { if canExpand { withAnimation(DYMotion.panel) { expanded.toggle() } } }
             .accessibilityIdentifier("douyin.description")
             .frame(maxWidth: maxWidth, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { containerWidth = $0 }
             .environment(\.openURL, OpenURLAction { url in
                 if url == DYCaptionText.actionURL {
-                    withAnimation(.snappy) { expanded.toggle() }
+                    withAnimation(DYMotion.panel) { expanded.toggle() }
                     return .handled
                 }
                 guard let name = DYHashtag.searchName(from: url), let searchHashtag else { return .discarded }

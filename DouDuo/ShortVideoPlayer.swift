@@ -281,6 +281,25 @@ final class PageLife {
     var onEnded: (() -> Void)?
 }
 
+/// 系统导航推入作者页时，首页会触发 onDisappear，但人马上会回来。
+/// 这期间播放页先不收尾，记在这里；回来后重新出现的自己取消，没再出现的（真被回收了）由首页统一收掉
+@MainActor final class DYPushedPage {
+    static let shared = DYPushedPage()
+    private var pending: [UUID: () -> Void] = [:]
+    func hold(_ id: UUID, cleanup: @escaping () -> Void) { pending[id] = cleanup }
+    func cancel(_ id: UUID) { pending[id] = nil }
+    func flush() {
+        let all = pending
+        pending = [:]
+        all.values.forEach { $0() }
+    }
+}
+
+extension EnvironmentValues {
+    /// 这一页上面推入了别的页面
+    @Entry var dyUnderPushedPage = false
+}
+
 /// 极简模式：长按圆形模块入口时，让当前视频页把左下角的作者和标题临时显示出来（松手消失）。
 /// 直接复用页面里原来的信息区，所以样式、位置和平时完全一样。
 @MainActor final class DDPeekInfo: ObservableObject {
@@ -558,7 +577,10 @@ struct PlayerPage: View {
     @State private var vlcDeadline: Task<Void, Never>?
     @State private var savedPlaybackStarted = false
     @State private var savedPlaybackCompleted = false
+    @Environment(\.dyUnderPushedPage) private var underPushedPage
     @State private var avRetried = false
+    /// 确认失败后马上重试过几次（最多 2 次，之后交给 5 秒看门狗）
+    @State private var fastRetries = 0
     /// 首帧看门狗：接管起播后 800ms 没拿到像素帧（解码器解不动）→ 同一条换 VLC 软解，一条只降级一次
     @State private var ffWatch = DDFirstFrameWatch()
     /// 环境光：留边跟着画面变色
@@ -699,7 +721,7 @@ struct PlayerPage: View {
                     .frame(width: geometry.size.width, height: geometry.size.height)
                     .scaleEffect(placement.scale)
                     .offset(x: placement.offset.width, y: placement.offset.height)
-                    .animation(commentReduceMotion ? nil : .snappy, value: showsVideoAboveComments)
+                    .animation(commentReduceMotion ? nil : DYMotion.panel, value: showsVideoAboveComments)
                     .allowsHitTesting(false)
                 }
             } else {
@@ -833,6 +855,7 @@ struct PlayerPage: View {
         }
         .sensoryFeedback(.impact(weight: .light), trigger: rateBoost) { old, new in !old && new }
         .onAppear {
+            DYPushedPage.shared.cancel(playbackID)
             let life = pageLife
             life.alive = true
             life.generation += 1
@@ -884,24 +907,9 @@ struct PlayerPage: View {
         .onDisappear {
             releaseTouchpad()
             DDScreenAwake.set(playbackID, awake: false)
-            DYPlaybackVisibility.shared.report(playbackID, active: false, userPaused: false)
-            if playbackIsActive { DYLiveModel.log("DDB13 disappear \(id.suffix(6)) at=\(String(format: "%.2f", DDNowPlaying.time))") }
-            DDNowPlaying.release(playbackID, whilePlaying: playbackIsActive)
-            playbackIsActive = false
-            if DDRemoteOwner.instance == playbackID { clearRemote() }
-            #if DEBUG
-            DYSearchPlaybackProbe.unregister(playbackID, id: id)
-            #endif
-            DDPlayback.shared.unregister(playbackID)
-            telemetry.end()
-            pageLife.alive = false
-            pageLife.onEnded = nil
-            teardown()
-            // 拆页兜底：teardown 走「还给预热池」分支时不 reset，这里把捕获整页的回调也断掉
-            seamAudio.onBackgroundEnded = nil
-            ffWatch.detach()
-            ambient.detach()
-            smooth.detach()
+            // 作者页推入时首页只是被系统暂时移走：播放器留着，返回就从停下的那一帧接着播
+            guard underPushedPage else { leavePage(); return }
+            DYPushedPage.shared.hold(playbackID) { leavePage() }
         }
         // 切后台 / 来电 / 下拉控制中心立刻停声（否则退出 App 声音还在响）
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
@@ -955,6 +963,7 @@ struct PlayerPage: View {
             guard localOnly == true, !playingLocalFile, player != nil || vlc != nil else { return }
             teardown()
             avRetried = false
+            fastRetries = 0
             firstFrame = false
             setup()
         }
@@ -1322,10 +1331,10 @@ struct PlayerPage: View {
             onPinchEnded: { scale in
                 // 用识别器的最终 scale 提交全局铺满偏好，松手后缩放回到 1。
                 DYVideoFit.applyPinchEnd(magnitude: scale, endedNormally: true, notify: onFillWidthChange)
-                withAnimation(.snappy(duration: 0.22)) { videoScale = DYVideoFit.releasedScale }
+                withAnimation(DYMotion.panel) { videoScale = DYVideoFit.releasedScale }
             },
             onPinchCancelled: {
-                withAnimation(.snappy(duration: 0.22)) { videoScale = DYVideoFit.releasedScale }
+                withAnimation(DYMotion.panel) { videoScale = DYVideoFit.releasedScale }
             }
         )
     }
@@ -1871,6 +1880,7 @@ struct PlayerPage: View {
         // 起播看门狗：真失败(status=failed)立刻换路；只是还在加载(status=unknown)给到 5 秒再判，
         // 别把正常加载中的长视频误判成卡死（上一版 2 秒就切，切到了已 403 的直连 CDN，反而黑屏 14–28 秒）
         let start = p.currentTime().seconds
+        retryOnFailure(p, until: Date().addingTimeInterval(5))
         DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) {
             guard playbackIsActive, isPlaying, player === p, !seeking, vlc == nil else { return }
             let failedNow = p.currentItem?.status == .failed
@@ -1908,6 +1918,18 @@ struct PlayerPage: View {
                 return
             }
             retryPlayback()
+        }
+    }
+
+    /// 播放项已经确认失败就不等 5 秒，马上重建；还在加载的不动。最多连着 2 次，没网时不会一直请求
+    private func retryOnFailure(_ p: AVPlayer, until deadline: Date) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            guard playbackIsActive, isPlaying, player === p, vlc == nil, offlineContext == nil, fastRetries < 2, Date() < deadline else { return }
+            guard !seeking, p.currentItem?.status == .failed else { retryOnFailure(p, until: deadline); return }
+            fastRetries += 1
+            let err = p.currentItem?.error.map { "\(($0 as NSError).domain)/\(($0 as NSError).code)" } ?? "-"
+            DYLiveModel.log("DDSTARTDIAG \(id) fast-retry n=\(fastRetries) err=\(err)")
+            rebuild()
         }
     }
 
@@ -2666,6 +2688,30 @@ struct PlayerPage: View {
             p.pause(); p.replaceCurrentItem(with: nil); player = nil
             isPlaying = false
         }
+    }
+
+    /// 这一页真的没了：注销、存进度、拆播放器
+    private func leavePage() {
+        releaseTouchpad()
+        DDScreenAwake.set(playbackID, awake: false)
+        DYPlaybackVisibility.shared.report(playbackID, active: false, userPaused: false)
+        if playbackIsActive { DYLiveModel.log("DDB13 disappear \(id.suffix(6)) at=\(String(format: "%.2f", DDNowPlaying.time))") }
+        DDNowPlaying.release(playbackID, whilePlaying: playbackIsActive)
+        playbackIsActive = false
+        if DDRemoteOwner.instance == playbackID { clearRemote() }
+        #if DEBUG
+        DYSearchPlaybackProbe.unregister(playbackID, id: id)
+        #endif
+        DDPlayback.shared.unregister(playbackID)
+        telemetry.end()
+        pageLife.alive = false
+        pageLife.onEnded = nil
+        teardown()
+        // 拆页兜底：teardown 走「还给预热池」分支时不 reset，这里把捕获整页的回调也断掉
+        seamAudio.onBackgroundEnded = nil
+        ffWatch.detach()
+        ambient.detach()
+        smooth.detach()
     }
 
     private func teardown() {

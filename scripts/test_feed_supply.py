@@ -37,10 +37,14 @@ harness = r"""
     var pages: [[DYAweme]] = []
     var related: [String] = []
     var refreshes = 0
+    var web: [Bool] = []
+    var webPages: [[DYAweme]] = []
     var beforeResponse: (() -> Void)?
     func fetchRecommendations(refresh: Bool, relatedTo id: String?, webOnly: Bool) async throws -> [DYAweme] {
         calls += 1
         if refresh { refreshes += 1 }
+        web.append(webOnly)
+        if webOnly, !webPages.isEmpty { return webPages.removeFirst() }
         if let id { related.append(id) }
         beforeResponse?()
         return pages.isEmpty ? [] : pages.removeFirst()
@@ -61,11 +65,11 @@ __SKIP__
     @MainActor static func main() async {
         var bad = 0
         func check(_ ok: Bool, _ s: String) { print((ok ? "PASS " : "FAIL ") + s); if !ok { bad += 1 } }
-        func item(_ id: String, sec: String? = nil, uid: String? = nil, tall: Bool = true) -> DYAweme {
+        func item(_ id: String, sec: String? = nil, uid: String? = nil, tall: Bool = true, pics: Int = 0, digg: Int = 0) -> DYAweme {
             DYAweme(id: id, desc: "", width: tall ? 1080 : 1920, height: tall ? 1920 : 1080, duration: 30,
-                play: "https://example.com/" + id, cover: nil, images: [],
+                play: pics > 0 ? nil : "https://example.com/" + id, cover: nil, images: (0..<pics).map { "https://example.com/\(id)/\($0)" },
                 author: .init(name: "测试", avatar: nil, secUid: sec, uid: uid),
-                stats: .init(digg: 0, comment: 0, collect: 0, share: 0), music: "", userDigged: nil, isCollect: nil, hashtagNames: nil)
+                stats: .init(digg: digg, comment: 0, collect: 0, share: 0), music: "", userDigged: nil, isCollect: nil, hashtagNames: nil)
         }
         // 看完
         let me = UUID()
@@ -143,6 +147,26 @@ __SKIP__
         }
         check(m.items.map(\.id) == (0..<240).map { "v\($0)" } && m.pool.isEmpty,
               "连续 240 条，10 轮空页后均恢复，顺序不乱且不重复")
+        // App 推荐里图文过半：限量、去单图，视频不够用网页推荐补
+        defaults.removeObject(forKey: "douyin_portrait_only_v1")
+        let app = DouyinBridge(); m.reset()
+        for b in 0..<30 {   // 每页 1 多图 + 2 单图 + 1 低赞 + 2 视频
+            app.pages.append([item("g\(b)", pics: 3, digg: 500), item("s\(b)a", pics: 1, digg: 9999), item("x\(b)", tall: b % 2 == 0),
+                              item("s\(b)b", pics: 1, digg: 9999), item("low\(b)", pics: 3, digg: 99), item("y\(b)")])
+            app.webPages.append((0..<6).map { item("w\(b)-\($0)") })
+        }
+        for _ in 0..<12 { await m.loadMore(app) }
+        let at = m.items.indices.filter { !m.items[$0].images.isEmpty }
+        let apart = zip(at, at.dropFirst()).map { $1 - $0 - 1 }
+        check(m.items.count >= 60 && at.count >= 5 && apart.allSatisfy { $0 >= 9 }, "图文每 10 条最多 1 条 n=\(m.items.count) at=\(at)")
+        check(at.allSatisfy { m.items[$0].id.hasPrefix("g") }, "单图和点赞不到 100 的都不出")
+        check(app.web.first == false && app.web.contains(true) && zip(app.web, app.web.dropFirst()).allSatisfy { !($0 && $1) },
+              "图文过半的下一页改问网页，之后仍先问 App 推荐")
+        check(m.pool.filter { !$0.images.isEmpty }.count <= DYFeedModel.galleryStockCap, "图文存货有上限")
+        // 已经排得很密的，重排后也按规矩来；当前这条不动
+        m.reset(); m.items = (0..<20).map { item("d\($0)", pics: $0 % 2 == 0 ? 3 : 0, digg: 500) }
+        m.remix(after: 0)
+        check(m.items.first?.id == "d0" && m.items.dropFirst().prefix(9).allSatisfy { $0.images.isEmpty }, "重排后不再连着出图文")
         // 预热
         let w = Warm(); let base = (0..<9).map { item("i\($0)") }
         w.update(base, current: 1); w.update(base, current: 1); check(w.runs == 1, "没变化不重算")

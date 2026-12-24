@@ -1782,7 +1782,7 @@ struct DYLiveFeed: View {
                           previewFillTrailing: previewFillChrome.trailing,
                           splitRole: menuSplitRole(placement.role),
                           splitAction: {
-                              if canManualSplit { withAnimation(.easeInOut(duration: 0.2)) { manualSplit.toggle() } }
+                              if canManualSplit { withAnimation(DYMotion.panel) { manualSplit.toggle() } }
                               else { performSplitToggle(role: placement.role, eligible: layout.stable.decision.layout) }
                           })
                 }
@@ -1816,8 +1816,8 @@ struct DYLiveFeed: View {
                     .padding(.top, chrome.top)
                     .frame(width: shown.interaction.width, height: shown.interaction.height, alignment: .topLeading)
                     .position(x: shown.interaction.midX, y: shown.interaction.midY)
-                    .animation(.easeInOut(duration: 0.2), value: showDiscover)
-                    .animation(.easeInOut(duration: 0.2), value: followStripExpanded)
+                    .animation(DYMotion.panel, value: showDiscover)
+                    .animation(DYMotion.panel, value: followStripExpanded)
                 }
                 if placement.role != .hidden {
                     layoutToggle(placement, eligible: layout.stable.decision.layout)
@@ -1945,7 +1945,7 @@ struct DYLiveFeed: View {
             DYLiveModel.log("DDLIVEMODULE apply \(request.action) token=\(request.token)")
             switch request.action {
             case .followedLive:
-                withAnimation(.easeInOut(duration: 0.2)) {
+                withAnimation(DYMotion.panel) {
                     if followStripExpanded {
                         followStripExpanded = false
                     } else {
@@ -1954,7 +1954,7 @@ struct DYLiveFeed: View {
                     }
                 }
             case .discover:
-                withAnimation(.easeInOut(duration: 0.2)) {
+                withAnimation(DYMotion.panel) {
                     followStripExpanded = false
                     showDiscover = true
                 }
@@ -2146,7 +2146,7 @@ struct DYLiveFeed: View {
     private var discoverPanel: some View {
         VStack(alignment: .leading, spacing: 16) {
             Button {
-                withAnimation(.easeInOut(duration: 0.2)) { showDiscover = false }
+                withAnimation(DYMotion.panel) { showDiscover = false }
             } label: {
                 Text("关闭")
                     .font(.subheadline.weight(.medium))
@@ -2207,7 +2207,7 @@ struct DYLiveFeed: View {
             selectedCategory = c.id; categoryHint = nil
             model.select(zone, bridge)
         }
-        withAnimation(.easeInOut(duration: 0.2)) { showDiscover = false }
+        withAnimation(DYMotion.panel) { showDiscover = false }
     }
 
     private func dismissPreviewOverlays() {
@@ -2308,7 +2308,7 @@ struct DYLiveFeed: View {
     /// 简洁 / 极简没有发现和人数按钮。关闭键单独占这一行，高度与那两个按钮相同。
     private var railFollowDismiss: some View {
         Button {
-            withAnimation(.easeInOut(duration: 0.2)) { followStripExpanded = false }
+            withAnimation(DYMotion.panel) { followStripExpanded = false }
         } label: {
             Image(systemName: "xmark")
                 .font(.subheadline.weight(.semibold))
@@ -2393,6 +2393,10 @@ struct DYLiveFeed: View {
                         .id(room.id)
                 }
             }.scrollTargetLayout()
+            // 换台和短视频同一套收尾；停稳后走 scrollID，照旧由下面的 onChange 判断能不能换
+            .background(DYPagingSpeedBridge(ids: model.rooms.map(\.id), currentID: Binding(
+                get: { model.currentID },
+                set: { id in if let id, scrollID != id { scrollID = id } }), isFeed: false))
         }
         .scrollTargetBehavior(.paging)
         .scrollPosition(id: $scrollID)
@@ -2427,9 +2431,9 @@ struct DYLiveFeed: View {
                 // 刻意复用分页这一个手势，不再叠第二层 simultaneousGesture，避免影响上滑换台。
                 if model.entered, DYLiveRoomSwipe.isHorizontal(width: value.translation.width, height: value.translation.height) {
                     switch DYLiveRoomSwipe.action(width: value.translation.width, clean: model.clean) {
-                    case .clean: withAnimation(.easeInOut(duration: 0.2)) { model.clean = true }
+                    case .clean: withAnimation(DYMotion.panel) { model.clean = true }
                     case .leave: model.leaveRoom()
-                    case .restore: withAnimation(.easeInOut(duration: 0.2)) { model.clean = false }
+                    case .restore: withAnimation(DYMotion.panel) { model.clean = false }
                     case .none: break
                     }
                     scrollEndTask?.cancel(); userScrolling = false; gestureStartID = nil
@@ -2844,7 +2848,7 @@ private struct DYLiveRoomPage: View {
                     Color.clear.allowsHitTesting(false)
                 } else if model.clean {
                     // 清屏：界面上什么都不留（官方同款），点任意处或左滑恢复，再右滑退出
-                    Button { withAnimation(.easeInOut(duration: 0.2)) { model.clean = false } } label: {
+                    Button { withAnimation(DYMotion.panel) { model.clean = false } } label: {
                         Color.clear.contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -3159,7 +3163,7 @@ private struct DYLiveRoomPage: View {
             if canFill {
                 Button(model.fillScreen ? "显示完整画面" : "铺满屏幕",
                        systemImage: model.fillScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") {
-                    withAnimation(.easeInOut(duration: 0.2)) { model.fillScreen.toggle() }
+                    withAnimation(DYMotion.panel) { model.fillScreen.toggle() }
                 }
                 .accessibilityIdentifier("live.room.fill")
             }
@@ -3299,7 +3303,7 @@ private struct DYLiveRoomPage: View {
 
     /// 铺满 / 还原（预览和进房都一直显示）：画面和屏幕同方向时裁剪铺满（横对横、竖对竖）；方向不同点了画面不变
     private var fillButton: some View {
-        Button { withAnimation(.easeInOut(duration: 0.2)) { model.fillScreen.toggle() } } label: {
+        Button { withAnimation(DYMotion.panel) { model.fillScreen.toggle() } } label: {
             Image(systemName: model.fillScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                 .font(.dyMediaName)
                 .foregroundStyle(theme.media.onMedia.color(for: scheme))

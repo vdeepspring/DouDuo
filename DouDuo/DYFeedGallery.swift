@@ -9,12 +9,9 @@ final class DYFeedGallery {
     static let shared = DYFeedGallery()
 
     /// 每 10 条里 1 条：两条图文之间至少隔这么多条别的
-    nonisolated static let gap = 9
+    nonisolated static let gap = DYFeedModel.galleryGap
     /// 插入点离当前条至少这么远：紧跟着的两条播放器已经备好，插在前面会白备
     nonisolated static let lead = 3
-    /// 单张图多是一句心情配一张图，不要；点赞太少的多是冷门和商家号，也不要
-    nonisolated static let minImages = 2
-    nonisolated static let minLikes = 100
     nonisolated static let perSeed = 2
     /// 存货少于这么多才去要；一轮最多问几个起点
     nonisolated static let stockTarget = 2
@@ -52,7 +49,7 @@ final class DYFeedGallery {
 
     /// 这条图文要不要
     nonisolated static func wanted(_ a: DYAweme) -> Bool {
-        a.images.count >= minImages && a.stats.digg >= minLikes && a.live == nil && a.isAd != true
+        DYFeedModel.galleryWanted(a) && a.live == nil && a.isAd != true
     }
 
     /// 选起点：看完 / 点赞过的和还没刷到的交替着来。划走的、图文、直播、广告、问过的不选，同作者不重复
@@ -140,9 +137,10 @@ final class DYFeedGallery {
         nextRound = now.addingTimeInterval(captcha ? 1800 : 300)
     }
 
-    /// 存货不够就去要一轮，一个一个问，够了就停。由推荐页的 2 秒定时器触发
+    /// 存货不够就去要一轮，一个一个问，够了就停。推荐自己带来的图文还有剩就不要（App 推荐图文本来就多）。由推荐页的 2 秒定时器触发
     func topUp(_ bridge: DouyinBridge, feed: DYFeedModel, current: Int) async {
         guard !fetching, stock.count < Self.stockTarget, Date() >= nextRound,
+              !feed.pool.contains(where: { !$0.images.isEmpty }),
               !feed.offlinePlayback, !feed.landscapeOnlyActive, !feed.loading else { return }
         let seeds = pickSeeds(feed.items, current: current, liked: feed.liked)
         guard !seeds.isEmpty else { return }

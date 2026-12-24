@@ -16,7 +16,13 @@ enum DYGalleryAudioGate {
 final class DYGalleryAudio: ObservableObject {
     private var player: AVQueuePlayer?
     private var looper: AVPlayerLooper?
-    private var currentURL: URL?
+    /// 同一段配乐的几个地址，前面的连不上就换下一个
+    private var sources: [URL] = []
+    /// 还没试的地址；patient = 不限时等
+    private var attempts: [(url: URL, patient: Bool)] = []
+    private var loadTimeout: Task<Void, Never>?
+    /// 几个地址都试过了还是不行；再划回这一条、或点继续时重新试
+    private var gaveUp = false
     private var wantsPlay = false
     private var mutedNow = false
     private var suspended = false
@@ -24,6 +30,7 @@ final class DYGalleryAudio: ObservableObject {
     private var itemObs: NSKeyValueObservation?
     private var statusObs: NSKeyValueObservation?
     private var rateObs: NSKeyValueObservation?
+    private var looperObs: NSKeyValueObservation?
     private var playRequestedAt: CFAbsoluteTime?
 
     /// 用户点了画面暂停；换到别的作品、或这一页重新出现时自动恢复
@@ -31,18 +38,19 @@ final class DYGalleryAudio: ObservableObject {
 
 
     /// 只在页面成为当前页且未被遮罩挡住时播放；切走/进后台立刻停
-    func sync(url: URL?, active: Bool, muted: Bool, uncovered: Bool = true, clearSuspended: Bool = false) {
+    func sync(urls: [URL], active: Bool, muted: Bool, uncovered: Bool = true, clearSuspended: Bool = false) {
         mutedNow = muted
         self.uncovered = uncovered
         if clearSuspended { suspended = false }
-        if currentURL != url {
+        if sources != urls {
             teardown()
-            currentURL = url
+            sources = urls
             userPaused = false
         }
-        wantsPlay = active && url != nil
-        guard let url else { return }
-        if player == nil { build(url) }
+        let becameActive = active && !wantsPlay
+        wantsPlay = active && !urls.isEmpty
+        guard !urls.isEmpty else { return }
+        if player == nil, !gaveUp || becameActive { load() }
         apply()
     }
 
@@ -59,9 +67,42 @@ final class DYGalleryAudio: ObservableObject {
 
     /// 单击画面：暂停 / 继续背景音乐（与视频的单击一致）
     func togglePause() {
-        guard player != nil else { return }
+        guard !sources.isEmpty else { return }
         userPaused.toggle()
         DYLiveModel.log("DDGALLERY 单击 paused=\(userPaused)")
+        if !userPaused, gaveUp { load() }
+        apply()
+    }
+
+    /// 从头试一轮：每个地址限时等，都不行再回到第一个慢慢等（网慢时不会一直掐断）
+    private func load() {
+        gaveUp = false
+        attempts = sources.map { ($0, false) }
+        if let first = sources.first { attempts.append((first, true)) }
+        next()
+    }
+
+    private func next() {
+        dropPlayer()
+        guard !attempts.isEmpty else {
+            gaveUp = true
+            DYLiveModel.log("DDGALLERY 音乐加载失败，\(sources.count) 个地址都不行")
+            return
+        }
+        let (url, patient) = attempts.removeFirst()
+        build(url)
+        guard !patient else { return }
+        loadTimeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(DYStreamPlan.firstByteTimeout))
+            guard !Task.isCancelled else { return }
+            self?.swap(from: url, why: "超时")
+        }
+    }
+
+    /// 换下一个地址；暂停、静音、是否当前页都不变，由 apply 照旧决定出不出声
+    private func swap(from url: URL, why: String) {
+        DYLiveModel.log("DDGALLERY 音乐换地址 \(url.host ?? "-") \(why) left=\(attempts.count)")
+        next()
         apply()
     }
 
@@ -70,20 +111,35 @@ final class DYGalleryAudio: ObservableObject {
         let q = AVQueuePlayer()
         q.automaticallyWaitsToMinimizeStalling = true
         q.isMuted = mutedNow
-        looper = AVPlayerLooper(player: q, templateItem: item)
+        let loop = AVPlayerLooper(player: q, templateItem: item)
+        looper = loop
         player = q
-        observeReadiness(q)
+        // 地址连不上时失败记在循环器上，队列里根本不会出现播放项，只看 currentItem 等不到
+        looperObs = loop.observe(\.status, options: [.initial, .new]) { [weak self, weak q] loop, _ in
+            guard loop.status == .failed else { return }
+            let err = (loop.error as NSError?).map { "\($0.domain)/\($0.code)" } ?? "-"
+            Task { @MainActor [weak self, weak q] in
+                guard let self, let q, self.player === q else { return }
+                self.swap(from: url, why: err)
+            }
+        }
+        observeReadiness(q, url)
     }
 
     /// 音乐数据到位后先 preroll：切到当前页时 play() 能立刻出声，不用再等缓冲。
-    private func observeReadiness(_ q: AVQueuePlayer) {
+    private func observeReadiness(_ q: AVQueuePlayer, _ url: URL) {
         itemObs = q.observe(\.currentItem, options: [.initial, .new]) { [weak self, weak q] _, _ in
             Task { @MainActor [weak self, weak q] in
                 guard let self, let q else { return }
                 self.statusObs = q.currentItem?.observe(\.status, options: [.initial, .new]) { [weak self, weak q] item, _ in
-                    guard item.status == .readyToPlay else { return }
+                    let status = item.status
+                    guard status != .unknown else { return }
+                    let err = (item.error as NSError?).map { "\($0.domain)/\($0.code)" } ?? "-"
                     Task { @MainActor [weak self, weak q] in
-                        guard let self, let q, self.player === q, q.rate == 0, !self.wantsPlay else { return }
+                        guard let self, let q, self.player === q else { return }
+                        if status == .failed { self.swap(from: url, why: err); return }
+                        self.loadTimeout?.cancel()
+                        guard q.rate == 0, !self.wantsPlay else { return }
                         q.preroll(atRate: 1) { _ in }
                     }
                 }
@@ -116,16 +172,25 @@ final class DYGalleryAudio: ObservableObject {
     }
 
     func teardown() {
+        dropPlayer()
+        wantsPlay = false
+        gaveUp = false
+        attempts = []
+        sources = []
+    }
+
+    private func dropPlayer() {
+        loadTimeout?.cancel()
+        loadTimeout = nil
         itemObs = nil
         statusObs = nil
         rateObs = nil
+        looperObs = nil
         playRequestedAt = nil
-        wantsPlay = false
         player?.pause()
         looper?.disableLooping()
         looper = nil
         player = nil
-        currentURL = nil
     }
 }
 
@@ -224,7 +289,8 @@ struct DYImageGallery: View {
     let images: [String]
     /// 实况照片的短视频地址，下标与 images 对齐；空串或越界表示这张是普通照片
     var liveVideos: [String] = []
-    let musicURL: URL?
+    /// 同一段配乐的几个地址，按顺序试
+    let musicURLs: [URL]
     let isActive: Bool
     let muted: Bool
     var hidesIndex = false
@@ -232,12 +298,16 @@ struct DYImageGallery: View {
     var onDoubleTap: (() -> Void)? = nil
 
     @Environment(\.ddCoverLevel) private var coverLevel
+    @Environment(\.dyUnderPushedPage) private var underPushedPage
     @Environment(\.dyCommentVideoFrame) private var commentFrame
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var audio = DYGalleryAudio()
     @State private var playbackID = UUID()
     @State private var prefetchTask: Task<Void, Never>?
     @State private var page = 0
+    /// 没加载出来的页；重试次数一变，那一页的图就重新加载
+    @State private var failedPages: Set<Int> = []
+    @State private var retries: [Int: Int] = [:]
 
     private var currentURL: URL? { images.indices.contains(page) ? URL(string: images[page]) : nil }
 
@@ -246,8 +316,8 @@ struct DYImageGallery: View {
         return URL(string: liveVideos[index])
     }
 
-    private func syncAudio(url: URL?, active: Bool, muted: Bool) {
-        audio.sync(url: url, active: active, muted: muted, uncovered: DDPlayback.shared.isUncovered(level: coverLevel))
+    private func syncAudio(urls: [URL], active: Bool, muted: Bool) {
+        audio.sync(urls: urls, active: active, muted: muted, uncovered: DDPlayback.shared.isUncovered(level: coverLevel))
     }
 
     /// 横划前就把图片下好并解码好：当前页预取全部，相邻页先取前两张。
@@ -276,11 +346,14 @@ struct DYImageGallery: View {
                 GeometryReader { g in
                 let frame = g.frame(in: .global)
                 ZStack {
-                    CachedAsyncImage(url: URL(string: s)) { img in
-                        img.resizable().scaledToFit()
-                    } placeholder: {
-                        ProgressView()
+                    CachedAsyncImage(url: URL(string: s)) { phase in
+                        switch phase {
+                        case .success(let img): img.resizable().scaledToFit()
+                        case .empty: ProgressView()
+                        case .failure: Color.clear.onAppear { failedPages.insert(index) }
+                        }
                     }
+                    .id(retries[index] ?? 0)
                     // 实况照片：当前这一页循环播放配套短视频（静音，背景音乐照常），出画面后淡入盖住静态图
                     if let live = liveURL(at: index), isActive, page == index {
                         DYLiveClipView(url: live)
@@ -323,36 +396,60 @@ struct DYImageGallery: View {
         // 双击点赞优先，单击暂停/继续音乐。手指一滑动就不算点，不会一边翻图一边暂停
         .gesture(DYStillTap(taps: 2) { onDoubleTap?() })
         .gesture(DYStillTap(taps: 1) { audio.togglePause() })
+        // 放在点按手势外层：点重试不会顺带暂停音乐
+        .overlay {
+            if failedPages.contains(page) {
+                Button {
+                    failedPages.remove(page)
+                    retries[page, default: 0] += 1
+                } label: {
+                    Label("图片加载失败，点按重试", systemImage: "arrow.clockwise")
+                        .font(.subheadline)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 44)
+                        .background(.black.opacity(0.5), in: .capsule)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("douyin.gallery.retry")
+            }
+        }
         .onChange(of: page) { _, p in DYLiveModel.log("DDGALLERY 翻到 \(p + 1)/\(images.count)") }
         .accessibilityIdentifier("douyin.gallery")
         .onAppear {
+            DYPushedPage.shared.cancel(playbackID)
             let uncovered = DDPlayback.shared.isUncovered(level: coverLevel)
-            DYLiveModel.log("DDGALLERY 打开 n=\(images.count) music=\(musicURL?.host ?? "-") active=\(isActive) muted=\(muted) cover=\(coverLevel) uncovered=\(uncovered)")
+            DYLiveModel.log("DDGALLERY 打开 n=\(images.count) music=\(musicURLs.first?.host ?? "-") active=\(isActive) muted=\(muted) cover=\(coverLevel) uncovered=\(uncovered)")
             DDPlayback.shared.register(
                 playbackID,
                 stop: { audio.setSuspended(true) },
                 start: { audio.resume(uncovered: DDPlayback.shared.isUncovered(level: coverLevel)) },
                 coverLevel: coverLevel
             )
-            syncAudio(url: musicURL, active: isActive, muted: muted)
+            syncAudio(urls: musicURLs, active: isActive, muted: muted)
             prefetch()
         }
         .onDisappear {
             prefetchTask?.cancel()
-            DDPlayback.shared.unregister(playbackID)
-            audio.teardown()
+            let leave = {
+                DDPlayback.shared.unregister(playbackID)
+                audio.teardown()
+            }
+            // 作者页推入时先留着：返回后配乐接着放，用户按过的暂停也还在
+            if underPushedPage { DYPushedPage.shared.hold(playbackID, cleanup: leave) } else { leave() }
         }
         .onChange(of: isActive) { _, active in
-            syncAudio(url: musicURL, active: active, muted: muted)
+            syncAudio(urls: musicURLs, active: active, muted: muted)
             if active { prefetch() }
         }
         .onChange(of: muted) { _, m in
-            syncAudio(url: musicURL, active: isActive, muted: m)
+            syncAudio(urls: musicURLs, active: isActive, muted: m)
         }
-        .onChange(of: musicURL) { _, url in
-            syncAudio(url: url, active: isActive, muted: muted)
+        .onChange(of: musicURLs) { _, urls in
+            syncAudio(urls: urls, active: isActive, muted: muted)
         }
         .onChange(of: images) { _, list in
+            failedPages = []
             if !list.isEmpty { prefetch() }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
@@ -360,7 +457,7 @@ struct DYImageGallery: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             let uncovered = DDPlayback.shared.isUncovered(level: coverLevel)
-            audio.sync(url: musicURL, active: isActive, muted: muted, uncovered: uncovered, clearSuspended: uncovered)
+            audio.sync(urls: musicURLs, active: isActive, muted: muted, uncovered: uncovered, clearSuspended: uncovered)
         }
     }
 }

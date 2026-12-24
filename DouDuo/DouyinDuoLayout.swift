@@ -145,6 +145,8 @@ enum DYDuoMetrics {
 struct DYFeedRailEntry {
     let id: String
     let tab: DYTab
+    /// 前后相邻的页也会交上来，翻页时跟着一起滑；平时只显示当前条的
+    let isCurrent: Bool
     let actions: AnyView
 }
 
@@ -498,8 +500,8 @@ struct DYPanelDismissGesture: ViewModifier {
 
 /// 打开 / 关闭评论：面板滑动和画面缩放用同一条曲线，同时开始、同时到位
 enum DYCommentMotion {
-    static let seconds = 0.25
-    static let animation = Animation.easeOut(duration: seconds)
+    static let seconds = DYMotion.panelSeconds
+    static let animation = DYMotion.panel
 }
 
 /// 把 0…1 的进度逐帧交给内容，画面的填充方式和缩放才能在同一帧一起变
@@ -749,7 +751,7 @@ private struct DYEdgePanelSurface<Panel: View>: View {
                     dragOffset = min(height, max(0, offset))
                 }, finish: { shouldClose in
                     if shouldClose { onClose() }
-                    else { withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { dragOffset = 0 } }
+                    else { withAnimation(reduceMotion ? nil : DYMotion.panel) { dragOffset = 0 } }
                 }))
         }
         .frame(width: width, height: height, alignment: .top)
@@ -927,8 +929,8 @@ struct DYCommentPlayerLayout<Video: View>: View {
             .onChange(of: layout.resident && layout.sideBySide, initial: true) { _, bookFold in
                 bookFoldComments = bookFold
             }
-            .animation(!searchPresented && layout.sideBySide ? .snappy : nil, value: showComments)
-            .animation(searchPresented ? nil : .snappy, value: layout.resident)
+            .animation(!searchPresented && layout.sideBySide ? DYMotion.panel : nil, value: showComments)
+            .animation(searchPresented ? nil : DYMotion.panel, value: layout.resident)
             .modifier(DYInlineCommentOverlay(placement: placement, bridge: bridge, aweme: commentItem,
                                              focus: focus,
                                              sheetVideoFrame: DYInlineCommentPlacement.sheetVideoFrame(

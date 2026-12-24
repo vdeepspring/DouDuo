@@ -33,7 +33,7 @@ check('static let portraitOnlyKey = "douyin_portrait_only_v1"' in extras
       and 'var portraitOnlyActive: Bool { !screenWide && defaults.bool(forKey: "douyin_portrait_only_v1") }' in model,
       "竖屏只放竖屏：键名一致，只在竖着看时生效")
 fill = model[model.index("fill("):]
-check("portraitOnlyActive ? Self.fitsPortrait" in fill and "pool.firstIndex(where: fits)" in fill, "直播按自己标的方向，图文算竖屏")
+check("portraitOnlyActive ? Self.fitsPortrait" in fill and "fits($0) && (due || $0.images.isEmpty)" in fill, "直播按自己标的方向，图文算竖屏")
 check("private var portraitOnly = false" in settings and "settings.portrait.only" in settings, "设置页默认关")
 check(life.count(".onChange(of: portraitOnly) { _, _ in host.remixUpcoming() }") == 1, "切换后重排后面的")
 sys.exit(1 if fails else 0)

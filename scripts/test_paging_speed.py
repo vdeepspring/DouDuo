@@ -11,12 +11,12 @@ SOURCE = (ROOT / 'DouDuo/DYPagingSpeed.swift').read_text()
 class PagingSpeedTests(unittest.TestCase):
     def test_preference_defaults_and_durations(self):
         enum = SOURCE[SOURCE.index('enum DYPagingSpeed:'):SOURCE.index('/// Attach inside the ScrollView')]
-        code = 'import Foundation\n' + enum + '''
+        code = 'import Foundation\nenum DYMotion { static let pageSeconds: TimeInterval = 0.11 }\n' + enum + '''
 precondition(DYPagingSpeed.resolved("invalid") == .standard)
 precondition(DYPagingSpeed.resolved("") == .standard)
 precondition(DYPagingSpeed.standard.duration == nil)
 precondition(DYPagingSpeed.fast.duration == 0.18)
-precondition(DYPagingSpeed.faster.duration == 0.10)
+precondition(DYPagingSpeed.faster.duration == 0.11)
 let suite = "paging-test-" + UUID().uuidString
 let defaults = UserDefaults(suiteName: suite)!
 defer { defaults.removePersistentDomain(forName: suite) }
@@ -82,6 +82,41 @@ print("paging decision passed")
         self.assertLess(SOURCE.index('dragBaseID = targetID ?? currentID()'), SOURCE.index('stop()\n        dragStartY'))
         self.assertIn('let dragged = scrollView.contentOffset.y - startY', SOURCE)
         self.assertNotIn('abs(velocity.y) > 0.6', SOURCE)
+    def test_official_motion_and_rail_follow(self):
+        # 官方 60 帧录屏第三次翻页：松手后每帧走完的比例（松手时刻落在两帧之间，允许整体错开不到一帧）
+        motion = SOURCE[SOURCE.index('enum DYMotion {'):SOURCE.index('/// 翻页时右侧按钮列')]
+        slide = SOURCE[SOURCE.index('@MainActor\nfinal class DYRailSlide'):SOURCE.index('struct DYRailSlideEffect')]
+        code = 'import SwiftUI\nfinal class DYPagingDelegate { var isMoving = false }\n' + motion + slide + """
+let official: [Double] = [42.9, 67.4, 82.7, 91.6, 95.5, 96.5].map { $0 / 96.5 }
+var best = 1.0
+for shift in stride(from: -0.008, through: 0.008, by: 0.001) {
+    var worst = 0.0
+    for (i, v) in official.enumerated() {
+        worst = max(worst, abs(DYMotion.progress((Double(i + 1) / 60 + shift) / DYMotion.pageSeconds) - v))
+    }
+    best = min(best, worst)
+}
+precondition(best < 0.03, "翻页曲线偏离官方录屏 \\(best)")
+typealias R = DYRailSlide
+func at(_ id: String, _ page: CGFloat, fade: CGFloat = 1, current: Bool = false) -> (y: CGFloat, opacity: Double) {
+    R.placement(id: id, current: current, state: .init(ids: ["a", "b", "c"], page: page, pageHeight: 600, origin: "a", fade: fade))
+}
+precondition(R.placement(id: "a", current: true, state: nil) == (0, 1), "静止时显示当前条")
+precondition(R.placement(id: "b", current: false, state: nil) == (0, 0), "静止时相邻条不显示")
+precondition(abs(at("a", 0.1).y + 60) < 0.01 && at("a", 0.1).opacity < 1, "旧按钮跟着往上走并变淡")
+precondition(abs(at("b", 0.9).y - 60) < 0.01 && at("b", 0.9).opacity > 0.7 && at("b", 0.7).opacity == 0, "新按钮从下面进来，过了导航胶囊才显出来")
+precondition(at("a", 0.14).opacity == 0, "旧按钮碰到时间之前淡完")
+precondition(at("a", 0.1, fade: 0).opacity == 0, "松手后旧按钮很快淡完")
+precondition(at("b", 1) == (0, 1) && at("a", 1).opacity == 0, "停稳时只剩新按钮")
+precondition(at("c", 0.5).opacity == 0, "隔一页的不露面")
+precondition(at("x", 0.5, current: true) == (0, 1), "不在这个列表里的当前条不受影响")
+print("motion passed")
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'main.swift'; path.write_text(code)
+            result = subprocess.run(['swift', str(path)], text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('motion passed', result.stdout)
     def test_scope_and_standard_path(self):
         feed = (ROOT / 'DouDuo/DouyinFeedView.swift').read_text()
         extras = (ROOT / 'DouDuo/DouyinExtras.swift').read_text()
@@ -93,7 +128,12 @@ print("paging decision passed")
         self.assertEqual(feed.count('DYFeedPager('), 1)
         self.assertNotIn('ScrollView(.vertical) {\n                    LazyVStack(spacing: 0) {\n                        ForEach(feed.items)', feed)
         self.assertEqual(extras.count('.background(DYPagingSpeedBridge('), 2)
-        self.assertNotIn('DYPagingSpeedBridge', live)
+        # 直播间也用这套收尾，但不能碰短视频的出声权交接
+        self.assertEqual(live.count('.background(DYPagingSpeedBridge('), 1)
+        self.assertIn('isFeed: false))', live)
+        for line in SOURCE.splitlines():
+            if 'DDAudioFloor.cancel(' in line: self.assertIn('if isFeed', line)
+        self.assertIn('if isFeed { DDAudioFloor.commit(targetID, via: "settle") }', SOURCE)
         self.assertIn('guard let duration else { detach(); return }', SOURCE)
         self.assertIn('reduceMotion ? nil', SOURCE)
         # 维护者定稿：固定「更快」，不提供菜单

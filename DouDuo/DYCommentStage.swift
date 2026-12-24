@@ -160,9 +160,9 @@ struct DYCommentStage<Feed: View, Author: View>: View {
             lastTouch = Date()
         }
         .background(Color.black.ignoresSafeArea())
-        .animation(showSearch ? nil : .snappy, value: layout.resident)
-        .animation(!showSearch && layout.sideBySide ? .snappy : nil, value: showComments)
-        .animation(showSearch ? nil : .snappy, value: authorPane?.id)
+        .animation(showSearch ? nil : DYMotion.panel, value: layout.resident)
+        .animation(!showSearch && layout.sideBySide ? DYMotion.panel : nil, value: showComments)
+        .animation(showSearch ? nil : DYMotion.panel, value: authorPane?.id)
         .modifier(DYInlineCommentOverlay(placement: placement, bridge: bridge, aweme: aweme,
                                          sheetVideoFrame: DYInlineCommentPlacement.sheetVideoFrame(
                                             geo, aweme: aweme,

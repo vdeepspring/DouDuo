@@ -9,6 +9,8 @@ enum DYStreamPlan {
     static let idleRequestMax: TimeInterval = 30
     /// 在后台待了这么久才作废旧连接（短暂下拉控制中心不动）
     static let reviveAfterBackground: TimeInterval = 2
+    /// 换节点：这么久一个字节都没来就换下一个地址
+    static let firstByteTimeout: TimeInterval = 3
 
     /// 当前播放的条：比播放位置多下几秒（流量 / 不卡 的平衡点）
     /// 刷视频大多看几秒就划走，多下的基本白下：压到 20 / 15 秒，省流量也少让 Wi-Fi 满速收包发热

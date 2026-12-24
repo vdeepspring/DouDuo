@@ -14,7 +14,7 @@ struct DYSettingsScreen: View {
     @AppStorage(DYLaunchMute.key) private var launchMuted = false
     @AppStorage(DYAutoPiP.storageKey) private var autoPiP = false
     @AppStorage("douyin_danmaku_v1") private var danmakuEnabled = true
-    @AppStorage(DYOpenDy.preferenceKey) private var appFeed = false
+    @AppStorage(DYOpenDy.preferenceKey) private var appFeed = DYOpenDy.defaultOn
     @AppStorage(DYFeedExtras.shortOnlyKey) private var shortOnly = 0
     @AppStorage(DYFeedExtras.portraitOnlyKey) private var portraitOnly = false
     @AppStorage(DYDMNotificationSettings.notifyKey) private var dmNotifications = true
@@ -80,7 +80,7 @@ struct DYSettingsScreen: View {
                     NavigationLink("内容过滤") { DYFeedFilterScreen() }
                         .accessibilityIdentifier("settings.feed.filter")
                 } header: { Text("推荐") } footer: {
-                    Text("开启后，OpenDy 会向抖音注册匿名设备，使用当前登录态获取 App 推荐。不可用时自动切回网页推荐。")
+                    Text("默认开启。OpenDy 会向抖音注册匿名设备，使用当前登录态获取 App 推荐。不可用时自动切回网页推荐。")
                     Text("只跳过不符合的视频，图文和直播照常显示。选了短视频时长后，横着看也只放横屏视频。")
                 }
 

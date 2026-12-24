@@ -28,6 +28,11 @@ func (f *fixtureTransport) Do(_ context.Context, r *sdk.Request) (*sdk.Response,
 		body = []byte(`{"status_code":0,"aweme_detail":{"aweme_id":"123","desc":"detail"}}`)
 	case "/aweme/v1/related/feed/":
 		body = []byte(`{"status_code":0,"aweme_list":[{"aweme_id":"456"}]}`)
+	case "/aweme/v1/user/profile/self/":
+		body = []byte(`{"status_code":8,"status_msg":"not logged in"}`)
+		if strings.Contains(r.Headers["Cookie"], "sessionid=fixture") {
+			body = []byte(`{"status_code":0,"user":{"uid":"777","sec_uid":"sec"}}`)
+		}
 	default:
 		return nil, errors.New("unexpected request")
 	}
@@ -40,7 +45,7 @@ func TestRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	transport := new(fixtureTransport)
-	client, err := sdk.NewClient(sdk.Options{Transport: transport, ProfileStore: store})
+	client, err := sdk.NewClient(sdk.Options{Transport: transport, ProfileStore: store, Device: handset})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,6 +78,9 @@ func TestRead(t *testing.T) {
 		if u.Query().Get("pull_type") != c.pull || u.Query().Get("max_cursor") != c.cursor {
 			t.Fatalf("wrong pagination at %d", i)
 		}
+		if u.Query().Get("device_type") != "SM-F9710" || !strings.Contains(r.Headers["User-Agent"], "; SM-F9710; Build/CP2A.260605.016;") {
+			t.Fatalf("wrong handset: %s", r.Headers["User-Agent"])
+		}
 		if strings.Contains(r.Headers["Cookie"], "sessionid=fixture") != (cookies != "") || strings.Contains(r.Headers["Cookie"], "unrelated") {
 			t.Fatal("wrong cookie scope")
 		}
@@ -82,6 +90,11 @@ func TestRead(t *testing.T) {
 	}
 	if items, err := read("detail", "b", "", "123"); err != nil || len(items) != 1 || items[0].Desc != "detail" {
 		t.Fatal("detail", err)
+	}
+	for cookies, want := range map[string]string{"sessionid=fixture": "account:777", "": "login"} {
+		if got := s.account(t.Context(), "", cookies); got != want || !client.Session().Empty() {
+			t.Fatalf("account = %q, want %q", got, want)
+		}
 	}
 	if items, err := read("related", "b", "", "123"); err != nil || len(items) != 1 || items[0].ID != "456" {
 		t.Fatal("related", err)

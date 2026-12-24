@@ -231,13 +231,13 @@ struct DYFeedLivePage: View {
     }
 
     private var railEntry: [DYFeedRailEntry] {
-        guard isCurrent, let rootRailTab else { return [] }
+        guard let rootRailTab else { return [] }
         // 沉浸时侧栏只留退出沉浸，位置与视频页一致
         if menuImmersive {
-            return [DYFeedRailEntry(id: item.id, tab: rootRailTab, actions: AnyView(immersiveColumn))]
+            return [DYFeedRailEntry(id: item.id, tab: rootRailTab, isCurrent: isCurrent, actions: AnyView(immersiveColumn))]
         }
         // TikTok 概念版：按钮排在标题下面（tiktokBar），右侧不出列
-        return [DYFeedRailEntry(id: item.id, tab: rootRailTab, actions: AnyView(conceptActions))]
+        return [DYFeedRailEntry(id: item.id, tab: rootRailTab, isCurrent: isCurrent, actions: AnyView(conceptActions))]
     }
 
     /// TikTok 概念版：推荐流里刷到直播也把按钮放到标题下面，跟视频同一排位置（沉浸时不画）

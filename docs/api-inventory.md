@@ -10,9 +10,9 @@
 
 推荐流 `tab/feed`· `aweme/detail` · `aweme/post` · `aweme/favorite` · `aweme/listcollection` · `aweme/collect` · `comment/list` · `comment/list/reply` · `comment/publish` · `comment/digg` · `comment/delete` · `commit/item/digg` · `commit/item/collect` · `commit/follow/user` · `commit/dislike/item` · `follow/feed` · `user/profile/self` · `user/profile/other` · `user/following/list` · `user/follower/list` · `history/read` · `history/write` · `watchlater/list` · `search/item` · `search/sug` · `general/search/single` · `api/suggest_words` · `hot/search/list` · `notice` · `notice/count` · `danmaku/get_v2` · `danmaku/post_v2` · `danmaku/delete_v2` · `emoji/list`
 
-## OpenDy 可选只读接口
+## OpenDy 只读接口（默认开启，可关闭）
 
-「设置 → 推荐 → App 推荐（OpenDy）」默认关闭。以下接口独立于上面的 Web 清单。
+「设置 → 推荐 → App 推荐（OpenDy）」默认开启。以下接口独立于上面的 Web 清单。
 
 | 接口 | 用途 |
 | --- | --- |

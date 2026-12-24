@@ -18,7 +18,7 @@ struct DYFeedLifecycle<Host: DYRecommendFeedHost>: ViewModifier {
     @AppStorage(DYHashtagFilter.storageKey) private var blockedHashtags = ""
     @AppStorage(DYFeedExtras.liveKey) private var feedLiveOn = true
     @AppStorage(DYFeedExtras.adKey) private var feedAdsOn = true
-    @AppStorage(DYOpenDy.preferenceKey) private var appFeed = false
+    @AppStorage(DYOpenDy.preferenceKey) private var appFeed = DYOpenDy.defaultOn
     @AppStorage(DYFeedExtras.shortOnlyKey) private var shortOnlyMax = 0
     @AppStorage(DYFeedExtras.portraitOnlyKey) private var portraitOnly = false
 

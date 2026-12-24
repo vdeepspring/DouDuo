@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/margbug01/opendy/adapters"
@@ -24,17 +25,54 @@ type source struct {
 
 var app source
 
-func (s *source) request(ctx context.Context, path, generation, cookies, action, id string) ([]model.Aweme, error) {
+// handset is a mainland Galaxy Z Fold8 (inner screen). It only applies to newly registered
+// profiles, so changing it needs a new profile path on the Swift side.
+var handset = model.Device{
+	Brand:      "samsung",
+	Model:      "SM-F9710",
+	OSVersion:  "17",
+	OSAPI:      37,
+	Build:      "CP2A.260605.016",
+	Resolution: "1848*2448",
+	DPI:        420,
+}
+
+// open installs the login for one call. The caller must clear it afterwards.
+func (s *source) open(path, cookies string) error {
 	if s.client == nil {
 		httpClient := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		c, err := adapters.NewClient(path, sdk.Options{Transport: httptransport.NewWithClient(httpClient)})
+		c, err := adapters.NewClient(path, sdk.Options{Transport: httptransport.NewWithClient(httpClient), Device: handset})
 		if err != nil {
-			return nil, err
+			return err
 		}
 		s.client = c
 	}
 	// No session store. Keep only anonymous device metadata and feed pagination between calls.
-	if err := s.client.SetSession(sdk.SessionFromCookies(sdk.ParseCookieHeader(cookies), "")); err != nil {
+	return s.client.SetSession(sdk.SessionFromCookies(sdk.ParseCookieHeader(cookies), ""))
+}
+
+// account reports who the App API takes the login for: "account:<uid>", "login" when it does not
+// recognize one, or a status code.
+func (s *source) account(ctx context.Context, path, cookies string) string {
+	if err := s.open(path, cookies); err != nil {
+		return "error"
+	}
+	defer s.client.ClearSession()
+	p, err := s.client.CheckSession(ctx)
+	var api *sdk.APIError
+	switch {
+	case err == nil:
+		return "account:" + p.UID
+	case errors.Is(err, sdk.ErrNeedLogin):
+		return "login"
+	case errors.As(err, &api):
+		return "status:" + strconv.Itoa(int(api.StatusCode))
+	}
+	return "error"
+}
+
+func (s *source) request(ctx context.Context, path, generation, cookies, action, id string) ([]model.Aweme, error) {
+	if err := s.open(path, cookies); err != nil {
 		return nil, err
 	}
 	defer s.client.ClearSession()
@@ -82,6 +120,9 @@ func DDOpenDyRequest(path, generation, cookies, action, id *C.char) (result *C.c
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
+	if C.GoString(action) == "account" {
+		return C.CString(app.account(ctx, C.GoString(path), C.GoString(cookies)))
+	}
 	items, err := app.request(ctx, C.GoString(path), C.GoString(generation), C.GoString(cookies), C.GoString(action), C.GoString(id))
 	if errors.Is(err, sdk.ErrRateLimited) || errors.Is(err, sdk.ErrVerifyRequired) || errors.Is(err, sdk.ErrNeedLogin) {
 		return C.CString("restricted")

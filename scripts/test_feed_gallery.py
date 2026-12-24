@@ -115,6 +115,8 @@ struct Boom: Error {}
         await g.topUp(b, feed: m, current: 0)
         check(b.asked.count == 1 && g.stock.count == 2, "够了就停 asked=\(b.asked.count)")
         await g.topUp(b, feed: m, current: 0); check(b.asked.count == 1, "有存货不再要")
+        g = DYFeedGallery(); b.asked = []; m.pool = [item("left", pics: 3)]
+        await g.topUp(b, feed: m, current: 0); check(b.asked.isEmpty, "推荐自己带的图文还有剩，不再去要"); m.pool = []
         g = DYFeedGallery(); b.asked = []; b.answer = { _ in throw DYGalleryError.verify }
         await g.topUp(b, feed: m, current: 0); let wait = g.nextRound.timeIntervalSinceNow
         check(b.asked.count == 1 && wait > 1700, "遇到验证立刻停、停半小时")

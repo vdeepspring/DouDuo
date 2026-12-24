@@ -141,6 +141,13 @@ struct DYAweme: Identifiable, Codable, Equatable, Sendable {
         return width / height
     }
     var webURL: URL { URL(string: "https://www.douyin.com/video/\(id)")! }
+    /// 图文配乐的几个地址：图文的 play / playAlt 也是配乐，只是换了服务器
+    var galleryMusicURLs: [URL] {
+        guard musicURL != nil, !images.isEmpty else { return [] }
+        var out: [URL] = []
+        for s in [musicURL, playAlt, play] { if let u = s.flatMap(URL.init(string:)), !out.contains(u) { out.append(u) } }
+        return out
+    }
 }
 
 /// 点赞/收藏的结果：成功 / 没登录 / 其它失败（带原因）
@@ -1964,7 +1971,23 @@ final class DYFeedModel: ObservableObject {
     /// 竖着看且开了「竖屏时只放竖屏视频」（键名同 DYFeedExtras.portraitOnlyKey）：任何补货路径都不放横屏
     var portraitOnlyActive: Bool { !screenWide && defaults.bool(forKey: "douyin_portrait_only_v1") }
 
-    /// 从候选池往列表里排最多 maxN 条，保持推荐原顺序；只放竖屏 / 只放横屏时不合适的留在池里，
+    /// 图文的规矩，哪一路来的都一样：单张图、点赞太少的不要，两条图文之间至少隔 galleryGap 条别的。
+    /// App 推荐（OpenDy）一半以上是图文，还多是单张图，不限量就刷不到视频（2026-12 实测，换请求参数降不下来）
+    nonisolated static let galleryGap = 9
+    nonisolated static let galleryMinImages = 2
+    nonisolated static let galleryMinLikes = 100
+    /// 候选池里最多存几条图文，多了丢最早的
+    nonisolated static let galleryStockCap = 10
+    nonisolated static func galleryWanted(_ a: DYAweme) -> Bool {
+        a.images.count >= galleryMinImages && a.stats.digg >= galleryMinLikes
+    }
+    /// 列表末尾能不能接一条图文。还没有过图文时不用等满一轮
+    var galleryDue: Bool {
+        let since = items.reversed().prefix { $0.images.isEmpty }.count
+        return since + (since == items.count ? Self.galleryGap / 2 : 0) >= Self.galleryGap
+    }
+
+    /// 从候选池往列表里排最多 maxN 条，保持推荐原顺序；没轮到的图文留在池里；只放竖屏 / 只放横屏时不合适的留在池里，
     /// 换个方向拿还能用
     @discardableResult
     func fill(_ maxN: Int) -> Int {
@@ -1972,7 +1995,11 @@ final class DYFeedModel: ObservableObject {
         let fits: (DYAweme) -> Bool = portraitOnlyActive ? Self.fitsPortrait
             : landscapeOnlyActive ? { !Self.isPortrait($0) } : { _ in true }
         var n = 0
-        while n < maxN, let i = pool.firstIndex(where: fits) { items.append(pool.remove(at: i)); n += 1 }
+        while n < maxN {
+            let due = galleryDue
+            guard let i = pool.firstIndex(where: { fits($0) && (due || $0.images.isEmpty) }) else { break }
+            items.append(pool.remove(at: i)); n += 1
+        }
         return n
     }
 
@@ -1995,6 +2022,12 @@ final class DYFeedModel: ObservableObject {
     }
 
     private func trimPool() {
+        var extra = pool.filter { !$0.images.isEmpty }.count - Self.galleryStockCap
+        pool.removeAll { a in
+            guard extra > 0, !a.images.isEmpty else { return false }
+            extra -= 1
+            return true
+        }
         // 超上限：先丢当前用得少的那一类里最早的（横屏限定丢竖屏；竖着看丢横屏，接口横屏本来就多）
         while pool.count > Self.poolCap {
             let dropPortrait = landscapeOnlyActive
@@ -2063,17 +2096,20 @@ final class DYFeedModel: ObservableObject {
             let pageLimit = background ? 3 : portraitOnlyActive ? 16 : 8
             // 推荐流没有永久尾页。空页或 has_more=0 只影响本轮，定时器仍然可以续拉。
             var emptyPages = 0
+            // 上一页一半以上是图文：视频不够，下一页改向网页推荐要（几乎全是视频）
+            var galleryHeavy = false
             while added < enough && pages < pageLimit {
                 try Task.checkCancellation()
                 // 到底仍连续两页无收获时，最多用一次当前视频的相关推荐，再用网页补齐。
                 let seed = pages == 2 && added == 0 ? relatedSeed : nil
                 let page = try await bridge.fetchRecommendations(refresh: refresh && pages == 0,
-                    relatedTo: seed, webOnly: pages >= 2 && added == 0 && seed == nil)
+                    relatedTo: seed, webOnly: seed == nil && (galleryHeavy || pages >= 2 && added == 0))
                 guard !Task.isCancelled, !offlinePlayback, epoch == offlineEpoch else { return added }
                 pages += 1
+                galleryHeavy = !page.isEmpty && page.filter { !$0.images.isEmpty }.count * 2 >= page.count
                 var seen = Set(items.map(\.id)).union(pool.map(\.id)).union(previous)
                 let fresh = unseen(allowedRecommendations(page)).filter { a in
-                    !a.id.isEmpty && (a.play != nil || !a.images.isEmpty || a.live != nil) && seen.insert(a.id).inserted
+                    !a.id.isEmpty && (a.images.isEmpty ? a.play != nil || a.live != nil : Self.galleryWanted(a)) && seen.insert(a.id).inserted
                 }
                 emptyPages = page.isEmpty || (!items.isEmpty && fresh.isEmpty) ? emptyPages + 1 : 0
                 // 账号里已点赞/已收藏的，进页面就是选中态
@@ -2086,7 +2122,7 @@ final class DYFeedModel: ObservableObject {
                 if emptyPages >= 3 || (seed != nil && added > 0) { break }
             }
             if added == 0, !background, portraitOnlyActive, !items.isEmpty { onPortraitShortage?() }
-            DYLiveModel.log("DDMIX added=\(added) pool=\(pool.count) landscapeOnly=\(landscapeOnlyActive) wide=\(screenWide) recent=\(items.suffix(20).filter(Self.isPortrait).count)/\(min(20, items.count))")
+            DYLiveModel.log("DDMIX added=\(added) pages=\(pages) pool=\(pool.count) galleries=\(pool.filter { !$0.images.isEmpty }.count) landscapeOnly=\(landscapeOnlyActive) wide=\(screenWide) recent=\(items.suffix(20).filter(Self.isPortrait).count)/\(min(20, items.count))")
             error = (items.isEmpty && added == 0) ? (DYHashtagFilter(rawValue: defaults.string(forKey: DYHashtagFilter.storageKey) ?? "").tags.isEmpty
                 ? (portraitOnlyActive ? "暂时没刷到竖屏视频，可稍后重试，或在设置里关掉「竖屏时只放竖屏视频」"
                     : defaults.integer(forKey: "douyin_short_only_v1") > 0 ? "这几页没有符合时长的短视频，可稍后重试或在设置里放宽时长"
@@ -2219,6 +2255,14 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     private var authorInPane: Bool { authorSidePanel && !authorExpanded }
     /// 左滑作者页正以整页（而不是侧栏）盖着
     private var authorCovers: Bool { authorFullTarget != nil && !authorInPane }
+    /// 内屏右侧作者栏开着：视频上的按钮和标签栏收起。整页是系统推入的，首页原样留在下面，不收
+    private var authorPaneOpen: Bool { authorFullTarget != nil && showsAuthorPane }
+    /// 从侧栏点「进入主页」：侧栏先留在底下，整页盖严了再收。一起动的话右边会闪一下黑
+    @State private var authorPaneUnder = false
+    private var showsAuthorPane: Bool { authorInPane || authorPaneUnder }
+    /// 整页作者主页交给系统导航推入：返回 / 关注在外屏右侧栏里，由系统跟标签栏一起过渡。
+    /// 自己盖一层滑进来的话，系统不知道在换页，工具栏会先跳到上方，返回时还残留在右侧
+    private var pushedAuthor: DYAweme.Author? { authorCovers ? authorFullTarget : nil }
     @Environment(\.horizontalSizeClass) private var hSize
     @Environment(\.verticalSizeClass) private var vSize
     @State private var showMessages = false
@@ -2286,12 +2330,12 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
         }
         // 单列侧栏：频道和搜索在画面顶上，按画面宽度居中（外屏竖拿画面靠左，要扣掉侧栏那一条）
         .overlay {
-            if !(tab == .live && (live.clean || live.entered)), !commentChromeHidden, authorFullTarget == nil,
+            if !(tab == .live && (live.clean || live.entered)), !commentChromeHidden, !authorPaneOpen,
                !DYImmersiveState.shared.on || DYPlaybackVisibility.shared.paused && !DYImmersiveState.shared.fullPicture {
                 DYSideColumnTabs(tab: tab, onTab: { tapChannel($0, switchTab: selectTab) }, onSearch: { openSearch() })
-                    // 内屏竖拿跟时间中线对齐；横拿和外屏离顶边 12；分屏窄窗排在时间下面，贴近一点
-                    .padding(.top, DYSideColumn.tabsBesideClock(width: feedHost.width) ? 26
-                             : hingeClosed || !DYSideColumn.shared.barAtBottom ? 12 : 4)
+                    // 内屏竖拿跟时间中线对齐；外屏跟摄像头平齐；内屏横拿离顶边 16；分屏窄窗排在时间下面，贴近一点
+                    .padding(.top, DYSideColumn.tabsBesideClock(width: feedHost.width) ? 30
+                             : hingeClosed ? DYSideColumnTabs.cameraTop : !DYSideColumn.shared.barAtBottom ? 16 : 8)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .padding(capsuleOnLeft ? .leading : .trailing,
                              hingeClosed && feedHost.height > feedHost.width ? DYSideColumn.width : 0)
@@ -2299,13 +2343,12 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             }
         }
         .overlayPreferenceValue(DYFeedRailPreference.self) { entries in
-            if !commentChromeHidden, authorFullTarget == nil {
-                let entry = entries.first { $0.tab == tab && (tab != .recommend || $0.id == currentID) }
-                conceptTopRail(entry)
+            if !commentChromeHidden, !authorPaneOpen {
+                conceptTopRail(entries.filter { $0.tab == tab })
             }
         }
         .overlay {
-            if !(tab == .live && (live.clean || live.entered)), !commentChromeHidden, authorFullTarget == nil {
+            if !(tab == .live && (live.clean || live.entered)), !commentChromeHidden, !authorPaneOpen {
                 conceptNavDock
             }
         }
@@ -2350,6 +2393,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
         TabView(selection: columnTab) {
             Tab(value: DYMainTab.home) {
                 chrome
+                    .environment(\.dyUnderPushedPage, authorCovers)
                     .tint(nil)
                     .environment(\.colorScheme, scheme)   // 评论等面板仍跟随系统
                     .background(Color.black.ignoresSafeArea())   // 放视频的地方，出画前保持黑底
@@ -2379,7 +2423,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
         // 选中图标用黑 / 白，不用系统蓝；页面内容里再还原
         .tint(Color.primary)
         // 首页背后是视频：标签栏跟按钮列一样按深色画；信息 / 我的跟随系统
-        .environment(\.colorScheme, columnTab.wrappedValue == .home && authorFullTarget == nil ? .dark : scheme)
+        .environment(\.colorScheme, columnTab.wrappedValue == .home && !authorPaneOpen ? .dark : scheme)
     }
     /// 自己画的图标：当前页实心，其余描边
     private func columnLabel(_ title: String, _ icon: String, _ t: DYMainTab) -> some View {
@@ -2396,12 +2440,34 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     /// 会误判成「外屏横放」，把整个标签栏藏掉
     private var hidesSystemBar: Bool {
         guard !showMessages else { return false }
-        return commentChromeHidden || authorFullTarget != nil || (tab == .live && (live.clean || live.entered))
+        return commentChromeHidden || authorPaneOpen || (tab == .live && (live.clean || live.entered))
             || (DYImmersiveState.shared.on && tab != .live) || hidesConceptNavForLandscape
     }
 
     private var loadedFeed: some View {
-        tabbedChrome.background(DouyinBridgeHost(bridge: bridge).frame(width: 1, height: 1).allowsHitTesting(false))
+        DYPagePush(item: pushedAuthor, onPop: { if authorCovers { closeAuthorFull() } }, onShown: {
+            guard authorPaneUnder else { return }
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) { authorPaneUnder = false }
+        }) {
+            tabbedChrome
+        } page: { a in
+            DYAuthorScreen(bridge: bridge, author: a, onClose: { closeAuthorFull() })
+                .dySwipeRightToClose { closeAuthorFull() }
+        }
+        .ignoresSafeArea()
+        .onChange(of: authorCovers) { _, covers in
+            // 一开始返回就恢复播放。等作者页消失再恢复的话，视频会先播一下、停住、再接着播
+            if covers { DDPlayback.shared.pauseAll(reason: .cover); return }
+            DDPlayback.shared.releaseCover()
+            // 返回动画走完，没再出现的播放页就是真没了，补上收尾
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                if !authorCovers { DYPushedPage.shared.flush() }
+            }
+        }
+        // 签名网页放在导航外面：推入作者页时首页会被系统移走，网页跟着走就取不到数据了
+        .background(DouyinBridgeHost(bridge: bridge).frame(width: 1, height: 1).allowsHitTesting(false))
         .modifier(DYFeedLifecycle(host: self, feed: feed, live: live, handoffID: handoffID, settingsCoverID: settingsCoverID,
                                   onLaunch: { Task { myUser = try? await bridge.selfProfile() } },
                                   debugOpen: debugOpen))
@@ -2577,7 +2643,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     }
 
     private func sidePanelWidth(_ geo: GeometryProxy) -> CGFloat {
-        if authorFullTarget != nil, authorInPane {
+        if authorPaneOpen {
             let m = DYCommentPaneMetrics(geo, isPresented: true, allowsResident: false,
                                          paneFraction: Self.authorPaneFraction(geo), keepsSideBySide: true)
             return geo.size.width - m.videoSize.width
@@ -2592,7 +2658,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                        showSearch: showSearch, isLive: tab == .live,
                        stacksLandscapeComments: stacksLandscapeComments,
                        hidesCommentStatus: hidesCommentStatus, horizontalCommentStatus: horizontalCommentStatus,
-                       authorPane: (id: authorInPane ? authorFullTarget?.id : nil,
+                       authorPane: (id: showsAuthorPane ? authorFullTarget?.id : nil,
                                     workOpen: authorWorkOpen, supportsSidePanel: authorSidePanel),
                        authorPaneFraction: Self.authorPaneFraction(geo),
                        authorPaneSlides: true,
@@ -2600,13 +2666,13 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                        onLiveTap: tab == .recommend ? current?.live.map { l in { enterFeedLive(l.room) } } : nil,
                        feed: { feedArea },
                        author: {
-                           if authorInPane, let a = authorFullTarget {
+                           if showsAuthorPane, let a = authorFullTarget {
                                NavigationStack {
                                    DYAuthorScreen(bridge: bridge, author: a,
                                                   onClose: { closeAuthorFull() },
                                                   onWorkPresentationChange: { authorWorkOpen = $0 },
                                                   inlineChrome: true,
-                                                  onExpand: { authorExpanded = true })
+                                                  onExpand: { authorPaneUnder = true; authorExpanded = true })
                                }
                                .background(Color.ddBackground)
                                .dySwipeRightToClose { closeAuthorFull() }
@@ -2734,26 +2800,8 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                          })
                 .onAppear { DDPlayback.shared.pauseAll(reason: .cover) }
         }
-        // 点头像 / 左滑进作者主页：从右侧推入，跟手势方向一致（fullScreenCover 只能从底部弹，所以用覆盖层）
-        .overlay {
-            if !authorInPane, let a = authorFullTarget {
-                NavigationStack {
-                    DYAuthorScreen(bridge: bridge, author: a,
-                                   onClose: { closeAuthorFull() })
-                }
-                .background(Color.ddBackground.ignoresSafeArea())
-                .dyEdgeBack { closeAuthorFull() }
-                .dySwipeRightToClose { closeAuthorFull() }
-                .accessibilityAddTraits(.isModal)
-                .id(a.id)
-                .transition(.move(edge: .trailing))
-                .zIndex(1)
-                .onAppear { DDPlayback.shared.pauseAll(reason: .cover) }
-                .onDisappear { DDPlayback.shared.releaseCover() }
-            }
-        }
-        .animation(.snappy(duration: 0.3), value: authorFullTarget?.id)
-        .animation(.snappy(duration: 0.3), value: authorExpanded)
+        .animation(DYMotion.panel, value: authorFullTarget?.id)
+        .animation(DYMotion.panel, value: authorExpanded)
         // 右滑关栏时手指底下的作品格子会同时认成一次点击，栏随即被拆，onDismiss 永远不来：
         // 作者页没了就把 authorWorkOpen 归零，否则首页每条都不激活
         .onChange(of: authorFullTarget == nil) { _, gone in
@@ -2778,7 +2826,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     /// 点头像：内外屏都直接进整页，不经过右侧作者栏
     private func openAuthorPage(_ a: DYAweme.Author) { authorExpanded = true; openAuthorFull(a) }
     /// 关左滑打开的作者页：动画交给上面的 .animation(value:)，向右退出
-    private func closeAuthorFull() { authorFullTarget = nil; authorExpanded = false }
+    private func closeAuthorFull() { authorFullTarget = nil; authorExpanded = false; authorPaneUnder = false }
     /// 只在侧栏里跟随：整页盖着时视频划不动；作者栏里点开了作品时，当前条是作者自己的作品，不跟
     private func followCurrentVideoAuthor() {
         guard authorInPane, !authorWorkOpen, let shown = authorFullTarget,
@@ -2799,17 +2847,20 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
 
     /// 概念简洁：右缘上面那根按钮胶囊（当前视频的点赞等；直播频道放直播那一列），坐在导航胶囊正上方
     /// 和概念模式同一套尺寸：列中心对齐屏幕中心；外屏横放等矮屏按可用高度自动收行距、缩图标，绝不压住导航胶囊。
-    private func conceptTopRail(_ entry: DYFeedRailEntry?) -> some View {
+    private func conceptTopRail(_ entries: [DYFeedRailEntry]) -> some View {
         // 直播页不放右侧那根，关注 / 发现 / 铺满在顶上的「更多」里
-        let actions: AnyView? = entry?.actions
-        return GeometryReader { screen in
+        GeometryReader { screen in
             let h = screen.size.height
             // 直板机横屏收起了导航胶囊：不用再给它让位，按整屏高度取尺寸、上下居中
             let navHidden = hidesConceptNavForLandscape
             let layout = navHidden ? DYConceptRailLayout.fitting(h - 24, avatar: false)
                                    : DYConceptRailLayout.forScreen(height: h, avatar: false, items: navItems)
             DDBoostFade {
-                if let actions { actions.id(entry.map { "\($0.tab)-\($0.id)" } ?? "live-channel") }
+                ZStack(alignment: capsuleOnLeft ? .bottomLeading : .bottomTrailing) {
+                    ForEach(entries, id: \.id) { entry in
+                        entry.actions.modifier(DYRailSlideEffect(id: entry.id, current: entry.isCurrent && (tab != .recommend || entry.id == currentID)))
+                    }
+                }
             }
             .environment(\.dyConceptRailLayout, layout)
             // 列宽 54、胶囊宽 44 居中：外边距扣掉多出的一半，按钮和下面那根对齐
@@ -3298,7 +3349,7 @@ struct DYUpstreamVideoPage: View {
                 // 图集也要有背景音乐（原来只翻图、没声音）
                 DYImageGallery(images: item.images,
                                liveVideos: item.liveVideos ?? [],
-                               musicURL: item.musicURL.flatMap(URL.init(string:)),
+                               musicURLs: item.galleryMusicURLs,
                                isActive: isCurrent,
                                muted: muted,
                                onDoubleTap: {
@@ -3383,9 +3434,9 @@ struct DYUpstreamVideoPage: View {
     }
 
     private func railEntry(_ fg: Color) -> [DYFeedRailEntry] {
-        guard isCurrent, onBack == nil, let rootRailTab else { return [] }
+        guard onBack == nil, let rootRailTab else { return [] }
         let column = AnyView(conceptColumn(fg))
-        return [DYFeedRailEntry(id: item.id, tab: rootRailTab, actions: column)]
+        return [DYFeedRailEntry(id: item.id, tab: rootRailTab, isCurrent: isCurrent, actions: column)]
     }
 
     /// 加入稍后再看。抖音确认了才提示成功。
@@ -3459,7 +3510,7 @@ struct DYUpstreamVideoPage: View {
                 .fixedSize(horizontal: false, vertical: true)
                 // 文案短、没有「展开」时，点日期也能看完整信息（城市、AI 生成声明）
                 .contentShape(Rectangle())
-                .onTapGesture { withAnimation(.snappy) { captionExpanded.toggle() } }
+                .onTapGesture { withAnimation(DYMotion.panel) { captionExpanded.toggle() } }
             // 不放音乐行：同款音乐的作品列表接口（music/aweme）被风控拦着，点了也去不了
         }
         .themeShadow(.mediaLabel)
@@ -4949,6 +5000,7 @@ extension DYFeedModel {
             // 图集翻页 / 单击暂停测试：几张图（同一个地址重复）加一段音乐
             if gallery != nil {
                 item.musicURL = ProcessInfo.processInfo.environment["DOUDUO_GALLERY_MUSIC"]
+                if let alt = ProcessInfo.processInfo.environment["DOUDUO_GALLERY_MUSIC_ALT"] { item.playAlt = alt }
             }
             if regionFixture {
                 item.publicationCityCode = id == "hashtag-cat" ? "440300" : id == "hashtag-plain" ? "2197820" : nil

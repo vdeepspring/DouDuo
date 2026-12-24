@@ -1085,17 +1085,30 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
         var candidates = e.source.map { [e.resolved, $0].compactMap { $0 } } ?? e.sources
         if let s = e.source, !candidates.contains(s) { candidates.append(s) }
         if e.source != nil { candidates += e.sources.filter { !candidates.contains($0) } }
-        let knownTotal = e.total
+        let primary = e.sources.first
         e.lock.unlock()
-        for target in candidates {
+        // 播放地址是跳转地址，每次请求可能分到不同节点；App 推荐的视频常分到零散小节点，有的连上了一直不给数据。
+        // 所以前面几次 firstByteTimeout 内一个字节都没来就换，都不行再重新要一次节点，最后这次按会话的超时慢慢等
+        var attempts: [(url: URL, firstByte: TimeInterval?)] = candidates.map { ($0, DYStreamPlan.firstByteTimeout) }
+        var askedAgain = false, nodeFailed = false
+        // 已经写进文件、喂给播放器的位置：换地址从这里接着下，不能从头再喂一遍
+        var start = range.lowerBound
+        while !attempts.isEmpty {
+            let (target, firstByte) = attempts.removeFirst()
+            defer {
+                if attempts.isEmpty, !askedAgain, nodeFailed, let primary {
+                    askedAgain = true
+                    attempts = [(primary, nil)]
+                }
+            }
             try Task.checkCancellation()
             var r = URLRequest(url: target)
             DYMedia.headers.forEach { r.setValue($1, forHTTPHeaderField: $0) }
-            r.setValue("bytes=\(range.lowerBound)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
+            r.setValue("bytes=\(start)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
             do {
                 // 按块收（URLSession 每次给几十 KB），不再逐字节 `for try await b in bytes`：
                 // 逐字节一条 10MB 视频就是一千万次异步迭代，真机分析里是后台 CPU 第一大户（发烫原因之一）
-                let chunks = DYChunkStream(session: session, request: r, priority: level)
+                let chunks = DYChunkStream(session: session, request: r, priority: level, firstByteTimeout: firstByte)
                 // 握手占比：每段网络请求是否复用连接、DNS/建连/TLS 各花多少（只记当前条）
                 chunks.onMetrics = { m in
                     guard DYStreamStore.shared.isCurrent(e.id), let t = m.transactionMetrics.last else { return }
@@ -1127,6 +1140,7 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
                    let slash = cr.split(separator: "/").last { total = Int64(slash) }
                 else if http.statusCode == 200, http.expectedContentLength > 0 { total = http.expectedContentLength }
                 // 换了地址但文件大小不一样 = 另一个清晰度的文件，字节不能混进来
+                e.lock.lock(); let knownTotal = e.total; e.lock.unlock()
                 if let knownTotal, let total, knownTotal != total {
                     lastError = URLError(.badServerResponse)
                     continue
@@ -1137,7 +1151,7 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
                 if let final = http.url, final != target { e.resolved = final }
                 e.lock.unlock()
                 // 200 = 服务器不认 Range，回来的是整条：从 0 写，不直接喂（serve 循环会从本地读）
-                var offset = http.statusCode == 206 ? range.lowerBound : 0
+                var offset = http.statusCode == 206 ? start : 0
                 let feed = http.statusCode == 206 ? sink : nil
                 var buf = Data(); buf.reserveCapacity(64 * 1024)
                 func flush() throws {
@@ -1148,6 +1162,7 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
                     feed?(buf)
                     DYStreamStore.shared.noteFetched(Int64(buf.count))
                     offset += Int64(buf.count)
+                    if http.statusCode == 206 { start = offset }
                     buf.removeAll(keepingCapacity: true)
                 }
                 #if DEBUG
@@ -1171,11 +1186,21 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
                 // 回前台作废的旧连接：不换地址、不清跳转结果，直接抛给调用方从「已写到哪」重算再拉
                 // （serve 已经按块喂过播放器，这里原地重下同一段会把重复字节喂进去）
                 if DYChunkStream.isRevive(error) { throw error }
-                if target == e.resolved { e.lock.lock(); e.resolved = nil; e.lock.unlock() }
+                // 跳到的节点坏了：忘掉它，下一段重新跳转
+                e.lock.lock(); e.resolved = nil; e.lock.unlock()
                 lastError = error
+                if Self.isNodeFailure(error) { nodeFailed = true }
+                DYLiveModel.log("DDSTREAMSWAP \(e.id.suffix(6)) \((error as NSError).code) at=\(start / 1024)KB left=\(attempts.count) again=\(askedAgain) host=\(target.host ?? "-")")
+                if start >= range.upperBound { return }
             }
         }
         throw lastError
+    }
+
+    /// 节点坏了（超时、断开、连不上）再要一次可能就好；没网、服务器明确拒绝的不用再试
+    static func isNodeFailure(_ error: Error) -> Bool {
+        guard let code = (error as? URLError)?.code else { return false }
+        return [.timedOut, .networkConnectionLost, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .secureConnectionFailed].contains(code)
     }
 }
 
@@ -1222,7 +1247,8 @@ final class DYChunkStream: NSObject, URLSessionDataDelegate, @unchecked Sendable
     private var gotResponse: URLResponse?
     private var failed: Error?
 
-    init(session: URLSession, request: URLRequest, priority: Float = 0.15) {
+    /// firstByteTimeout：这么久一个字节都没来就按超时结束；来过数据就不管了，再慢也等
+    init(session: URLSession, request: URLRequest, priority: Float = 0.15, firstByteTimeout: TimeInterval? = nil) {
         var c: AsyncThrowingStream<Data, Error>.Continuation!
         data = AsyncThrowingStream(bufferingPolicy: .unbounded) { c = $0 }
         cont = c
@@ -1233,6 +1259,18 @@ final class DYChunkStream: NSObject, URLSessionDataDelegate, @unchecked Sendable
         t.priority = priority
         task = t
         t.resume()
+        if let firstByteTimeout {
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + firstByteTimeout) { [weak self] in self?.abortIfSilent() }
+        }
+    }
+
+    private var gotData = false, silent = false
+    private func abortIfSilent() {
+        lock.lock()
+        let stop = !gotData && failed == nil
+        if stop { silent = true }
+        lock.unlock()
+        if stop { task?.cancel() }
     }
 
     func response() async throws -> URLResponse {
@@ -1274,6 +1312,7 @@ final class DYChunkStream: NSObject, URLSessionDataDelegate, @unchecked Sendable
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        lock.lock(); gotData = true; lock.unlock()
         cont.yield(data)
     }
 
@@ -1282,6 +1321,7 @@ final class DYChunkStream: NSObject, URLSessionDataDelegate, @unchecked Sendable
         let k = respCont; respCont = nil
         var error = error
         if revived { error = URLError(.networkConnectionLost, userInfo: ["dd.revive": true]) }
+        else if silent, error != nil { error = URLError(.timedOut) }
         if let error { failed = error }
         lock.unlock()
         if let error {

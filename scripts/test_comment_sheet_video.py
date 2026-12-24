@@ -22,7 +22,7 @@ assert 'placement?.videoFrame ?? sheetVideoFrame' in duo
 player = (root / 'DouDuo/ShortVideoPlayer.swift').read_text()
 gallery = (root / 'DouDuo/DYGalleryMusic.swift').read_text()
 assert 'return !aweme.images.isEmpty || aweme.play != nil' in duo
-assert 'static let seconds = 0.25' in duo and 'DYCommentMotion.animation, value: placement != nil' in duo
+assert 'static let seconds = DYMotion.panelSeconds' in duo and 'DYCommentMotion.animation, value: placement != nil' in duo
 assert 'DYCommentLift(progress: showsVideoAboveComments ? 1 : 0)' in player
 assert 'DYCommentMotion.animation, value: showsVideoAboveComments' in player
 assert 'needed(zoom: videoScale, moved: restrictsPlaybackToPane)' in player

@@ -174,6 +174,8 @@ struct DYAweme {
     var duration: Double = 60
     var live: Int? = nil  // 推荐直播条目（只用来判空，见 withoutDisabledLive）
     var isAd: Bool? = nil  // 推荐广告标记（withoutDisabledLive 按「推荐里显示广告」过滤）
+    struct Stats { var digg = 0 }
+    var stats = Stats()  // 图文按点赞数筛（galleryWanted）
 }
 '''
         checks = r'''
@@ -198,11 +200,13 @@ precondition(wide.pool.allSatisfy(DYFeedModel.isPortrait) && wide.pool.count == 
 // 3) 转回竖着看，池里留着的竖屏按原顺序接着放
 wide.screenWide = false
 precondition(wide.fill(3) == 3 && wide.items.suffix(3).map(\.id) == ["w0", "w2", "w4"])
-// 4) 竖屏时只放竖屏视频：横屏留在池里，图文算竖屏
+// 4) 竖屏时只放竖屏视频：横屏留在池里，图文算竖屏，但要隔够条数才放
 preferences.set(true, forKey: "douyin_portrait_only_v1")
 let tall = DYFeedModel(defaults: preferences)
-tall.pool = [DYAweme(id: "wide"), DYAweme(id: "tall", isTallFrame: true), DYAweme(id: "gallery", images: ["fixture"])]
-precondition(tall.portraitOnlyActive && tall.fill(9) == 2 && tall.items.map(\.id) == ["tall", "gallery"] && tall.pool.map(\.id) == ["wide"])
+tall.pool = [DYAweme(id: "wide"), DYAweme(id: "gallery", images: ["fixture"]), DYAweme(id: "tall", isTallFrame: true)]
+precondition(tall.portraitOnlyActive && tall.fill(9) == 1 && tall.items.map(\.id) == ["tall"] && tall.pool.map(\.id) == ["wide", "gallery"])
+tall.pool += (0..<4).map { DYAweme(id: "t\($0)", isTallFrame: true) }
+precondition(tall.fill(9) == 5 && tall.items.last?.id == "gallery" && tall.pool.map(\.id) == ["wide"])
 // 5) remix：当前条不动，后面的按当前规则重排
 let remix = DYFeedModel(defaults: preferences)
 remix.items = [DYAweme(id: "current", isTallFrame: true), DYAweme(id: "upcoming-tall", isTallFrame: true), DYAweme(id: "upcoming-wide")]

@@ -8,6 +8,78 @@ extension Notification.Name {
     static let dyRequestActivateVideo = Notification.Name("dyRequestActivateVideo")
 }
 
+/// 全 App 共用的动作节奏。数值来自官方版 60 帧录屏逐帧测量：松手后约 0.11 秒到位，先快后慢、不回弹，和剩余距离无关。
+enum DYMotion {
+    /// 手滑翻页松手后的收尾
+    static let pageSeconds: TimeInterval = 0.11
+    /// 自动连播：没有手指带着，慢一点才看得出是滑上来的
+    static let advanceSeconds: TimeInterval = 0.20
+    /// 面板、侧栏、展开收起
+    static let panelSeconds: TimeInterval = 0.20
+    /// 三次缓出
+    static func progress(_ fraction: Double) -> Double { 1 - pow(1 - min(1, max(0, fraction)), 3) }
+    /// 同一条三次缓出（这组控制点是精确解，不是近似）
+    static let panel = Animation.timingCurve(1.0 / 3, 1, 2.0 / 3, 1, duration: panelSeconds)
+}
+
+/// 翻页时右侧按钮列跟着页面走。按钮列画在根视图、不在视频页里，靠这里把列表位置逐帧带过去；
+/// 只有按钮列外面那层位移观察它，首页不会跟着每帧重算。
+@MainActor
+final class DYRailSlide: ObservableObject {
+    static let shared = DYRailSlide()
+    struct State {
+        var ids: [String]
+        /// 列表滚到第几页（带小数）
+        var page: CGFloat
+        var pageHeight: CGFloat
+        /// 正在离开的那一条，边走边淡
+        var origin: String?
+        /// 松手后旧按钮的额外淡出，1 → 0
+        var fade: CGFloat
+    }
+    @Published private(set) var state: State?
+    private weak var owner: AnyObject?
+
+    func update(_ next: State, owner: AnyObject) { self.owner = owner; state = next }
+    func clear(owner: AnyObject) {
+        guard self.owner === owner else { return }
+        self.owner = nil
+        if state != nil { state = nil }
+    }
+    /// 停稳后等当前条切完再交回静止状态，否则会有一帧还认旧的当前条
+    func finish(owner: AnyObject) {
+        DispatchQueue.main.async { [weak self, weak owner] in
+            guard let self, let owner, (owner as? DYPagingDelegate)?.isMoving != true else { return }
+            self.clear(owner: owner)
+        }
+    }
+
+    nonisolated static func placement(id: String, current: Bool, state: State?) -> (y: CGFloat, opacity: Double) {
+        guard let state, let index = state.ids.firstIndex(of: id) else { return (0, current ? 1 : 0) }
+        let away = CGFloat(index) - state.page
+        guard abs(away) < 1 else { return (0, 0) }
+        let y = away * state.pageHeight
+        // 按钮列上面紧挨着时间、下面紧挨着导航胶囊：旧的碰到它们之前淡完，新的快到位时才显出来，免得叠在一起
+        guard id == state.origin else { return (y, Double(min(1, max(0, (0.24 - abs(away)) / 0.18)))) }
+        return (y, Double(max(0, 1 - abs(away) / 0.13) * state.fade))
+    }
+}
+
+struct DYRailSlideEffect: ViewModifier {
+    let id: String
+    let current: Bool
+    @ObservedObject private var slide = DYRailSlide.shared
+    init(id: String, current: Bool) { self.id = id; self.current = current }
+    func body(content: Content) -> some View {
+        let p = DYRailSlide.placement(id: id, current: current, state: slide.state)
+        content
+            .offset(y: p.y)
+            .opacity(p.opacity)
+            .allowsHitTesting(current && p.opacity > 0.5)
+            .accessibilityHidden(!current)
+    }
+}
+
 /// Short-video paging only. Standard leaves SwiftUI's delegate and animation untouched.
 enum DYPagingSpeed: String, CaseIterable, Identifiable {
     static let key = "douyin_paging_speed_v1"
@@ -17,7 +89,7 @@ enum DYPagingSpeed: String, CaseIterable, Identifiable {
         switch self { case .standard: "标准（系统）"; case .fast: "快速"; case .faster: "更快" }
     }
     var duration: TimeInterval? {
-        switch self { case .standard: nil; case .fast: 0.18; case .faster: 0.10 }
+        switch self { case .standard: nil; case .fast: 0.18; case .faster: DYMotion.pageSeconds }
     }
     static func resolved(_ raw: String) -> Self { Self(rawValue: raw) ?? .standard }
 }
@@ -27,13 +99,16 @@ struct DYPagingSpeedBridge: UIViewRepresentable {
     let ids: [String]
     @Binding var currentID: String?
     var jumpToken: Int? = nil
+    /// 直播间也用这套翻页，但不参与短视频的出声权交接、直播预连和右侧按钮跟随
+    var isFeed = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// 维护者定稿：固定「更快」（0.10s），不提供菜单。系统开了「减少动态效果」时仍走系统分页。
+    /// 维护者定稿：固定「更快」（0.11s，跟官方录屏一致），不提供菜单。系统开了「减少动态效果」时仍走系统分页。
     static let fixedSpeed: DYPagingSpeed = .faster
     func makeUIView(context: Context) -> DYPagingSpeedHost { DYPagingSpeedHost() }
     func updateUIView(_ view: DYPagingSpeedHost, context: Context) {
         let listChanged = view.ids != ids
         view.ids = ids
+        view.isFeed = isFeed
         view.currentID = currentID
         if listChanged { view.listChanged() }
         if let jumpToken, view.jumpToken != jumpToken {
@@ -81,6 +156,7 @@ final class DYPagingSpeedHost: UIView {
     var ids: [String] = []
     var currentID: String?
     var jumpToken: Int?
+    var isFeed = true
     var didSettle: (String) -> Void = { _ in }
     private var proxy: DYPagingDelegate?
     /// 手指抬起、已知落到哪一页：提前切当前页起播，不等收尾动画
@@ -108,14 +184,14 @@ final class DYPagingSpeedHost: UIView {
         if let proxy { proxy.duration = duration; return }
         // Never chain multiple owners or touch a horizontal/non-paging scroll view.
         guard scroll.isPagingEnabled, !(scroll.delegate is DYPagingDelegate) else { return }
-        let next = DYPagingDelegate(scroll: scroll, duration: duration,
+        let next = DYPagingDelegate(scroll: scroll, duration: duration, isFeed: isFeed,
             ids: { [weak self] in self?.ids ?? [] },
             currentID: { [weak self] in self?.currentID },
             didSettle: { [weak self] id in self?.didSettle(id) },
             willSettle: { [weak self] id in self?.didSettle(id) })
         proxy = next
         scroll.delegate = next
-        DYPagerAdvance.register(next)
+        if isFeed { DYPagerAdvance.register(next) }
         if jumpToken != nil { next.snapToCurrent() }
         #if DEBUG
         ddWrite("DDPAGE attach duration=\(duration)")
@@ -195,6 +271,8 @@ final class DYPagingDelegate: NSObject, UIScrollViewDelegate {
     weak var scroll: UIScrollView?
     private weak var original: UIScrollViewDelegate?
     var duration: TimeInterval
+    private let isFeed: Bool
+    var isMoving: Bool { link != nil || scroll?.isDragging == true }
     private let ids: () -> [String]
     private let currentID: () -> String?
     private let didSettle: (String) -> Void
@@ -229,10 +307,10 @@ final class DYPagingDelegate: NSObject, UIScrollViewDelegate {
     private var boundsObservation: NSKeyValueObservation?
     private var size = CGSize.zero
 
-    init(scroll: UIScrollView, duration: TimeInterval, ids: @escaping () -> [String],
+    init(scroll: UIScrollView, duration: TimeInterval, isFeed: Bool, ids: @escaping () -> [String],
          currentID: @escaping () -> String?, didSettle: @escaping (String) -> Void,
          willSettle: @escaping (String) -> Void) {
-        self.ids = ids; self.currentID = currentID; self.didSettle = didSettle; self.willSettle = willSettle
+        self.isFeed = isFeed; self.ids = ids; self.currentID = currentID; self.didSettle = didSettle; self.willSettle = willSettle
         self.scroll = scroll; self.original = scroll.delegate; self.duration = duration
         self.size = scroll.bounds.size
         super.init()
@@ -241,6 +319,23 @@ final class DYPagingDelegate: NSObject, UIScrollViewDelegate {
         boundsObservation = scroll.observe(\.bounds, options: [.new]) { [weak self] view, _ in
             self?.checkSize(view, via: "kvo")
         }
+    }
+    /// 一页多高。直播间的页面按安全区内的高度排，短视频铺满整个滚动区
+    private func pitch(_ scroll: UIScrollView) -> CGFloat {
+        guard !isFeed else { return scroll.bounds.height }
+        return max(1, scroll.bounds.height - scroll.adjustedContentInset.top - scroll.adjustedContentInset.bottom)
+    }
+    private func cancelFloor(_ why: String) { if isFeed { DDAudioFloor.cancel(why) } }
+    /// 松手后旧按钮这么久淡完（官方录屏约 3 帧）
+    private static let railFade: TimeInterval = 0.05
+    private func publishSlide(sinceLift: TimeInterval? = nil) {
+        guard isFeed, let scroll, scroll.bounds.height > 0 else { return }
+        let h = scroll.bounds.height
+        let origin = dragBaseID
+        var fade: CGFloat = 1
+        if let sinceLift, targetID != origin { fade = max(0, 1 - CGFloat(sinceLift / Self.railFade)) }
+        DYRailSlide.shared.update(.init(ids: ids(), page: (scroll.contentOffset.y + scroll.adjustedContentInset.top) / h,
+                                        pageHeight: h, origin: origin, fade: fade), owner: self)
     }
     func checkSize(_ view: UIScrollView? = nil, via: String) {
         guard let view = view ?? scroll, view.bounds.size != size, view.bounds.height > 0 else { return }
@@ -260,7 +355,7 @@ final class DYPagingDelegate: NSObject, UIScrollViewDelegate {
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         original?.scrollViewDidScroll?(scrollView)
-        if scrollView.isDragging, link == nil { recordSample(scrollView); noteIntent(scrollView) }
+        if scrollView.isDragging, link == nil { recordSample(scrollView); noteIntent(scrollView); publishSlide() }
         guard link != nil, !writing, let e = expected, abs(scrollView.contentOffset.y - e.y) > 0.5 else { return }
         writing = true
         scrollView.setContentOffset(e, animated: false)
@@ -271,7 +366,7 @@ final class DYPagingDelegate: NSObject, UIScrollViewDelegate {
     /// 手指往下一条推了一小段（约 1/16 屏）就告诉直播预连：划动这段时间够把直播连上
     private var intentSent = false
     private func noteIntent(_ scrollView: UIScrollView) {
-        guard !intentSent, let startY = dragStartY, scrollView.bounds.height > 0,
+        guard isFeed, !intentSent, let startY = dragStartY, scrollView.bounds.height > 0,
               scrollView.contentOffset.y - startY > scrollView.bounds.height / 16 else { return }
         intentSent = true
         let items = ids()
@@ -288,6 +383,7 @@ final class DYPagingDelegate: NSObject, UIScrollViewDelegate {
         dragStartY = scrollView.contentOffset.y
         dragSamples.removeAll(keepingCapacity: true)
         recordSample(scrollView)
+        publishSlide()
         original?.scrollViewWillBeginDragging?(scrollView)
     }
     private func recordSample(_ scrollView: UIScrollView) {
@@ -302,7 +398,7 @@ final class DYPagingDelegate: NSObject, UIScrollViewDelegate {
         guard scrollView.isPagingEnabled, scrollView.bounds.height > 0,
               targetContentOffset.pointee.y.isFinite else { return }
         let items = ids()
-        let h = scrollView.bounds.height
+        let h = pitch(scrollView)
         let top = scrollView.adjustedContentInset.top
         let baseID = dragBaseID ?? currentID()
         let baseIndex = items.firstIndex(where: { $0 == baseID })
@@ -324,7 +420,7 @@ final class DYPagingDelegate: NSObject, UIScrollViewDelegate {
         guard items.indices.contains(index) else { return }
         // 只拦「往前翻」；往回翻是看过的，直接放行
         let curIndex = baseIndex ?? index
-        if index > curIndex, !DYReadiness.isReady(items[index]) {
+        if isFeed, index > curIndex, !DYReadiness.isReady(items[index]) {
             // 不再弹回：以前未就绪会把人挡回原页，目标页永远不 active →
             // 画面黑着、上一条的音频还在放（用户反馈的「黑屏 + 上一条声音」就是这么来的）。
             // 放行后页面自己会 setup 并起播，最多黑一下，比卡住不动强。
@@ -337,18 +433,15 @@ final class DYPagingDelegate: NSObject, UIScrollViewDelegate {
     }
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         original?.scrollViewDidEndDragging?(scrollView, willDecelerate: decelerate)
-        guard target != nil else { return }
+        guard target != nil else { DYRailSlide.shared.clear(owner: self); return }
         start = scrollView.contentOffset; startTime = CACurrentMediaTime()
         expected = start; jumpFixes = 0; earlyFired = false; prestarted = false
-        // 剩余距离越长越久（0.22–0.32s），不再固定 0.10s 一闪而过
-        if let t = target {
-            let remain = abs(t.y - scrollView.contentOffset.y) / max(scrollView.bounds.height, 1)
-            // 收到 0.16–0.22s：仍是推上来的减速，不是 0.10s 的闪
-            animationDuration = 0.16 + 0.06 * Double(min(remain, 1))
-        } else { animationDuration = duration }
+        // 官方不管还剩多远都是同样的时间到位
+        animationDuration = duration
         let next = CADisplayLink(target: displayTarget, selector: #selector(DYPagingDisplayTarget.tick(_:)))
         DDFrameRateCap.apply(to: next)
         link = next; next.add(to: .main, forMode: .common)
+        guard isFeed else { return }
         // 不是抬手就起播（那样画面还在往上走就开播了）。
         if let id = targetID, id != currentID() {
             DYSwipeProbe.lift(); DYSwipeProbe.mark("lift(\(id.suffix(4)))")
@@ -357,14 +450,14 @@ final class DYPagingDelegate: NSObject, UIScrollViewDelegate {
         } else {
             DYLiveModel.log("DDSWIPESKIP target=\(targetID?.suffix(4) ?? "-") cur=\(currentID()?.suffix(4) ?? "-")")
             // 弹回原页（没拖够 / 下一条未就绪被拦 / 连划时甩回原页）：明确的取消事件，权还给原页
-            DDAudioFloor.cancel("bounce")
+            cancelFloor("bounce")
             MainActor.assumeIsolated { DYFeedLiveWarm.shared.intentCancelled() }
         }
     }
     @objc private func panChanged(_ gesture: UIPanGestureRecognizer) {
         if gesture.state == .cancelled || gesture.state == .failed {
             // A cancelled gesture must never commit the previous gesture's target.
-            DDAudioFloor.cancel("gesture-\(gesture.state == .cancelled ? "cancelled" : "failed")")
+            cancelFloor("gesture-\(gesture.state == .cancelled ? "cancelled" : "failed")")
             reconcileAfterLayout()
         }
     }
@@ -373,13 +466,15 @@ final class DYPagingDelegate: NSObject, UIScrollViewDelegate {
               let index = ids().firstIndex(of: targetID), scroll.delegate === self,
               !scroll.isDragging, scroll.window != nil else {
             // 收尾没走完就被中止（不是被新的拖动打断）：列表回到当前条 = 回弹，把权还给原页
-            if let s = self.scroll, !s.isDragging { DDAudioFloor.cancel("settle-abort") }
+            if let s = self.scroll, !s.isDragging { cancelFloor("settle-abort") }
             stop(); return
         }
         // Re-resolve the stable item, never write an index captured from an older list.
         let target = CGPoint(x: capturedTarget.x,
-                             y: CGFloat(index) * scroll.bounds.height - scroll.adjustedContentInset.top)
-        let fraction = min(1, max(0, (CACurrentMediaTime() - startTime) / animationDuration))
+                             y: CGFloat(index) * pitch(scroll) - scroll.adjustedContentInset.top)
+        // 按这一帧真正上屏的时刻算位置：总共才六七帧，按回调时刻算会忽快忽慢
+        let elapsed = max(0, displayLink.targetTimestamp - startTime)
+        let fraction = min(1, elapsed / animationDuration)
         if Self.earlyStart > 0, !earlyFired, CACurrentMediaTime() - startTime >= animationDuration - Self.earlyStart {
             earlyFired = true
             Self.settleEndsAt = startTime + animationDuration
@@ -387,28 +482,30 @@ final class DYPagingDelegate: NSObject, UIScrollViewDelegate {
             DDAudioFloor.commit(targetID, via: "settle-early")
             didSettle(targetID)
         }
-        if !prestarted, CACurrentMediaTime() - startTime >= animationDuration - Self.prestartLead {
+        if isFeed, !prestarted, CACurrentMediaTime() - startTime >= animationDuration - Self.prestartLead {
             prestarted = true
             NotificationCenter.default.post(name: Self.prestart, object: nil, userInfo: ["id": targetID])
         }
-        let progress = 1 - pow(1 - fraction, 3)
+        let progress = DYMotion.progress(fraction)
         let p = CGPoint(x: start.x + (target.x - start.x) * progress,
                         y: start.y + (target.y - start.y) * progress)
         expected = p
         writing = true
         scroll.setContentOffset(p, animated: false)
         writing = false
+        publishSlide(sinceLift: elapsed)
         if fraction >= 1 {
             if jumpFixes > 0 { DYLiveModel.log("DDJUMPFIX 收尾期间拦下外部跳位 \(jumpFixes) 次") }
-            stop()
+            stop(clearsSlide: false)
             // SwiftUI may suppress its final scrollPosition write when there is no native deceleration.
             #if DEBUG
             ddWrite("DDPAGE settle id=\(targetID) ms=\(Int((CACurrentMediaTime() - startTime) * 1000))")
             #endif
             DYLiveModel.log("DDSETTLE \(targetID.suffix(6)) 停住 \(Int((CACurrentMediaTime() - startTime) * 1000))ms")
             // 先提交出声权再切当前条：新页 isActive 起播那一刻规则已经允许它出声
-            DDAudioFloor.commit(targetID, via: "settle")
+            if isFeed { DDAudioFloor.commit(targetID, via: "settle") }
             didSettle(targetID)
+            DYRailSlide.shared.finish(owner: self)
         }
     }
     /// 自动连播：从当前页滑到下一页（跟手滑收尾同一套 tick，结束时 didSettle 起播）。
@@ -417,13 +514,14 @@ final class DYPagingDelegate: NSObject, UIScrollViewDelegate {
     func animateAdvance(from: String, to: String) -> Bool {
         guard let scroll, scroll.delegate === self, scroll.window != nil, !scroll.isDragging,
               link == nil, currentID() == from, let index = ids().firstIndex(of: to) else { return false }
-        let y = CGFloat(index) * scroll.bounds.height - scroll.adjustedContentInset.top
+        let y = CGFloat(index) * pitch(scroll) - scroll.adjustedContentInset.top
         targetID = to
+        dragBaseID = from
         target = CGPoint(x: scroll.contentOffset.x, y: y)
         start = scroll.contentOffset; startTime = CACurrentMediaTime()
         expected = start; jumpFixes = 0; earlyFired = false; prestarted = false
-        // 比手滑收尾（0.16–0.22s）慢一点：没有手指带着，要看得出是「滑上来」而不是闪过去
-        animationDuration = 0.34
+        // 比手滑收尾慢一点：没有手指带着，要看得出是「滑上来」而不是闪过去
+        animationDuration = DYMotion.advanceSeconds
         let next = CADisplayLink(target: displayTarget, selector: #selector(DYPagingDisplayTarget.tick(_:)))
         DDFrameRateCap.apply(to: next)
         link = next; next.add(to: .main, forMode: .common)
@@ -442,7 +540,7 @@ final class DYPagingDelegate: NSObject, UIScrollViewDelegate {
     }
     func reconcileAfterLayout() {
         // 只有本分页器自己的收尾被打断才算回弹（别的分页器——关注页 / 离线库——布局变化不能取消推荐流的交接）
-        if link != nil { DDAudioFloor.cancel("reconcile") }
+        if link != nil { cancelFloor("reconcile") }
         stop()
         realignGeneration &+= 1
         let gen = realignGeneration
@@ -462,7 +560,7 @@ final class DYPagingDelegate: NSObject, UIScrollViewDelegate {
         }
         guard link == nil, let scroll, scroll.delegate === self, !scroll.isTracking,
               let id = currentID(), let index = ids().firstIndex(of: id), scroll.bounds.height > 0 else { return }
-        let want = CGFloat(index) * scroll.bounds.height - scroll.adjustedContentInset.top
+        let want = CGFloat(index) * pitch(scroll) - scroll.adjustedContentInset.top
         guard abs(scroll.contentOffset.y - want) > 0.5 else { return }
         DYLiveModel.log("DDROTATE realign \(tag) size=\(Int(scroll.bounds.width))x\(Int(scroll.bounds.height)) content=\(Int(scroll.contentSize.height)) off=\(Int(scroll.contentOffset.y)) want=\(Int(want)) drag=\(scroll.isDragging) decel=\(scroll.isDecelerating)")
         scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: want), animated: false)
@@ -472,15 +570,18 @@ final class DYPagingDelegate: NSObject, UIScrollViewDelegate {
             guard let self, self.link == nil, let scroll = self.scroll, scroll.delegate === self,
                   !scroll.isDragging, !scroll.isDecelerating, let id = self.currentID(),
                   let index = self.ids().firstIndex(of: id), scroll.bounds.height > 0 else { return }
-            let y = CGFloat(index) * scroll.bounds.height - scroll.adjustedContentInset.top
+            let y = CGFloat(index) * pitch(scroll) - scroll.adjustedContentInset.top
             guard abs(scroll.contentOffset.y - y) > 0.5 else { return }
             scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: y), animated: false)
         }
     }
-    private func stop() { link?.invalidate(); link = nil; target = nil; targetID = nil; expected = nil }
+    private func stop(clearsSlide: Bool = true) {
+        link?.invalidate(); link = nil; target = nil; targetID = nil; expected = nil
+        if clearsSlide { DYRailSlide.shared.clear(owner: self) }
+    }
     func detach() {
         // 收尾中被拆（切频道 / 换界面模式）：这次交接不会再有提交，按取消把权还给原页，别让两页一直禁声
-        if link != nil || target != nil { DDAudioFloor.cancel("detach") }
+        if link != nil || target != nil { cancelFloor("detach") }
         stop()
         boundsObservation?.invalidate(); boundsObservation = nil
         guard let scroll else { return }
@@ -490,7 +591,7 @@ final class DYPagingDelegate: NSObject, UIScrollViewDelegate {
             // Restore the currently bound page, not an unfinished gesture's old destination.
             if !scroll.isDragging, let id = currentID(), let index = ids().firstIndex(of: id) {
                 scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x,
-                    y: CGFloat(index) * scroll.bounds.height - scroll.adjustedContentInset.top), animated: false)
+                    y: CGFloat(index) * pitch(scroll) - scroll.adjustedContentInset.top), animated: false)
             }
         }
     }

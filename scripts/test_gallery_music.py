@@ -80,7 +80,7 @@ assert "DDPlayback.shared.coverHold" not in gallery, "DYGalleryAudio must not bl
 assert "@Environment(\\.ddCoverLevel)" in gallery, "DYImageGallery must read ddCoverLevel"
 assert "DDPlayback.shared.isUncovered(level: coverLevel)" in gallery
 assert "DDPlayback.shared.register(" in gallery and "DDPlayback.shared.unregister(" in gallery
-assert ".onChange(of: musicURL)" in gallery, "DYImageGallery must sync when async awemeDetail resolves musicURL"
+assert ".onChange(of: musicURLs)" in gallery, "DYImageGallery must sync when async awemeDetail resolves musicURL"
 assert ".onChange(of: images)" in gallery, "DYImageGallery must prefetch when async awemeDetail resolves images"
 assert ".environment(\\.ddCoverLevel, offlineLibrary ? 0 : coverLevel)" in extras
 assert "DYListPlayer(" in messages and "DYChatWorkPlayer(" in messages

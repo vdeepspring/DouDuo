@@ -122,7 +122,7 @@ final class DYFeedLiveWarm {
 
     private func begin(_ live: DYAweme.FeedLive, cap limit: TimeInterval) {
         let sources = live.room.liveStreams
-        guard let s = sources.first, let window = Self.window else { return }
+        guard let s = sources.first, let window = DYWindow.key else { return }
         let c = VLCPlayerController()
         c.outputMuted = false
         let v = VLCPlayerUIView(frame: window.bounds)
@@ -255,11 +255,6 @@ final class DYFeedLiveWarm {
     /// 0.6 秒内又划回这间直播：取消还没执行的停播（否则刚重新开播就被停掉）
     static func cancelPendingStop(_ c: VLCPlayerController) {
         pendingStops.removeValue(forKey: ObjectIdentifier(c))?.cancel()
-    }
-
-    private static var window: UIWindow? {
-        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows).first { $0.isKeyWindow }
     }
 }
 

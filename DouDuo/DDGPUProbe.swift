@@ -25,8 +25,7 @@ enum DDGPUProbe {
 
     private static func snapshot() {
         DispatchQueue.main.async {
-            guard let win = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
-                .flatMap(\.windows).first(where: \.isKeyWindow) else { return }
+            guard let win = DYWindow.key else { return }
             let img = UIGraphicsImageRenderer(bounds: win.bounds).image { _ in
                 win.drawHierarchy(in: win.bounds, afterScreenUpdates: false)
             }

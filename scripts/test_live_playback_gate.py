@@ -202,7 +202,7 @@ class LivePlaybackGateTests(unittest.TestCase):
         self.assertIn("后台播放", page)
         self.assertIn("live.room.backgroundSound", page)
         self.assertNotIn("liveEdgeResumeLimit", page)
-        resume = page.split("func resumeFromBackground", 1)[1].split("private func playbackState", 1)[0]
+        resume = page.split("func resumeFromBackground", 1)[1].split("private func startCurrentSource", 1)[0]
         self.assertIn("play(room)", resume)
         self.assertIn("applyForegroundAudio", resume)
         self.assertIn("foregroundAudio", page)

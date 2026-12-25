@@ -394,7 +394,7 @@ final class VLCPlayerController: NSObject, VLCMediaPlayerDelegate, ObservableObj
         pendingStartEpoch = nil
         pendingOwned = nil
         let job = VLCReplacement(url: url, headers: headers, cachingMs: cachingMs, token: replacementToken)
-        let step = DYLivePlaybackGate.mediaReplacement(state: gateState(), stopInFlight: stopInFlight)
+        let step = DYLivePlaybackGate.mediaReplacement(state: .init(mediaPlayer), stopInFlight: stopInFlight)
         #if DEBUG
         ddWrite("DDLIVE_TRACE replace step=\(step == .assignNow ? "assign" : "wait") inflight=\(stopInFlight ? 1 : 0)")
         #endif
@@ -464,19 +464,6 @@ final class VLCPlayerController: NSObject, VLCMediaPlayerDelegate, ObservableObj
 
     /// 播放线程刚收到时钟。给前台恢复用，不经过主线程。
     var lastAdvanceAge: TimeInterval? { advanceClock.age }
-
-    private func gateState() -> DYLivePlaybackGate.PlayerState {
-        guard mediaPlayer.media != nil else { return .empty }
-        switch mediaPlayer.state {
-        case .opening, .esAdded: return .opening
-        case .buffering: return .buffering
-        case .playing: return .playing
-        case .paused: return .paused
-        case .stopped: return .stopped
-        case .ended, .error: return .failed
-        @unknown default: return .failed
-        }
-    }
 
     private func beginStop() {
         callbackEpoch.bump()
@@ -576,7 +563,7 @@ final class VLCPlayerController: NSObject, VLCMediaPlayerDelegate, ObservableObj
             ownedStartPending: pendingStartEpoch != nil,
             waitingForSurface: pendingURL != nil,
             playingIntent: isPlaying,
-            state: gateState()) else { return }
+            state: .init(mediaPlayer)) else { return }
         if pendingURL != nil {
             pendingURL = nil
             guard pendingAutoplay else { return }
@@ -883,5 +870,21 @@ enum VLCPlayerCensus {
         lock.lock(); defer { lock.unlock() }
         let now = CACurrentMediaTime()
         return _starts.filter { now - $0 < stuckAfter }.count
+    }
+}
+
+extension DYLivePlaybackGate.PlayerState {
+    /// VLC 的播放状态换算成直播判断用的状态。
+    init(_ player: VLCMediaPlayer) {
+        guard player.media != nil else { self = .empty; return }
+        switch player.state {
+        case .opening, .esAdded: self = .opening
+        case .buffering: self = .buffering
+        case .playing: self = .playing
+        case .paused: self = .paused
+        case .stopped: self = .stopped
+        case .ended, .error: self = .failed
+        @unknown default: self = .failed
+        }
     }
 }

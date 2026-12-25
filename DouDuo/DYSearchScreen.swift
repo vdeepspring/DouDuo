@@ -269,17 +269,17 @@ struct DYSearchScreen: View {
         case .user:
             if state.users == nil {
                 let kw = state.lastRun
-                let pager = DYSearchPager { [bridge] cur in try await bridge.searchUsers(kw, offset: cur) }
+                let pager = DYSimplePager { [bridge] cur in try await bridge.searchUsers(kw, offset: cur) }
                 state.users = pager
                 // 同一个词再搜一次时列表还挂着，它自己的首次加载不会重跑
-                Task { await pager.loadMore() }
+                Task { await pager.more() }
             }
         case .live:
             if state.lives == nil {
                 let kw = state.lastRun
-                let pager = DYSearchPager { [bridge] cur in try await bridge.searchLive(kw, offset: cur) }
+                let pager = DYSimplePager { [bridge] cur in try await bridge.searchLive(kw, offset: cur) }
                 state.lives = pager
-                Task { await pager.loadMore() }
+                Task { await pager.more() }
             }
         }
     }

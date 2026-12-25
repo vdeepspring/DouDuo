@@ -223,22 +223,13 @@ struct DYFollowFeed: View {
             if let i = m.items.firstIndex(where: { $0.id == id }) { m.items[i].userDigged = previousDigged }
         }
         Task {
-            do {
-                switch try await bridge.digg(id, like: want, itemType: item?.diggItemType ?? 0) {
-                case .ok:
-                    let latest = m.items.first(where: { $0.id == id }) ?? item
-                    DYLikeSyncCenter.shared.record(id: id, item: latest, liked: want)
-                case .notLoggedIn:
-                    revert()
-                    onToast("抖音未登录：菜单 → 网页版 / 登录")
-                case .failed(let why):
-                    revert()
-                    onToast("点赞失败：\(why)")
-                }
-            } catch {
+            if let problem = await bridge.diggProblem(id, like: want, itemType: item?.diggItemType ?? 0) {
                 revert()
-                onToast("点赞失败：\(error.localizedDescription)")
+                onToast(problem)
+                return
             }
+            let latest = m.items.first(where: { $0.id == id }) ?? item
+            DYLikeSyncCenter.shared.record(id: id, item: latest, liked: want)
         }
     }
 

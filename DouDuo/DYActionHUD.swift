@@ -42,8 +42,7 @@ import UIKit
             window.isHidden = false
             return
         }
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else { return }
+        guard let scene = DYWindow.scene else { return }
         let w = DYPassthroughWindow(windowScene: scene)
         w.windowLevel = .alert + 1
         w.backgroundColor = .clear

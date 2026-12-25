@@ -251,7 +251,7 @@ final class DYLiveModel: ObservableObject {
         if !room.hasFLV, let upgraded = h264.upgraded(room.id, now: Date()) { room = upgraded }
         roomRef = room
         let restart = loadedRoom != room.id || DYLivePlaybackGate.shouldRestartSameRoom(
-            state: playbackState(), ready: ready, hasMedia: vlc.mediaPlayer.media != nil)
+            state: .init(vlc.mediaPlayer), ready: ready, hasMedia: vlc.mediaPlayer.media != nil)
         let applicationActive = UIApplication.shared.applicationState == .active
         if DYLivePlaybackGate.acceptsRoomChange(playbackRegisteredActive: DDPlayback.shared.appIsActive, applicationActive: applicationActive, visible: visible), restart {
             suspended = false
@@ -367,7 +367,7 @@ final class DYLiveModel: ObservableObject {
             return
         }
         releaseWarm(reason: "switch")
-        guard let window = Self.keyWindow else { return }
+        guard let window = DYWindow.key else { return }
         let c = VLCPlayerController()
         c.outputMuted = false
         let v = VLCPlayerUIView(frame: window.bounds)
@@ -529,11 +529,6 @@ final class DYLiveModel: ObservableObject {
         Self.log("DDLIVEPLAY room=\(room.id) protocol=\(w.source.isFLV ? "FLV" : "HLS") q=\(w.source.quality) warm=1 warmed=\(Int((CACurrentMediaTime() - w.startedAt) * 1000))ms frame=\(hasFrame)")
         if hasFrame { Self.log("DDLIVE_READY room=\(room.id) elapsed=0.000 videoOut=true warm=1") }
         return true
-    }
-
-    private static var keyWindow: UIWindow? {
-        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows).first { $0.isKeyWindow }
     }
 
     // MARK: H.265 → H.264（见 DYLiveH264Upgrade）
@@ -719,7 +714,7 @@ final class DYLiveModel: ObservableObject {
             visible: visible,
             sameRoom: loadedRoom != nil && loadedRoom == roomRef?.id,
             hasMedia: vlc.mediaPlayer.media != nil,
-            state: playbackState(),
+            state: .init(vlc.mediaPlayer),
             backgroundDuration: away,
             lastAdvanceAge: age,
             inputAdvanced: inputAdvanced,
@@ -740,7 +735,7 @@ final class DYLiveModel: ObservableObject {
             _ = activatePlaybackSession()
             applyForegroundAudio(reopenTrack: reopen)
             let age = vlc.lastAdvanceAge ?? .infinity
-            let pictureReady = DYLivePlaybackGate.canShowExistingPicture(state: playbackState(), hasVideoOut: vlc.mediaPlayer.hasVideoOut)
+            let pictureReady = DYLivePlaybackGate.canShowExistingPicture(state: .init(vlc.mediaPlayer), hasVideoOut: vlc.mediaPlayer.hasVideoOut)
             if pictureReady || age <= DYLivePlaybackGate.continuityWindow {
                 ready = true
                 playbackError = nil
@@ -833,19 +828,6 @@ final class DYLiveModel: ObservableObject {
             userMuted: muted, backgroundSound: backgroundSoundEnabled)
         guard vlc.mediaPlayer.audio?.isMuted != shouldMute else { return }
         vlc.mediaPlayer.audio?.isMuted = shouldMute
-    }
-
-    private func playbackState() -> DYLivePlaybackGate.PlayerState {
-        guard vlc.mediaPlayer.media != nil else { return .empty }
-        switch vlc.mediaPlayer.state {
-        case .opening, .esAdded: return .opening
-        case .buffering: return .buffering
-        case .playing: return .playing
-        case .paused: return .paused
-        case .stopped: return .stopped
-        case .ended, .error: return .failed
-        @unknown default: return .failed
-        }
     }
 
     private func startCurrentSource() {

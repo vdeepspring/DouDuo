@@ -435,19 +435,9 @@ struct DYListPlayer: View {
             show(message)
         }
         Task {
-            do {
-                switch try await bridge.digg(id, like: want, itemType: item?.diggItemType ?? 0) {
-                case .ok:
-                    let latest = playback.items.first(where: { $0.id == id }) ?? item
-                    DYLikeSyncCenter.shared.record(id: id, item: latest, liked: want)
-                case .notLoggedIn:
-                    revert("抖音未登录：菜单 → 网页版 / 登录")
-                case .failed(let why):
-                    revert("点赞失败：\(why)")
-                }
-            } catch {
-                revert("点赞失败：\(error.localizedDescription)")
-            }
+            if let problem = await bridge.diggProblem(id, like: want, itemType: item?.diggItemType ?? 0) { return revert(problem) }
+            let latest = playback.items.first(where: { $0.id == id }) ?? item
+            DYLikeSyncCenter.shared.record(id: id, item: latest, liked: want)
         }
     }
 

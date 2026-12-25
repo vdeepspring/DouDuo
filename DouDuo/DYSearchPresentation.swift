@@ -20,8 +20,8 @@ final class DYSearchSession: Identifiable {
     var chip: String?
     var guide: [String] = []
     var generalUsers: [DYSearchUser] = []
-    var users: DYSearchPager<DYSearchUser>?
-    var lives: DYSearchPager<DYLiveRoom>?
+    var users: DYSimplePager<DYSearchUser>?
+    var lives: DYSimplePager<DYLiveRoom>?
     var videos: DYPagedModel?
     /// 点搜索时正在看的视频：拿它的「相关搜索」词当搜索框暗字，直接点搜索就搜这个词
     let context: DYAweme?
@@ -247,36 +247,6 @@ struct DYSearchUser: Decodable, Identifiable, Hashable {
     let liveRoomID: String
     var id: String { secUid.isEmpty ? uid : secUid }
     var author: DYAweme.Author { .init(name: name, avatar: avatar, secUid: secUid.isEmpty ? nil : secUid, uid: uid.isEmpty ? nil : uid) }
-}
-
-/// 用户 / 直播两个分类的分页列表（视频类复用 DYPagedModel）
-@MainActor
-final class DYSearchPager<T: Identifiable>: ObservableObject {
-    @Published var items: [T] = []
-    @Published var loading = false
-    @Published var error: String?
-    @Published var hasMore = true
-    private var cursor = "0"
-    private let fetch: (String) async throws -> (items: [T], cursor: String, hasMore: Bool)
-    init(fetch: @escaping (String) async throws -> (items: [T], cursor: String, hasMore: Bool)) { self.fetch = fetch }
-
-    func loadMore() async {
-        guard !loading, hasMore else { return }
-        loading = true
-        error = nil
-        defer { loading = false }
-        do {
-            let r = try await fetch(cursor)
-            let seen = Set(items.map { "\($0.id)" })
-            items.append(contentsOf: r.items.filter { !seen.contains("\($0.id)") })
-            hasMore = r.hasMore && !r.items.isEmpty && r.cursor != cursor
-            cursor = r.cursor
-            error = nil
-        } catch {
-            // 留着 hasMore：断一次网不等于到头，尾部能点重试
-            self.error = error.localizedDescription
-        }
-    }
 }
 
 struct DYSearchDiag: Decodable { let nil_: String?; let keys: String?; let len: Int?; let vc: Bool?
@@ -540,7 +510,7 @@ struct DYLoadOnScrollBottom: ViewModifier {
 }
 
 struct DYSearchUserList: View {
-    @ObservedObject var pager: DYSearchPager<DYSearchUser>
+    @ObservedObject var pager: DYSimplePager<DYSearchUser>
     let onOpen: (DYSearchUser) -> Void
     @State private var lastVisible = false
     var body: some View {
@@ -553,17 +523,17 @@ struct DYSearchUserList: View {
                         .onAppear { if u.id == pager.items.last?.id { lastVisible = true } }
                         .onDisappear { if u.id == pager.items.last?.id { lastVisible = false } }
                 }
-                DYSearchFooter(loading: pager.loading, error: pager.error, empty: pager.items.isEmpty) { Task { await pager.loadMore() } }
+                DYSearchFooter(loading: pager.loading, error: pager.error, empty: pager.items.isEmpty) { Task { await pager.more() } }
             }
         }
-        .modifier(DYLoadOnScrollBottom(lastVisible: lastVisible) { Task { await pager.loadMore() } })
+        .modifier(DYLoadOnScrollBottom(lastVisible: lastVisible) { Task { await pager.more() } })
         .onChange(of: pager.items.count) { _, _ in lastVisible = false }
-        .task { if pager.items.isEmpty { await pager.loadMore() } }
+        .task { if pager.items.isEmpty { await pager.more() } }
     }
 }
 
 struct DYSearchLiveList: View {
-    @ObservedObject var pager: DYSearchPager<DYLiveRoom>
+    @ObservedObject var pager: DYSimplePager<DYLiveRoom>
     let onOpen: (DYLiveRoom) -> Void
     @State private var lastVisible = false
     private let cols = [GridItem(.adaptive(minimum: 160), spacing: 8)]
@@ -579,11 +549,11 @@ struct DYSearchLiveList: View {
                 }
             }
             .padding(.horizontal, 8)
-            DYSearchFooter(loading: pager.loading, error: pager.error, empty: pager.items.isEmpty) { Task { await pager.loadMore() } }
+            DYSearchFooter(loading: pager.loading, error: pager.error, empty: pager.items.isEmpty) { Task { await pager.more() } }
         }
-        .modifier(DYLoadOnScrollBottom(lastVisible: lastVisible) { Task { await pager.loadMore() } })
+        .modifier(DYLoadOnScrollBottom(lastVisible: lastVisible) { Task { await pager.more() } })
         .onChange(of: pager.items.count) { _, _ in lastVisible = false }
-        .task { if pager.items.isEmpty { await pager.loadMore() } }
+        .task { if pager.items.isEmpty { await pager.more() } }
     }
     private func cell(_ room: DYLiveRoom) -> some View {
         Color.black.aspectRatio(3/4, contentMode: .fit)

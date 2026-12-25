@@ -189,8 +189,7 @@ enum DDHeatHUD {
             if DDHeatMonitor.shared.running { DDHeatMonitor.shared.stop() }
             return
         }
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else { return }
+        guard let scene = DYWindow.scene else { return }
         if window?.windowScene !== scene {
             window?.isHidden = true
             let w = DDHeatWindow(windowScene: scene)

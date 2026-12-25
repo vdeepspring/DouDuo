@@ -36,7 +36,7 @@ final class DYLiveOrientation: ObservableObject {
     private func apply(_ mask: UIInterfaceOrientationMask?) {
         Self.lock = mask
         landscape = (mask == UIInterfaceOrientationMask.landscape)
-        guard let scene = Self.keyScene else { return }
+        guard let scene = DYWindow.scene else { return }
         // 交还系统时先看「更多」里的方向锁，没锁再按机型给默认集合：iPad 保留倒置竖屏，和 Info.plist 一致
         let target = mask ?? DYOrientationLock.current.mask ?? DYOrientationLock.systemDefault
         // 顺序不能反：先让系统重新询问 supportedInterfaceOrientations，
@@ -56,11 +56,6 @@ final class DYLiveOrientation: ObservableObject {
         DYLiveModel.log("DDLIVE_ROTATE mask=\(mask.map { String($0.rawValue) } ?? "system")")
     }
 
-    /// 前台活跃的那个 scene；找不到就退到第一个连接的。
-    static var keyScene: UIWindowScene? {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        return scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
-    }
 }
 
 /// 「更多」里的横屏锁：竖屏时点一下转成横屏并锁住；解锁回到跟系统自动横竖屏。记在本机，下次打开照旧。
@@ -102,7 +97,7 @@ enum DYOrientationLock: String, CaseIterable, Identifiable {
 
     /// 让系统重新询问支持的方向，再按设定请求旋转。直播间锁着方向时由直播间说了算，这里不动。
     @MainActor static func apply() {
-        guard DYLiveOrientation.lock == nil, let scene = DYLiveOrientation.keyScene else { return }
+        guard DYLiveOrientation.lock == nil, let scene = DYWindow.scene else { return }
         scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
         // 解锁时转回手机实际朝向（锁横屏时竖着拿，解锁就该回竖屏，不能停在横屏等下一次转动）
         let target = current.mask ?? physicalMask ?? systemDefault

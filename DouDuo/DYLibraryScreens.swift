@@ -42,7 +42,7 @@ struct DYMoveRequest: Identifiable { let ids: [String]; var id: String { ids.joi
 // MARK: - 通用分页
 
 @MainActor
-final class DYSimplePager<T: Identifiable & Equatable>: ObservableObject {
+final class DYSimplePager<T: Identifiable>: ObservableObject {
     @Published var items: [T] = []
     @Published var loading = false
     @Published var error: String?
@@ -80,6 +80,7 @@ final class DYSimplePager<T: Identifiable & Equatable>: ObservableObject {
             cursor = r.cursor
             error = nil
         } catch {
+            // 留着 hasMore：断一次网不等于到头，尾部能点重试
             self.error = error.localizedDescription
         }
     }

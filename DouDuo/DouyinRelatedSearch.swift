@@ -30,9 +30,9 @@ struct DYRelatedSearchScreen: View {
     var body: some View {
         DYSearchScreen(bridge: bridge, onAuthor: { author = $0.author }, initialQuery: word,
                        session: session, onClose: onClose)
-            .fullScreenCover(item: $author) { a in
+            .dySlideCover(item: $author) { a, close in
                 NavigationStack {
-                    DYAuthorScreen(bridge: bridge, author: a)
+                    DYAuthorScreen(bridge: bridge, author: a, onClose: close)
                 }
             }
     }

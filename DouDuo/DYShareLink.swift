@@ -163,7 +163,7 @@ struct DYSharedLinkOpener: ViewModifier {
     /// 主页链接：原生作者主页（带关注），右上角「网页版」照常可用
     private func openUser(_ sec: String) {
         let author = DYAweme.Author(name: "", avatar: nil, secUid: sec)
-        present { close in
+        present(slides: true) { close in
             NavigationStack {
                 DYAuthorScreen(bridge: bridge, author: author, onClose: close)
             }
@@ -197,14 +197,14 @@ struct DYSharedLinkOpener: ViewModifier {
         return top
     }
 
-    private func present<V: View>(_ make: (@escaping () -> Void) -> V) {
+    private func present<V: View>(slides: Bool = false, _ make: (@escaping () -> Void) -> V) {
         guard let top = topController() else { return }
         weak var host: UIViewController?
         // 只带主题，合页状态由 DYHingeStateRoot 自己算；不整份复制环境（会把推荐页的 dismiss 带进来，返回键失效）
-        let view = make { host?.dismiss(animated: true) }
+        let view = make { if let slide = host as? DYSlideHost { slide.close() } else { host?.dismiss(animated: true) } }
             .environment(\.appTheme, theme)
             .modifier(DYHingeStateRoot())
-        let controller = UIHostingController(rootView: AnyView(view))
+        let controller = slides ? DYSlideHost(page: AnyView(view)) : UIHostingController(rootView: AnyView(view))
         controller.modalPresentationStyle = .fullScreen
         host = controller
         top.present(controller, animated: true)

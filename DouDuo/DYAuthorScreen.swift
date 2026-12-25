@@ -124,15 +124,15 @@ struct DYAuthorScreen: View {
         } message: {
             Text(blocked ? "解除拉黑后，对方可以搜索到你，可以给你发私信" : "拉黑后，对方将无法搜索到你，也不能给你发私信")
         }
-        .fullScreenCover(item: $player, onDismiss: {
+        .dySlideCover(item: $player, onDismiss: {
             onWorkPresentationChange?(false)
             // 从主页点开作品看完回来：「刚刚看过」换成最后停留的那条
             let last = DDNowPlaying.id
             if !last.isEmpty, posts.contains(where: { $0.id == last }) { recentID = last }
-        }) { p in
+        }) { p, closePlayer in
             DYListPlayer(bridge: bridge, title: author.name.isEmpty ? "作品" : author.name, playback: p.playback,
                          // 本来就是从这个人的主页点进来的：点头像、左滑就是回到主页
-                         loadMore: { await loadPosts() }, onAuthor: { _ in player = nil })
+                         loadMore: { await loadPosts() }, onAuthor: { _ in closePlayer() }, onClose: closePlayer)
         }
         .task {
             guard let s = author.secUid else { err = "没有作者信息"; hasMore = false; postsSettled = true; return }
@@ -178,7 +178,7 @@ struct DYAuthorScreen: View {
     }
 
     private func close() { if let onClose { onClose() } else { dismiss() } }
-    /// 经典模式右半屏博主窗格（onClose 由宿主给）左缘是分界线，不挂边缘返回
+    /// 关闭由宿主给的不挂：右侧作者栏左缘是分界线，整页的由 DYSlideCover / DYPagePush 做跟手返回
     private var edgeBackEnabled: Bool { onClose == nil }
 
     /// 自己的主页不给拉黑入口；没登录（认不出我是谁）时也不给

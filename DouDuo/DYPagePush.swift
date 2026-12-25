@@ -64,6 +64,7 @@ struct DYPagePush<Item: Identifiable, Root: View, Page: View>: UIViewControllerR
         var onPop: () -> Void = {}
         var onShown: () -> Void = {}
         private var pushed = false
+        private var edge: DYEdgeBackDrag?
 
         func sync() {
             // 上一次推入 / 返回还没走完就先等着，走完在 didShow 里补
@@ -71,6 +72,7 @@ struct DYPagePush<Item: Identifiable, Root: View, Page: View>: UIViewControllerR
             if wantsPage {
                 guard let page else { return }
                 pushed = true
+                addEdgeBack(to: page)
                 nav.setNavigationBarHidden(false, animated: true)
                 nav.pushViewController(page, animated: true)
             } else {
@@ -78,6 +80,25 @@ struct DYPagePush<Item: Identifiable, Root: View, Page: View>: UIViewControllerR
                 nav.setNavigationBarHidden(true, animated: true)
                 nav.popViewController(animated: true)
             }
+        }
+
+        /// 返回键是自己画的，系统会顺带关掉它的左边缘返回，自己接一个跟手的
+        private func addEdgeBack(to page: UIViewController) {
+            edge = DYEdgeBackDrag(on: page.view, allowed: { [weak self] in
+                guard let self, let nav else { return false }
+                return pushed && nav.viewControllers.count > 1 && nav.transitionCoordinator == nil
+            }, begin: { [weak self] in _ = self?.nav?.popViewController(animated: true) })
+        }
+
+        // 只有跟手返回用自己的转场，推入和点返回键仍是系统的
+        func navigationController(_ nav: UINavigationController, animationControllerFor operation: UINavigationController.Operation,
+                                  from: UIViewController, to: UIViewController) -> UIViewControllerAnimatedTransitioning? {
+            operation == .pop ? edge?.transition : nil
+        }
+
+        func navigationController(_ nav: UINavigationController,
+                                  interactionControllerFor animator: UIViewControllerAnimatedTransitioning) -> UIViewControllerInteractiveTransitioning? {
+            edge?.transition
         }
 
         func navigationController(_ nav: UINavigationController, didShow shown: UIViewController, animated: Bool) {

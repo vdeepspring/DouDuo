@@ -93,6 +93,8 @@ struct DYListPlayer: View {
     let loadMore: (() async -> [DYAweme])?
     let loadOlder: (() async -> [DYAweme])?
     let onAuthor: (DYAweme) -> Void
+    /// 不是系统全屏弹出的（dySlideCover）由外面给关闭动作
+    let onClose: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @State private var preloader = DYPreloader()
     @State private var showComments = false
@@ -128,7 +130,7 @@ struct DYListPlayer: View {
          loadMore: (() async -> [DYAweme])? = nil, loadOlder: (() async -> [DYAweme])? = nil,
          onAuthor: @escaping (DYAweme) -> Void,
          commentFocus: DYCommentFocus? = nil, hardStopOnDismiss: Bool = false, presentsAuthor: Bool = false,
-         offlineLibrary: Bool = false) {
+         offlineLibrary: Bool = false, onClose: (() -> Void)? = nil) {
         self.bridge = bridge; self.title = title
         self.presentsAuthor = presentsAuthor
         self.commentFocus = commentFocus
@@ -140,14 +142,16 @@ struct DYListPlayer: View {
         self.loadMore = loadMore
         self.loadOlder = loadOlder
         self.onAuthor = onAuthor
+        self.onClose = onClose
     }
 
+    private func close() { if let onClose { onClose() } else { dismiss() } }
     private var current: DYAweme? { playback.items.first { $0.id == playback.currentID } }
     private var allowsOnlineActions: Bool { !offlineLibrary || !networkIsOffline }
 
     var body: some View {
         DYCommentPlayerLayout(bridge: bridge, aweme: current, showComments: $showComments, focus: commentFocus,
-                              onBack: { dismiss() }, backIdentifier: offlineLibrary ? "offline.library.close" : "douyin.list.back",
+                              onBack: { close() }, backIdentifier: offlineLibrary ? "offline.library.close" : "douyin.list.back",
                               allowsComments: allowsOnlineActions, allowsResidentComments: !offlineLibrary) { insets in
             ZStack(alignment: .topLeading) {
                 Color.ddBackground.ignoresSafeArea()
@@ -162,7 +166,9 @@ struct DYListPlayer: View {
             }
         }
         // 左缘右滑返回上一层（博主主页 / 我的 / 搜索结果 / 消息里点开的视频）
-        .dyEdgeBack(enabled: searchSession == nil) { dismiss() }
+        .dyEdgeBack(enabled: onClose == nil && searchSession == nil) { close() }
+        // 从右边滑入的（作者页里点开的作品）由外层接边缘返回，开着搜索时让给搜索
+        .preference(key: DYSlideBackBlockedKey.self, value: searchSession != nil)
         .onAppear {
             DYImmersiveState.shared.listOn = false
         }
@@ -172,7 +178,7 @@ struct DYListPlayer: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(offlineLibrary ? "offline.library.content" : "douyin.list.player")
         .accessibilityValue(playback.currentID ?? "")
-        .accessibilityAction(.escape) { dismiss() }
+        .accessibilityAction(.escape) { close() }
         #if DEBUG
         .overlay(alignment: .topLeading) {
             Text(playback.currentID ?? "-")
@@ -255,9 +261,9 @@ struct DYListPlayer: View {
         }
         .fullScreenCover(item: $web) { t in DouyinWebScreen(start: t.url) }
         .modifier(DYCollectPromptHost(owner: .list))
-        .fullScreenCover(item: $authorSheet, onDismiss: { if !offlineLibrary { DDPlayback.shared.releaseCover() } }) { a in
+        .dySlideCover(item: $authorSheet, onDismiss: { if !offlineLibrary { DDPlayback.shared.releaseCover() } }) { a, close in
             NavigationStack {
-                DYAuthorScreen(bridge: bridge, author: a)
+                DYAuthorScreen(bridge: bridge, author: a, onClose: close)
             }
             .onAppear { if !offlineLibrary { DDPlayback.shared.pauseAll(reason: .cover) } }
         }

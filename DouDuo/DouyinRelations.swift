@@ -233,12 +233,13 @@ struct DYRelationsScreen: View {
         .alert("没移除成", isPresented: Binding(get: { removeMsg != nil }, set: { if !$0 { removeMsg = nil } })) {
             Button("好", role: .cancel) { removeMsg = nil }
         } message: { Text(removeMsg ?? "请稍后重试") }
-        .fullScreenCover(item: $open) { u in
+        .dySlideCover(item: $open) { u, close in
             NavigationStack {
                 DYAuthorScreen(bridge: bridge,
                                author: DYAweme.Author(name: u.name, avatar: u.avatar,
                                                       secUid: u.secUid.isEmpty ? nil : u.secUid,
-                                                      uid: u.uid.isEmpty ? nil : u.uid))
+                                                      uid: u.uid.isEmpty ? nil : u.uid),
+                               onClose: close)
             }
         }
     }

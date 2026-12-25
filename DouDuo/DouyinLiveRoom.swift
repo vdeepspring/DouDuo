@@ -459,9 +459,9 @@ struct DYLiveFeed: View {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
-        .fullScreenCover(item: $liveAuthor, onDismiss: { DDPlayback.shared.releaseCover() }) { author in
+        .dySlideCover(item: $liveAuthor, onDismiss: { DDPlayback.shared.releaseCover() }) { author, close in
             NavigationStack {
-                DYAuthorScreen(bridge: bridge, author: author)
+                DYAuthorScreen(bridge: bridge, author: author, onClose: close)
             }
             // 主页里可能点开作品播放：先把直播停住，关掉主页再接上
             .onAppear { DDPlayback.shared.pauseAll(reason: .cover) }

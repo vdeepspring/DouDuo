@@ -127,9 +127,9 @@ struct DYMessagesScreen: View {
                 DYChatWorkPlayer(bridge: bridge, play: p, chat: nativeChat)
             }
         }
-        .fullScreenCover(item: $chatAuthor) { author in
+        .dySlideCover(item: $chatAuthor) { author, close in
             NavigationStack {
-                DYAuthorScreen(bridge: bridge, author: author)
+                DYAuthorScreen(bridge: bridge, author: author, onClose: close)
             }
         }
         .task {

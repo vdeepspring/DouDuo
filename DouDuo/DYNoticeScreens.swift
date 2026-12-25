@@ -140,11 +140,10 @@ struct DYNoticeListScreen: View {
             activationGeneration += 1
             if !active { replyFocused = false }
         }
-        .fullScreenCover(item: $author) { a in
+        .dySlideCover(item: $author) { a, close in
             NavigationStack {
-                DYAuthorScreen(bridge: bridge, author: a)
+                DYAuthorScreen(bridge: bridge, author: a, onClose: close)
             }
-            .presentationBackground(Color.ddBackground)
         }
         .sheet(item: Binding(get: { diggList.map { DYMoveRequest(ids: [$0]) } }, set: { diggList = $0?.ids.first })) { r in
             DYDiggUsersScreen(bridge: bridge, awemeID: r.ids[0]) { a in diggList = nil; author = a }

@@ -32,11 +32,10 @@ print("relation ok")
 
     def test_wiring(self):
         self.assertIn("u.follower_status", MSG)
-        # 会话列表只留头像红心，「相互关注」标签只在通知里用
+        # 会话列表和陌生人列表的头像不放红心，也不放「相互关注」标签，两样都只在通知里用
         self.assertNotIn("relationLabel(row)", MSG)
-        # 对方关注了我 → 头像右下红心（看 follower_status，不是我关注了谁）
-        self.assertIn("followsMe: cache.followsMe(row)", MSG)
-        self.assertIn("(follower[sec] ?? 0) > 0", MSG)
+        self.assertNotIn("DYFollowingHeart()", CELL)
+        self.assertNotIn("followsMe: cache", MSG)
         self.assertIn('Image(systemName: "heart.fill")', CELL)
         # 互动消息（点赞/评论/关注通知）也打：通知 from_user 自带 follow_status / follower_status
         more = (ROOT / "DouDuo" / "DouyinBridge+More.swift").read_text()

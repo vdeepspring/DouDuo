@@ -65,7 +65,7 @@ struct DYStrangerListScreen: View {
     }
 
     private func line(_ row: DYConversationRow) -> some View {
-        DYConversationCell(row: row, followsMe: cache.followsMe(row))
+        DYConversationCell(row: row)
     }
 
     /// 共用同一个网页聊天；嵌入模式由父级保存陌生人列表作为返回目的地。

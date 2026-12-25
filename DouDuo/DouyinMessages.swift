@@ -587,7 +587,7 @@ struct DYMessagesScreen: View {
     }
 
     private func conversationRow(_ row: DYConversationRow) -> some View {
-        DYConversationCell(row: row, followsMe: cache.followsMe(row))
+        DYConversationCell(row: row)
             .tag(row.id)
             .accessibilityIdentifier("douyin.conversation.row")
             .accessibilityValue(row.isPinned == true ? "已置顶" : "")

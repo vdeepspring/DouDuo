@@ -28,12 +28,6 @@ final class DYMessageCache: ObservableObject {
     @Published var follower: [String: Int] = [:]
     private var followChecked = Set<String>()
 
-    /// 对方关注了我（follower_status > 0，含互关）→ 头像上的红心
-    func followsMe(_ row: DYConversationRow) -> Bool {
-        guard row.kind == 1, let sec = row.sec, !sec.isEmpty else { return false }
-        return (follower[sec] ?? 0) > 0 || follow[sec] == 2
-    }
-
     /// Local to this account. Hiding never deletes the official conversation or history.
     @Published private(set) var hiddenConversations: [String: DYConversationRow] = [:]
 

@@ -2,8 +2,6 @@ import SwiftUI
 
 struct DYConversationCell: View {
     let row: DYConversationRow
-    /// 对方关注了我：头像右下角一颗红底爱心
-    var followsMe = false
 
     var body: some View {
         DYConversationLabel(preview: row.preview, time: row.time, badge: row.badge,
@@ -14,10 +12,7 @@ struct DYConversationCell: View {
                 DYAvatarPlaceholder()
             }
             .frame(width: 48, height: 48).clipShape(.circle)
-            .overlay(alignment: .bottomTrailing) {
-                if followsMe { DYFollowingHeart().offset(x: 3, y: 3) }
-            }
-            .accessibilityHidden(!followsMe)
+            .accessibilityHidden(true)
         } title: {
             // 名字优先：放不下时省掉火花
             ViewThatFits(in: .horizontal) {
@@ -143,7 +138,7 @@ struct DYRelationTag: View {
     }
 }
 
-/// 「关注了我」头像角标：红底白心 + 背景色描边
+/// 通知页「关注了我」头像角标：红底白心 + 背景色描边
 struct DYFollowingHeart: View {
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme

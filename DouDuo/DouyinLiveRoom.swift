@@ -129,7 +129,10 @@ enum DDLogWriter {
             queue.async {
                 try? handle?.close()
                 handle = nil
-                let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("ddlog.txt")
+                let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                // 旧版本会存一张私信网页截图，跟日志一起清掉
+                _ = DYStorageFiles.removeIfPresent(documents.appendingPathComponent("ddchatweb.png"))
+                let url = documents.appendingPathComponent("ddlog.txt")
                 continuation.resume(returning: DYStorageFiles.removeIfPresent(url))
             }
         }

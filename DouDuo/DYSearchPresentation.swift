@@ -313,7 +313,7 @@ enum DYSearchGate {
     static func fetch(key: String, _ op: @escaping @MainActor () async throws -> Data) async throws -> Data {
         if let t = inflight[key] { return try await t.value }
         if !(await DYLoginState.hasSession()) {
-            DYLiveModel.log("DDSEARCH skip no-sessionid key=\(key.prefix(24))")
+            DYLiveModel.log("DDSEARCH skip no-sessionid kind=\(key.prefix { $0 != "|" })")
             throw DYError.bad(loginRequiredMessage)
         }
         let t = Task { @MainActor () throws -> Data in
@@ -328,7 +328,7 @@ enum DYSearchGate {
                     if attempt > 0 { DYLiveModel.log("DDSEARCH throttle-recovered attempt=\(attempt)") }
                     return last
                 }
-                DYLiveModel.log("DDSEARCH throttled attempt=\(attempt) key=\(key.prefix(24))")
+                DYLiveModel.log("DDSEARCH throttled attempt=\(attempt) kind=\(key.prefix { $0 != "|" })")
             }
             throw DYError.bad("抖音要求验证后才给这页结果，稍后再试")
         }

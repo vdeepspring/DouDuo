@@ -1535,7 +1535,7 @@ struct DYMessagesScreen: View {
         let started = Date()
         var result = await DYChatOpener.open(row, web: web)
         if case .notReady = result, !Task.isCancelled, navigation.chatID == row.id {
-            let diag = (try? await web.evaluateJavaScript(#"location.pathname + ' items=' + document.querySelectorAll('[data-e2e="conversation-item"]').length + ' store=' + (window.conversationStore ? (window.conversationStore.conversationMap?.size ?? -1) : 'none') + ' ready=' + document.readyState + ' title=' + document.title.slice(0,20) + ' txt=' + JSON.stringify((document.body?.innerText || '').slice(0,60)) + ' scripts=' + document.scripts.length + ' vmok=' + !!window.__VMOK__ + ' pcim=' + Object.keys(window).some(k => k.startsWith('@pc-im')) + ' frozen=' + !!window.__ddFrozen + ' w=' + innerWidth + 'x' + innerHeight"#)) as? String ?? "-"
+            let diag = (try? await web.evaluateJavaScript(#"location.pathname + ' items=' + document.querySelectorAll('[data-e2e="conversation-item"]').length + ' store=' + (window.conversationStore ? (window.conversationStore.conversationMap?.size ?? -1) : 'none') + ' ready=' + document.readyState + ' title=' + document.title.slice(0,20) + ' txt=' + (document.body?.innerText || '').length + ' scripts=' + document.scripts.length + ' vmok=' + !!window.__VMOK__ + ' pcim=' + Object.keys(window).some(k => k.startsWith('@pc-im')) + ' frozen=' + !!window.__ddFrozen + ' w=' + innerWidth + 'x' + innerHeight"#)) as? String ?? "-"
             // 私信程序为什么没起来：只记资源加载结果（地址路径、状态、大小）、cookie 名字（不含值）、页面报错
             let res = (try? await web.evaluateJavaScript(#"""
             JSON.stringify({
@@ -1548,10 +1548,12 @@ struct DYMessagesScreen: View {
             })
             """#)) as? String ?? "-"
             DYLiveModel.log("DDNATIVECHAT webdiag \(res)")
-            // 后台私信网页长什么样：截一张存到本机 Documents（只在本机，供排查）
+            #if DEBUG
+            // 后台私信网页长什么样：截一张存到本机 Documents。画面可能有聊天内容，只在调试包里截
             if let img = try? await web.takeSnapshot(configuration: nil), let png = img.pngData() {
                 try? png.write(to: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("ddchatweb.png"))
             }
+            #endif
             DYLiveModel.log("DDNATIVECHAT attach notReady \(diag) → reload chat page")
             web.load(URLRequest(url: URL(string: "https://www.douyin.com/chat")!))
             try? await Task.sleep(for: .seconds(3))

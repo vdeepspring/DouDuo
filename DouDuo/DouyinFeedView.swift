@@ -4835,7 +4835,7 @@ struct DYCommentPanel: View {
         defer { replyLoading.remove(c.id) }
         do {
             let r = try await bridge.fetchReplies(aweme.id, commentID: c.id, cursor: replyCursor[c.id] ?? 0)
-            DYLiveModel.log("DDREPLY cid=\(c.id) n=\(r.items.count) first=\(r.items.first?.text ?? "-")")
+            DYLiveModel.log("DDREPLY cid=\(c.id) n=\(r.items.count)")
             let seen = Set((replies[c.id] ?? []).map(\.id))
             replies[c.id, default: []].append(contentsOf: r.items.filter { !seen.contains($0.id) })
             replyCursor[c.id] = r.cursor

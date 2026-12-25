@@ -663,12 +663,6 @@ extension DouyinBridge {
       danmakuID: dm.danmaku_id ? String(dm.danmaku_id) : (d.danmaku_id ? String(d.danmaku_id) : null) });
     """#
 
-    static let danmakuDeleteJS = #"""
-    const r = await req('POST', '/aweme/v1/web/danmaku/delete_v2/?' + q({ app_name: 'aweme', format: 'json', user_type: '1', danmaku_id: did }), '');
-    const d = parse(r.t) || {};
-    return JSON.stringify({ status: r.s, code: d.status_code ?? null, msg: d.status_msg || null, comment: null, danmakuID: null });
-    """#
-
     // MARK: JS（requestJS 里有 req / base / parse / first / q / mapA）
 
     private static let listTail = #"""
@@ -3378,8 +3372,6 @@ struct DYAuthorScreen: View {
     var inlineChrome = false
     /// 侧栏顶部「进入主页」：全屏打开这个作者页（nil = 不显示）
     var onExpand: (() -> Void)? = nil
-    /// 刚刚看过的作品 ID；不传就取打开主页那一刻正在播的视频（只有它确实是这个作者的作品才会标出来）
-    var focusAwemeID: String? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var recentID: String?
     @State private var user: DYUser?
@@ -3524,8 +3516,8 @@ struct DYAuthorScreen: View {
 
     /// 同抖音：刚刚看过的作品不在第一页时继续往下翻，直到翻到它（先核实它确实是这个作者的，别白翻）
     private func locateRecent(_ sec: String) async {
-        let candidate = focusAwemeID ?? (DDNowPlaying.id.isEmpty ? nil : DDNowPlaying.id)
-        guard let id = candidate, !id.isEmpty else { return }
+        let id = DDNowPlaying.id
+        guard !id.isEmpty else { return }
         if posts.contains(where: { $0.id == id }) { recentID = id; DYLiveModel.log("DDAUTHOR recent found page=1 id=\(id)"); return }
         guard hasMore, let item = try? await bridge.awemeDetail(id), item.author.secUid == sec else { return }
         for page in 2...30 {
@@ -3693,13 +3685,10 @@ struct DYFollowFeed: View {
     let onLogin: () -> Void
     let onToast: (String) -> Void
     let onComments: (DYAweme) -> Void
-    var onShowRecommendations: (() -> Void)? = nil
     /// 经典模式把列表模型留在不会随频道切换销毁的屏幕上，避免每次进入都重新请求。
     var retainedList: DYPagedModelHolder? = nil
     /// 经典模式把当前作品 ID 留在屏幕上。视图被拆掉后再进来，按这个 ID 恢复，而不是第一条。
     var preservedSelection: Binding<String?>? = nil
-    var onChannelDrag: ((CGFloat, CGFloat) -> Void)? = nil
-    var onChannelDragEnd: ((CGFloat, CGFloat, CGFloat, Bool) -> Void)? = nil
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
     @StateObject private var ownedList = DYPagedModelHolder()
@@ -3758,9 +3747,7 @@ struct DYFollowFeed: View {
                                         onDoubleTap: { like(item.id, force: true) }, onComments: { onComments(item) },
                                         onAuthor: { onAuthor(item) }, onSavePosition: { resume[item.id] = $0 },
                                         preloader: preloader, bridge: bridge, onToast: onToast,
-                                        onNavigateLeft: onChannelDrag == nil
-                                            ? (onShowRecommendations ?? onAuthorFull.map { full in { full(item) } }) : nil,
-                                        onChannelDrag: onChannelDrag, onChannelDragEnd: onChannelDragEnd)
+                                        onNavigateLeft: onAuthorFull.map { full in { full(item) } })
                     })
                     .scrollTargetLayout()
                     .background(DYPagingSpeedBridge(ids: m.items.map(\.id), currentID: currentID))
@@ -3783,24 +3770,8 @@ struct DYFollowFeed: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("douyin.follow.feed")
-        .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { value in
-            guard m.items.isEmpty, let onChannelDrag,
-                  abs(value.translation.width) > abs(value.translation.height) * 1.2 else { return }
-            onChannelDrag(value.translation.width, 0)
-        }.onEnded { value in
-            if let onChannelDragEnd, m.items.isEmpty {
-                let horizontal = abs(value.translation.width) > abs(value.translation.height) * 1.2
-                if horizontal {
-                    onChannelDragEnd(value.translation.width, value.predictedEndTranslation.width, 0, false)
-                } else {
-                    onChannelDragEnd(0, 0, 0, true)
-                }
-                return
-            }
-            guard m.items.isEmpty, value.translation.width < -60,
-                  abs(value.translation.width) > abs(value.translation.height) * 1.2 else { return }
-            onShowRecommendations?()
-        })
+        // 不做任何事，但会参与和视频横滑、分页的手势竞争；拿掉前要在真机上比过手感
+        .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { _ in }.onEnded { _ in })
         // 登录回来会换一个空的列表模型，这一页还挂着：跟着换代重新拉，不然一直转圈
         .task(id: list.generation) {
             // 进关注页先收掉可能残留的沉浸/清屏状态，保证顶部页签和右侧按钮都在。

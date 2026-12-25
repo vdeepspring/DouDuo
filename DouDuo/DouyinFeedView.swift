@@ -1006,23 +1006,6 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
     private var liveOffset = 0
     private var liveCursorGeneration = UUID()
 
-    /// 关注的主播里正在直播的。列表只带展示信息；播放地址等选中单个主播再解析。
-    func fetchFollowLive() async throws -> [DYLiveRoom] {
-        let result = await followLiveResult()
-        switch result.kind {
-        case .rooms:
-            return result.items
-        case .nobodyLive, .filtered:
-            return []
-        case .notLoggedIn:
-            throw DYError.blocked("HTTP 401")
-        case .decodeFailed, .unexpectedShape:
-            throw DYError.bad("直播数据无法解析")
-        case .requestFailed:
-            throw DYError.blocked(result.status == 200 ? "连接失败" : "HTTP \(result.status)")
-        }
-    }
-
     /// 同一次关注直播请求的分类结果。空列表不会一律当成没人直播。
     /// `ignoreCache` 用于手动刷新。15 秒内的缓存只有主播信息，没有播放地址。
     func followLiveResult(ignoreCache: Bool = false) async -> DYFollowLiveResult {
@@ -2317,17 +2300,10 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     /// 关注流列表与当前条留在屏幕上：切回关注页直接复用，不再每次重建、重新拉第一页。
     @StateObject private var followList = DYPagedModelHolder()
     @State private var followCurrentID: String?
-    /// 半折叠/合屏：顶栏要整体左移躲开前摄挖孔，间距也收紧（默认模式用）
-    @State private var topNudge: CGFloat = 0
-    /// 顶栏可用宽度：评论栏从右侧滑出时 = 视频区宽度，顶栏跟着视频居中、自适应收紧（默认模式用）
-    @State private var topBarWidth: CGFloat?
-    @State private var topChrome = CGRect.zero
     /// 直播视图报上来的布局 A 下窗格，坐标在 `douduo.feed`。
     /// 本视图在 `douduo.feed` 里的框，用来把窗格坐标换成 overlay 的本地坐标。
     @State private var feedHost = CGRect.zero
     @State private var railInputActive = false
-    /// 极简模式：长按模块入口时显示当前视频的作者和标题，松开消失
-    private let peek = DDPeekInfo.shared
     /// 播放速度（更多 → 倍速）：全局速度，长按锁定只作用于单条视频，不写这里
     @AppStorage("douyin_playback_rate_v1") private var playbackRate = 1.0
     @State var noticeUnread = 0
@@ -2405,10 +2381,6 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
         }
         .onPreferenceChange(DYFeedInputActivePreference.self) { railInputActive = $0 }
         .environment(\.dyRailInputActive, railInputActive)
-        .onPreferenceChange(DYTopChromeFrameKey.self) { next in
-            guard abs(next.maxY - topChrome.maxY) > 0.5 || abs(next.minY - topChrome.minY) > 0.5 else { return }
-            topChrome = next
-        }
         .background {
             GeometryReader { proxy in
                 Color.clear.preference(key: DYFeedHostFrameKey.self, value: proxy.frame(in: .named("douduo.feed")))
@@ -2629,10 +2601,6 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     private var layoutRoot: some View {
         GeometryReader { geo in
             let wide = DYFeedOrientation.playAreaIsWide(geo)
-            let panelW = sidePanelWidth(geo)
-            // 右侧有评论栏时前摄落在评论栏上，顶栏不用再躲（默认模式的顶栏用）
-            let nudge = panelW > 0 ? 0 : DYDuoMetrics.topBarLeftShift(geo)
-            let barW: CGFloat? = panelW > 0 ? geo.size.width - panelW : nil
             flatArrangement(geo)
                 .onGeometryChange(for: Bool.self) { proxy in
                     proxy.size.width >= DYDuoMetrics.legacyWideMin || (DYDuoMetrics.foldIsActive(proxy) && proxy.size.width > proxy.size.height)
@@ -2643,9 +2611,6 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
                 .onChange(of: authorWorkOpen) { _, open in
                     if !open { authorSidePanel = authorMeasuredSide }
                 }
-                .onAppear { topNudge = nudge; topBarWidth = barW }
-                .onChange(of: nudge) { _, n in topNudge = n }
-                .onChange(of: barW) { _, v in withAnimation(.snappy) { topBarWidth = v } }
                 .onAppear { feed.screenWide = wide }
                 .onChange(of: wide) { _, w in
                     // 转屏过程中尺寸会抖几下，稳定 0.4 秒再重排
@@ -2662,7 +2627,6 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     /// 一套布局通吃所有状态，且**不换容器**（换容器会重建播放器 → 黑屏 / 重播）：
     /// - 平放/外屏：视频铺满；够宽时评论从右侧滑出（视频缩窄），窄屏走底部 sheet
     /// - 半折叠：视频自动缩到一多半，另一半常驻评论（宽>高→左右分；高>宽→上下分）
-    /// 右侧评论栏宽度（没有右侧栏 = 0）；布局和顶栏共用同一算法
     private var commentItem: DYAweme? { tab == .follow ? followCommentItem : (current?.live == nil ? current : nil) }
 
     private var horizontalCommentStatus: Bool {
@@ -2696,16 +2660,6 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             guard commentRailSettleToken == token else { return }
             commentRailSettle = false
         }
-    }
-
-    private func sidePanelWidth(_ geo: GeometryProxy) -> CGFloat {
-        if authorPaneOpen {
-            let m = DYCommentPaneMetrics(geo, isPresented: true, allowsResident: false,
-                                         paneFraction: Self.authorPaneFraction(geo), keepsSideBySide: true)
-            return geo.size.width - m.videoSize.width
-        }
-        let resident = DYCommentPaneMetrics(geo, isPresented: false, allowsResident: !showSearch && tab != .live)
-        return resident.showsPane && resident.sideBySide ? geo.size.width - resident.videoSize.width : 0
     }
 
     private func flatArrangement(_ geo: GeometryProxy) -> some View {
@@ -3164,19 +3118,14 @@ struct DYVideoPage: View {
     let onDislike: (() -> Void)?
     /// 播完切下一条（「自动连播」打开才生效）
     var onEnded: (() -> Void)? = nil
-    var onShowFollowing: (() -> Void)? = nil
     var onNavigateLeft: (() -> Void)? = nil
-    var onChannelDrag: ((CGFloat, CGFloat) -> Void)? = nil
-    var onChannelDragEnd: ((CGFloat, CGFloat, CGFloat, Bool) -> Void)? = nil
     init(item: DYAweme, isCurrent: Bool, insets: EdgeInsets, resume: Double?, liked: Bool, collected: Bool,
          onLike: @escaping () -> Void, onCollect: @escaping () -> Void, onDoubleTap: @escaping () -> Void,
          onComments: @escaping () -> Void, onSearch: @escaping () -> Void = {}, onAuthor: @escaping () -> Void, onSavePosition: @escaping (Double) -> Void,
          preloader: DYPreloader, bridge: DouyinBridge? = nil, onToast: ((String) -> Void)? = nil,
          onDislike: (() -> Void)? = nil,
          onEnded: (() -> Void)? = nil,
-         onShowFollowing: (() -> Void)? = nil, onNavigateLeft: (() -> Void)? = nil, onBack: (() -> Void)? = nil,
-         onChannelDrag: ((CGFloat, CGFloat) -> Void)? = nil,
-         onChannelDragEnd: ((CGFloat, CGFloat, CGFloat, Bool) -> Void)? = nil) {
+         onNavigateLeft: (() -> Void)? = nil, onBack: (() -> Void)? = nil) {
         self.item = item; self.isCurrent = isCurrent; self.insets = insets; self.resume = resume
         self.liked = liked; self.collected = collected
         self.onLike = onLike; self.onCollect = onCollect; self.onDoubleTap = onDoubleTap
@@ -3184,11 +3133,8 @@ struct DYVideoPage: View {
         self.preloader = preloader; self.bridge = bridge; self.onToast = onToast
         self.onDislike = onDislike
         self.onEnded = onEnded
-        self.onShowFollowing = onShowFollowing
         self.onNavigateLeft = onNavigateLeft
         self.onSearch = onSearch; self.onBack = onBack
-        self.onChannelDrag = onChannelDrag
-        self.onChannelDragEnd = onChannelDragEnd
     }
 
     var body: some View {
@@ -3324,7 +3270,6 @@ struct DYUpstreamVideoPage: View {
         // 单列侧栏：跟着系统那一侧，总是对齐时间 / 摄像头
         return capsuleOnLeft == DYSideColumn.followsLeft
     }
-    @ObservedObject private var peek = DDPeekInfo.shared
     /// 长按加速时右侧按钮/作者区淡出；这些控件按住也能触发加速（见 DYHoldBoost）。
     @StateObject private var boost = DYBoostControl()
     private var immersive: DYImmersiveState { DYImmersiveState.shared }
@@ -5007,14 +4952,6 @@ struct DYCommentMedia: View {
     }
 }
 
-private struct DYTopChromeFrameKey: PreferenceKey {
-    static var defaultValue: CGRect { .zero }
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
-        let next = nextValue()
-        if next.maxY > value.maxY { value = next }
-    }
-}
-
 #if DEBUG
 extension DYFeedModel {
     static var hashtagFixtures: [DYAweme] {
@@ -5342,46 +5279,6 @@ struct DYSignWaitHint: View {
     static func text(left: Int?) -> String {
         if let left { return "等待签名完成才可以发送评论，约 \(left) 秒后再点发送" }
         return "等待签名完成才可以发送评论，马上就好"
-    }
-}
-
-final class DDRingArcView: UIView {
-    let shape = CAShapeLayer()
-    private var last: Double = -1
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isUserInteractionEnabled = false
-        isAccessibilityElement = false
-        accessibilityElementsHidden = true
-        backgroundColor = .clear
-        shape.fillColor = UIColor.clear.cgColor
-        shape.lineCap = .round
-        shape.strokeStart = 0
-        shape.strokeEnd = 0
-        layer.addSublayer(shape)
-    }
-    required init?(coder: NSCoder) { fatalError() }
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        shape.frame = bounds
-        let r = min(bounds.width, bounds.height) / 2
-        // 从 12 点方向顺时针
-        shape.path = UIBezierPath(arcCenter: CGPoint(x: bounds.midX, y: bounds.midY), radius: r,
-                                  startAngle: -.pi / 2, endAngle: 1.5 * .pi, clockwise: true).cgPath
-        CATransaction.commit()
-    }
-    func set(_ f: Double) {
-        let v = CGFloat(max(0, min(1, f)))
-        guard Double(v) != last else { return }
-        // 往回跳（换条 / 拖动 / 循环）直接到位；往前走 0.25s 线性补间（跟进度更新间隔一致，看起来连续）
-        let back = last >= 0 && Double(v) < last
-        last = Double(v)
-        CATransaction.begin()
-        if back { CATransaction.setDisableActions(true) }
-        else { CATransaction.setAnimationDuration(0.25); CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .linear)) }
-        shape.strokeEnd = v
-        CATransaction.commit()
     }
 }
 

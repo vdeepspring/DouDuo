@@ -16,7 +16,6 @@ enum DYConceptMetrics {
     /// 单列侧栏只有三格，放得下苹果要求的 44pt
     static let navItemHeight: CGFloat = 44
     static let navPadding: CGFloat = 4
-    static let railSpacing: CGFloat = 2
     /// 「更多」面板每格宽度
     /// 按钮图标默认为简洁模式的 80%（实际尺寸见 DYConceptRailLayout，按屏幕高度在 95%～60% 之间取）
     static let railGlyphScale: CGFloat = 0.8

@@ -254,10 +254,8 @@ extension PlayerPage {
                          quality: String? = nil, fastURL: URL? = nil, posterURL: URL? = nil,
                          videoAspect: Double = 0,
                          headEndSeconds: Double? = nil, continuationURL: URL? = nil,
-                         onSwipeLeft: (() -> Void)? = nil, onSwipeRight: (() -> Void)? = nil,
-                         contextMenu: (() -> [DYMoreAction])? = nil, boost: DYBoostControl? = nil,
-                         onHorizontalDrag: ((CGFloat, CGFloat) -> Void)? = nil,
-                         onHorizontalDragEnd: ((CGFloat, CGFloat, CGFloat, Bool) -> Void)? = nil) -> PlayerPage {
+                         onSwipeLeft: (() -> Void)? = nil,
+                         contextMenu: (() -> [DYMoreAction])? = nil, boost: DYBoostControl? = nil) -> PlayerPage {
         PlayerPage(id: id, url: url, knownDuration: durationSec, isActive: isActive, bottomInset: bottomInset,
                    resumePosition: resumePosition, preparedPlayer: preparedPlayer, returnPlayer: returnPlayer, onEnded: onEnded,
                    onDoubleTap: onDoubleTap, onSavePosition: onSavePosition, fillWidth: fillWidth,
@@ -265,10 +263,9 @@ extension PlayerPage {
                    topInset: topInset, danmaku: danmaku, altURL: altURL, quality: quality, fastURL: fastURL,
                    posterURL: posterURL, headEndSeconds: headEndSeconds,
                    continuationURL: continuationURL, videoAspect: videoAspect, title: title,
-                   navigationSwipes: onSwipeLeft != nil || onSwipeRight != nil || contextMenu != nil || onHorizontalDrag != nil,
-                   onSwipeLeft: onSwipeLeft, onSwipeRight: onSwipeRight,
-                   contextMenu: contextMenu, boost: boost,
-                   onHorizontalDrag: onHorizontalDrag, onHorizontalDragEnd: onHorizontalDragEnd)
+                   navigationSwipes: onSwipeLeft != nil || contextMenu != nil,
+                   onSwipeLeft: onSwipeLeft,
+                   contextMenu: contextMenu, boost: boost)
     }
 }
 
@@ -298,36 +295,6 @@ final class PageLife {
 extension EnvironmentValues {
     /// 这一页上面推入了别的页面
     @Entry var dyUnderPushedPage = false
-}
-
-/// 极简模式：长按圆形模块入口时，让当前视频页把左下角的作者和标题临时显示出来（松手消失）。
-/// 直接复用页面里原来的信息区，所以样式、位置和平时完全一样。
-@MainActor final class DDPeekInfo: ObservableObject {
-    static let shared = DDPeekInfo()
-    @Published var on = false
-    /// 松手 / 菜单收起后作者区多留一会儿：菜单开着时点作者，第一下只会关掉菜单，
-    /// 原来作者区随即消失，要「双击」碰运气才进得去作者页。
-    static let lingerSeconds: Double = 3
-    private var hideTask: Task<Void, Never>?
-
-    func show() {
-        hideTask?.cancel(); hideTask = nil
-        on = true
-    }
-
-    func hide(after delay: Double = DDPeekInfo.lingerSeconds) {
-        hideTask?.cancel()
-        hideTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-            guard !Task.isCancelled, let self else { return }
-            withAnimation(.easeOut(duration: 0.15)) { self.on = false }
-        }
-    }
-
-    func hideNow() {
-        hideTask?.cancel(); hideTask = nil
-        on = false
-    }
 }
 
 /// 极简模式：播放进度画在圆形模块入口的外圈。播放器页把当前进度写进来，屏幕层读。
@@ -494,11 +461,8 @@ struct PlayerPage: View {
     var title: String = ""
     var navigationSwipes = false
     var onSwipeLeft: (() -> Void)? = nil
-    var onSwipeRight: (() -> Void)? = nil
     var contextMenu: (() -> [DYMoreAction])? = nil
     var boost: DYBoostControl? = nil
-    var onHorizontalDrag: ((CGFloat, CGFloat) -> Void)? = nil
-    var onHorizontalDragEnd: ((CGFloat, CGFloat, CGFloat, Bool) -> Void)? = nil
     /// 简洁 / 极简 / 概念简洁：隐藏底部进度条，进度改画在模块入口（概念简洁是导航胶囊）外圈
     /// 上一次刷新「正在播放」信息的位置（约每秒一次）
     @State private var lastNowPlaying = -10.0
@@ -615,7 +579,6 @@ struct PlayerPage: View {
     /// 页面是否还挂着：延后执行的建播放器要先看它（页面被回收后不能再领预热池的播放器）
     @State private var pageLife = PageLife()
     @State private var videoScale: CGFloat = 1
-    @Environment(\.dyUsesClassicVideoLayout) private var usesClassicVideoLayout
     @Environment(\.dyCommentVideoFrame) private var commentVideoFrame
     @Environment(\.dyHingeClosed) private var hingeClosed
     @Environment(\.accessibilityReduceMotion) private var commentReduceMotion
@@ -639,7 +602,6 @@ struct PlayerPage: View {
     private var showsAmbient: Bool { videoAspect > 0 && videoScale == 1 && !fullPicture }
     /// 用户自己暂停了才显示进度条；缓冲、切后台不算。看完整画面时一直显示
     private var showsProgress: Bool { isActive && (seeking || fullPicture || userPaused && !cleanScreen) }
-    private var fillsVideoPlane: Bool { fillWidth && !showsVideoAboveComments }
     /// 实际播放速度（含按住的临时 2 倍）：播放器、音频引擎、弹幕时钟和倍速角标都认这一个值
     private var actualRate: Double { rateBoost ? 2 : effectiveRate }
     private var playRate: Float { Float(actualRate) }
@@ -709,67 +671,40 @@ struct PlayerPage: View {
                 .opacity(fullPicture ? 0 : 1)
                 .allowsHitTesting(false)
                 .accessibilityIdentifier("douyin.video.letterbox.cover")
-            if usesClassicVideoLayout {
-                GeometryReader { geometry in
-                    let fitted = DYVideoFit.contentSize(container: geometry.size, videoAspect: videoAspect,
-                                                       fillWidth: fillsVideoPlane)
-                    let placement = showsVideoAboveComments
-                        ? DYVideoFit.commentPlacement(viewport: geometry.frame(in: .global), fitted: fitted, target: commentVideoFrame)
-                        : (scale: CGFloat(1), offset: CGSize.zero)
-                    ZStack {
-                        videoPlane(fills: fillsVideoPlane)
-                            .clipShape(DDVideoClip(on: DDVideoClip.needed(zoom: videoScale, moved: showsVideoAboveComments || restrictsPlaybackToPane),
-                                                   videoAspect: videoAspect, fills: fillsVideoPlane))
-                            .scaleEffect(showsVideoAboveComments ? 1 : videoScale)
-                            .modifier(DYClosedPortraitAlignment(viewport: geometry.size,
-                                                               videoAspect: videoAspect, fills: fillsVideoPlane,
-                                                               raisesFit: !showsVideoAboveComments))
-                        if !cleanScreen && isActive && !isPlaying && (player != nil || vlc != nil) && !seeking {
-                            Image(systemName: "play.fill").font(.system(size: 52 * ui)).foregroundStyle(.white.opacity(0.75))
-                        }
-                    }
-                    .frame(width: geometry.size.width, height: geometry.size.height)
-                    .scaleEffect(placement.scale)
-                    .offset(x: placement.offset.width, y: placement.offset.height)
-                    .animation(commentReduceMotion ? nil : DYMotion.panel, value: showsVideoAboveComments)
-                    .allowsHitTesting(false)
-                }
-            } else {
-                // 同一个画面层只改填充、缩放和位移，不重建，打开评论时不闪黑、不断播
-                DYCommentLift(progress: restrictsPlaybackToPane ? 1 : 0) { pane in
-                DYCommentLift(progress: showsVideoAboveComments ? 1 : 0) { progress in
-                GeometryReader { outer in
-                    let lifted = progress > 0
-                    // 侧栏评论开合途中按完整画面画、自己缩放，到位再换成铺满（见 DYVideoFit.paneScale）
-                    let sliding = pane > 0 && pane < 1 && !lifted
-                    let fills = fillWidth && !lifted && !sliding
-                    let slide = sliding ? paneScale(outer.size, progress: pane) : 1
-                    let lift = lifted
-                        ? DYVideoFit.commentLift(viewport: outer.frame(in: .global),
-                                                 fitted: DYVideoFit.contentSize(container: outer.size, videoAspect: videoAspect, fillWidth: false),
-                                                 rest: DYAmbientStage.videoRect(outer.size, aspect: videoAspect, closed: hingeClosed, fills: fillWidth),
-                                                 target: commentVideoFrame ?? lastCommentFrame, progress: progress)
-                        : (scale: CGFloat(1), offset: CGSize.zero)
-                    videoPlane(fills: fills)
-                    .clipShape(DDVideoClip(on: DDVideoClip.needed(zoom: videoScale, moved: restrictsPlaybackToPane),
-                                           videoAspect: videoAspect, fills: fills))
-                    .scaleEffect(lifted ? 1 : videoScale)
-                    .allowsHitTesting(false)
-                        // 仅系统铰链 closed 时左贴边；展开、半折、分屏均保持原来的居中。
-                        .modifier(DYClosedPortraitAlignment(viewport: outer.size,
-                                                           videoAspect: videoAspect, fills: fillWidth && !lifted,
-                                                           raisesFit: !lifted))
-                    .scaleEffect(lift.scale * slide)
-                    .offset(x: lift.offset.width, y: lift.offset.height)
-                }
-                }
-                .animation(commentReduceMotion ? nil : DYCommentMotion.animation, value: showsVideoAboveComments)
-                }
-                .animation(DYMotion.panel, value: restrictsPlaybackToPane)
-                .onChange(of: commentVideoFrame) { _, frame in if let frame { lastCommentFrame = frame } }
-                .onChange(of: restrictsPlaybackToPane ? paneWidths?.video : nil, initial: true) { _, width in
-                    if let width { lastPaneWidth = width }
-                }
+            // 同一个画面层只改填充、缩放和位移，不重建，打开评论时不闪黑、不断播
+            DYCommentLift(progress: restrictsPlaybackToPane ? 1 : 0) { pane in
+            DYCommentLift(progress: showsVideoAboveComments ? 1 : 0) { progress in
+            GeometryReader { outer in
+                let lifted = progress > 0
+                // 侧栏评论开合途中按完整画面画、自己缩放，到位再换成铺满（见 DYVideoFit.paneScale）
+                let sliding = pane > 0 && pane < 1 && !lifted
+                let fills = fillWidth && !lifted && !sliding
+                let slide = sliding ? paneScale(outer.size, progress: pane) : 1
+                let lift = lifted
+                    ? DYVideoFit.commentLift(viewport: outer.frame(in: .global),
+                                             fitted: DYVideoFit.contentSize(container: outer.size, videoAspect: videoAspect, fillWidth: false),
+                                             rest: DYAmbientStage.videoRect(outer.size, aspect: videoAspect, closed: hingeClosed, fills: fillWidth),
+                                             target: commentVideoFrame ?? lastCommentFrame, progress: progress)
+                    : (scale: CGFloat(1), offset: CGSize.zero)
+                videoPlane(fills: fills)
+                .clipShape(DDVideoClip(on: DDVideoClip.needed(zoom: videoScale, moved: restrictsPlaybackToPane),
+                                       videoAspect: videoAspect, fills: fills))
+                .scaleEffect(lifted ? 1 : videoScale)
+                .allowsHitTesting(false)
+                    // 仅系统铰链 closed 时左贴边；展开、半折、分屏均保持原来的居中。
+                    .modifier(DYClosedPortraitAlignment(viewport: outer.size,
+                                                       videoAspect: videoAspect, fills: fillWidth && !lifted,
+                                                       raisesFit: !lifted))
+                .scaleEffect(lift.scale * slide)
+                .offset(x: lift.offset.width, y: lift.offset.height)
+            }
+            }
+            .animation(commentReduceMotion ? nil : DYCommentMotion.animation, value: showsVideoAboveComments)
+            }
+            .animation(DYMotion.panel, value: restrictsPlaybackToPane)
+            .onChange(of: commentVideoFrame) { _, frame in if let frame { lastCommentFrame = frame } }
+            .onChange(of: restrictsPlaybackToPane ? paneWidths?.video : nil, initial: true) { _, width in
+                if let width { lastPaneWidth = width }
             }
             if showsAmbient {
                 DYCommentLift(progress: restrictsPlaybackToPane ? 1 : 0) { pane in
@@ -826,7 +761,7 @@ struct PlayerPage: View {
             if seeking {
                 seekHUD
             }
-            if !usesClassicVideoLayout && (!cleanScreen || fullPicture) && isActive && !isPlaying && (player != nil || vlc != nil) && !seeking {
+            if (!cleanScreen || fullPicture) && isActive && !isPlaying && (player != nil || vlc != nil) && !seeking {
                 Image(systemName: "play.fill").font(.system(size: 52 * ui)).foregroundStyle(.white.opacity(0.9))
                     .themeShadow(.mediaLabel)
                     .allowsHitTesting(false)
@@ -1340,11 +1275,9 @@ struct PlayerPage: View {
             onSeekChanged: { dx, w in changeSeekGesture(dx, w) },
             onSeekEnded: { endSeekGesture() },
             verticalFirst: true,
-            onHorizontalSwipe: navigationSwipes && onHorizontalDrag == nil ? { left in
-                if left { onSwipeLeft?() } else { onSwipeRight?() }
+            onHorizontalSwipe: navigationSwipes ? { left in
+                if left { onSwipeLeft?() }
             } : nil,
-            onHorizontalDrag: onHorizontalDrag,
-            onHorizontalDragEnd: onHorizontalDragEnd,
             onPinchChanged: { scale in
                 videoScale = min(1.2, max(0.8, scale))
             },

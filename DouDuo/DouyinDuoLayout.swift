@@ -124,22 +124,6 @@ enum DYDuoMetrics {
         #endif
         return canUseFoldLayout && proxy.reservedRegions(kind: .division).contains { $0.isActive }
     }
-
-    /// 顶栏左移量：合屏时前摄挖孔压在右上，整排往左让出它的宽度，避免「推荐/直播」被啃掉。
-    /// 只认靠上且靠右的 occlusion；下方/居中的（如外屏下缘）不动顶栏。
-    static func topBarLeftShift(_ proxy: GeometryProxy) -> CGFloat {
-        let w = proxy.size.width
-        var shift: CGFloat = 0
-        for r in proxy.reservedRegions(kind: .occlusion) where r.isActive {
-            let f = r.frame
-            guard f.height > 1, f.width > 1 else { continue }
-            // 顶部 140pt 内、且位于右半边 → 认定为前摄
-            if f.minY < 140, f.minX > w * 0.5 {
-                shift = max(shift, f.width)
-            }
-        }
-        return min(shift, 56)
-    }
 }
 
 struct DYFeedRailEntry {
@@ -579,7 +563,6 @@ extension DYInlineCommentPlacement {
 extension EnvironmentValues {
     @Entry var dyCommentVideoFrame: CGRect? = nil
     @Entry var dyInlineCommentVisible = false
-    @Entry var dyUsesClassicVideoLayout = false
     @Entry var dyStacksLandscapeComments = false
     @Entry var dyDuoLandscapeWindow = false
 }

@@ -24,10 +24,6 @@ struct DYPagerStack<Page: View>: View {
     let currentID: String?
     @ViewBuilder let page: (DYAweme) -> Page
     var pageAxes: Axis.Set = [.horizontal, .vertical]
-    @State private var centerID: String?
-    @State private var shiftToken = 0
-    /// 拆旧页延后到动画结束之后（扩窗是即时的）
-    static var shiftDelay: TimeInterval { 0.45 }
 
     var body: some View {
         // 惰性分页：每帧只重建可见的 1–2 页（之前非惰性版本每帧把已挂载页全部重建，实测主线程一帧掉到 35–45ms）

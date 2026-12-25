@@ -9,6 +9,7 @@ import Photos
 @MainActor enum DDScreenAwake {
     private static var holders: Set<UUID> = []
     private static var observing = false
+    private static var releasing = false
 
     static func set(_ owner: UUID, awake: Bool) {
         install()
@@ -28,9 +29,20 @@ import Photos
         }
     }
 
-    private static func apply() {
+    private static func apply(confirmed: Bool = false) {
         let want = !holders.isEmpty && UIApplication.shared.applicationState == .active
-        if UIApplication.shared.isIdleTimerDisabled != want { UIApplication.shared.isIdleTimerDisabled = want }
+        guard UIApplication.shared.isIdleTimerDisabled != want else { return }
+        // 换条时旧页先撤、新页随后登记：在前台撤销先等一下再确认，免得一关一开两次系统调用卡住换条那一帧
+        guard want || confirmed || UIApplication.shared.applicationState != .active else {
+            guard !releasing else { return }
+            releasing = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                releasing = false
+                apply(confirmed: true)
+            }
+            return
+        }
+        UIApplication.shared.isIdleTimerDisabled = want
     }
 }
 

@@ -11,7 +11,7 @@ struct DDUpdate: Equatable {
 }
 
 enum DDUpdateChecker {
-    static let repo = "vdeepspring/DouDuo"
+    static let repo = "vdeepspring/DouDuoDuo"
     /// 原作者的仓库（关于页注明出处）
     static let upstreamRepo = "81199000/DouDuo"
     /// 改自原版的哪个版本

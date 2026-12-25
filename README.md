@@ -21,11 +21,11 @@
 - **内容筛选**：可以只刷短视频、只放竖屏视频
 - **去掉**：原项目的公告、推广和问题反馈服务，应用不再连接原作者的服务器
 
-每个版本的改动见 [发行版](https://github.com/vdeepspring/DouDuo/releases)，完整记录见提交历史。
+每个版本的改动见 [发行版](https://github.com/vdeepspring/DouDuoDuo/releases)，完整记录见提交历史。
 
 ## 安装
 
-需要 **iOS 27.1 及以上**。到 [发行版](https://github.com/vdeepspring/DouDuo/releases) 下载**未签名 IPA**，用自己的 Apple ID 或证书签名后安装。应用标识和原版不同，两个可以同时装，登录状态和记录互不相通。
+需要 **iOS 27.1 及以上**。到 [发行版](https://github.com/vdeepspring/DouDuoDuo/releases) 下载**未签名 IPA**，用自己的 Apple ID 或证书签名后安装。应用标识和原版不同，两个可以同时装，登录状态和记录互不相通。
 
 ## 推荐来源
 
@@ -49,7 +49,7 @@ xcodegen generate
 
 ## 反馈
 
-请在[本仓库的 Issues](https://github.com/vdeepspring/DouDuo/issues) 提。内容是公开的，不要贴账号、手机号和聊天截图。
+请在[本仓库的 Issues](https://github.com/vdeepspring/DouDuoDuo/issues) 提。内容是公开的，不要贴账号、手机号和聊天截图。
 
 ## 原理
 

@@ -38,7 +38,7 @@
 
 ## 联系
 
-问题或建议请在 GitHub 提 Issue：https://github.com/vdeepspring/DouDuo/issues
+问题或建议请在 GitHub 提 Issue：https://github.com/vdeepspring/DouDuoDuo/issues
 
 ---
 

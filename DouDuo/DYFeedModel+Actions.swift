@@ -121,22 +121,9 @@ extension DYFeedModel {
             self.showToast(message)
         }
         Task {
-            do {
-                switch try await bridge.digg(id, like: want, itemType: itemType) {
-                case .ok:
-                    let latest = self.items.first(where: { $0.id == id }) ?? item
-                    DYLikeSyncCenter.shared.record(id: id, item: latest, liked: want)
-                case .notLoggedIn:
-                    rollback("抖音未登录：菜单 → 网页版 / 登录")
-                case .failed(let why):
-                    rollback("点赞失败：\(why)")
-                }
-            } catch {
-                #if DEBUG
-                ddWrite("DDACT digg ERROR \(error)")
-                #endif
-                rollback("点赞失败：\(error.localizedDescription)")
-            }
+            if let problem = await bridge.diggProblem(id, like: want, itemType: itemType) { return rollback(problem) }
+            let latest = self.items.first(where: { $0.id == id }) ?? item
+            DYLikeSyncCenter.shared.record(id: id, item: latest, liked: want)
         }
     }
 

@@ -194,7 +194,7 @@ final class DYLikeSyncCenter: ObservableObject {
 }
 
 extension DouyinBridge {
-    /// 列表播放器和关注流共用：点赞或取消，成功返回 nil，没成返回要提示的话。
+    /// 推荐流、列表播放器和关注流共用：点赞或取消，成功返回 nil，没成返回要提示的话。
     func diggProblem(_ id: String, like: Bool, itemType: Int) async -> String? {
         do {
             switch try await digg(id, like: like, itemType: itemType) {
@@ -203,6 +203,9 @@ extension DouyinBridge {
             case .failed(let why): return "点赞失败：\(why)"
             }
         } catch {
+            #if DEBUG
+            ddWrite("DDACT digg ERROR \(error)")
+            #endif
             return "点赞失败：\(error.localizedDescription)"
         }
     }

@@ -664,6 +664,10 @@ final class DYLiveModel: ObservableObject {
         let hasFrame = vlc.mediaPlayer.hasVideoOut && vlc.current > 0
         ready = hasFrame
         if !hasFrame { armSourceTimeout(generation: streamGeneration, flv: w.source.isFLV) }
+        // 接手的这一路也要有人盯着：不重新挂，中途卡死不会自动换线路
+        stallTicks = 0
+        lastStreamTime = 0
+        armStallWatch(generation: streamGeneration)
         Self.log("DDLIVEPLAY room=\(room.id) protocol=\(w.source.isFLV ? "FLV" : "HLS") q=\(w.source.quality) warm=1 warmed=\(Int((CACurrentMediaTime() - w.startedAt) * 1000))ms frame=\(hasFrame)")
         if hasFrame { Self.log("DDLIVE_READY room=\(room.id) elapsed=0.000 videoOut=true warm=1") }
         return true

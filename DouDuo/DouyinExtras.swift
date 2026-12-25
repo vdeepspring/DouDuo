@@ -3701,7 +3701,8 @@ struct DYFollowFeed: View {
     private var preloader: DYPreloader { sharedPreloader ?? ownedPreloader }
     @State private var resume: [String: Double] = [:]
     @State private var likedState: [String: Bool] = [:]
-    @State private var collected: Set<String> = []
+    /// 这一页里点过的收藏结果；没点过的看服务器给的 isCollect
+    @State private var collectState: [String: Bool] = [:]
 
     private func isLiked(_ item: DYAweme) -> Bool {
         if let local = likedState[item.id] { return local }
@@ -3742,8 +3743,8 @@ struct DYFollowFeed: View {
                     DYPagerStack(items: m.items, currentID: currentID.wrappedValue, page: { item in
                             DYVideoPage(item: item, isCurrent: active && item.id == currentID.wrappedValue, insets: insets,
                                         resume: resume[item.id], liked: isLiked(item),
-                                        collected: collected.contains(item.id) || item.isCollect == 1,
-                                        onLike: { like(item.id, force: nil) }, onCollect: { collect(item.id) },
+                                        collected: isCollected(item),
+                                        onLike: { like(item.id, force: nil) }, onCollect: { collect(item) },
                                         onDoubleTap: { like(item.id, force: true) }, onComments: { onComments(item) },
                                         onAuthor: { onAuthor(item) }, onSavePosition: { resume[item.id] = $0 },
                                         preloader: preloader, bridge: bridge, onToast: onToast,
@@ -3903,16 +3904,20 @@ struct DYFollowFeed: View {
         }
     }
 
-    private func collect(_ id: String) {
-        let want = !collected.contains(id)
-        if want { collected.insert(id) } else { collected.remove(id) }
+    private func isCollected(_ item: DYAweme) -> Bool { collectState[item.id] ?? (item.isCollect == 1) }
+
+    private func collect(_ item: DYAweme) {
+        let id = item.id
+        let want = !isCollected(item)
+        let previous = collectState[id]
+        collectState[id] = want
         Task {
             let r = try? await bridge.favorite(id, add: want)
             if case .ok = r {
                 if want { DYCollectPrompt.shared.show(id, owner: .feed) } else { onToast("已取消收藏") }
                 return
             }
-            if want { collected.remove(id) } else { collected.insert(id) }
+            collectState[id] = previous
             onToast("收藏失败")
         }
     }

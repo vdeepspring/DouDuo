@@ -19,6 +19,8 @@ final class DYChatImageCache {
 
     private let dir: URL
     private let io = DispatchQueue(label: "chat-image-cache", qos: .utility)
+    /// 只在 io 队列上读写
+    nonisolated(unsafe) private var storesSinceTrim = 0
 
     /// 储存空间页「清理缓存」
     func clear() async -> Bool {
@@ -71,6 +73,10 @@ final class DYChatImageCache {
         let f = file(k)
         io.async { [dir, limit] in
             try? data.write(to: f, options: .atomic)
+            // 清理要把整个目录扫一遍，每存一张就扫太费；攒 40 张再查一次（最多多占几十 MB）
+            self.storesSinceTrim += 1
+            guard self.storesSinceTrim >= 40 else { return }
+            self.storesSinceTrim = 0
             Self.trim(dir: dir, limit: limit, queue: nil)
         }
     }

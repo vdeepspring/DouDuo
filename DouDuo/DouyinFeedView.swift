@@ -823,10 +823,11 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             } else {
                 // 分页器（含「更快」收尾）见 DYFeedPager.swift
                 DYFeedPager(items: feed.items, currentID: $currentID, scrollID: $scrollID,
-                            userScrolling: $userScrolling, scrollEndTask: $scrollEndTask) { item, isCurrentItem in
+                            userScrolling: $userScrolling, scrollEndTask: $scrollEndTask,
+                            pageKey: { pageKey(for: $0, isCurrentItem: $1) }) { item, isCurrentItem in
                     if let live = item.live {
                         DYFeedLivePage(item: item, live: live,
-                                       isCurrent: isCurrentItem && web == nil && tab == .recommend && !overlayOpen && !showSettings,
+                                       isCurrent: pageActive(isCurrentItem),
                                        insets: insets, onEnter: { enterFeedLive($0) },
                                        onEnded: { dropEndedLive(item.id) })
                     } else {
@@ -844,9 +845,20 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
         live.open(room)
     }
 
+    private func pageActive(_ isCurrentItem: Bool) -> Bool {
+        isCurrentItem && web == nil && tab == .recommend && !overlayOpen && !showSettings
+    }
+    /// 下面 page(for:) 和直播卡读到的数据，见 DYFeedPageKey
+    private func pageKey(for item: DYAweme, isCurrentItem: Bool) -> DYFeedPageKey {
+        let offline = offlinePlaybackContext(for: item)
+        return DYFeedPageKey(item: item, active: pageActive(isCurrentItem), insets: insets, resume: resume[item.id],
+                             liked: feed.liked.contains(item.id), collected: feed.collected.contains(item.id),
+                             localOnly: offline.localOnly, offlinePosition: offline.position, offlineTotal: offline.total)
+    }
+
     /// 单页构造拆成独立函数：参数太多，写在 ForEach 里会让类型检查超时。
     private func page(for item: DYAweme, isCurrentItem: Bool) -> some View {
-        let active = isCurrentItem && web == nil && tab == .recommend && !overlayOpen && !showSettings
+        let active = pageActive(isCurrentItem)
         return DYVideoPage(item: item,
                            isCurrent: active,
                            insets: insets,

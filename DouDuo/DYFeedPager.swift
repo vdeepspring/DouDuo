@@ -1,5 +1,28 @@
 import SwiftUI
 
+/// 视频页画面用到的全部外部数据。跟上次一样就不重建整页：
+/// 滚动状态、播放进度存盘、补货这些变化每次换条有十来回，跟页面内容无关。
+/// ⚠️ 推荐流的 page 闭包新读了会变的数据，要在这里加一项，否则页面不会跟着更新。
+struct DYFeedPageKey: Equatable {
+    let item: DYAweme
+    let active: Bool
+    let insets: EdgeInsets
+    let resume: Double?
+    let liked: Bool
+    let collected: Bool
+    let localOnly: Bool
+    let offlinePosition: Int?
+    let offlineTotal: Int
+}
+
+/// key 没变就沿用上次的页面。里面的动作闭包只碰 @State 和引用对象，沿用旧闭包读到的仍是最新值。
+private struct DYFeedPageGate<Page: View>: View, Equatable {
+    let key: DYFeedPageKey
+    let build: () -> Page
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.key == b.key }
+    var body: some View { build() }
+}
+
 struct DYFeedPager<Page: View>: View {
     let items: [DYAweme]
     @Binding var currentID: String?
@@ -7,6 +30,8 @@ struct DYFeedPager<Page: View>: View {
     @Binding var userScrolling: Bool
     @Binding var scrollEndTask: Task<Void, Never>?
     var pageAxes: Axis.Set = .vertical
+    /// 给了就只在内容变化时重建页面（见 DYFeedPageKey）；不给就每次都重建
+    var pageKey: ((DYAweme, Bool) -> DYFeedPageKey)? = nil
     /// 第二个参数 = 这一条是不是当前条，用分页器自己读到的 currentID 算。
     @ViewBuilder let page: (DYAweme, Bool) -> Page
 
@@ -26,7 +51,12 @@ struct DYFeedPager<Page: View>: View {
                     ForEach(slots, id: \.item.id) { slot in
                         Group {
                             if slot.mounted {
-                                page(slot.item, slot.item.id == currentID)
+                                let isCurrent = slot.item.id == currentID
+                                if let pageKey {
+                                    DYFeedPageGate(key: pageKey(slot.item, isCurrent)) { page(slot.item, isCurrent) }.equatable()
+                                } else {
+                                    page(slot.item, isCurrent)
+                                }
                             } else {
                                 DYPagerPlaceholder(item: slot.item, showsCover: true)
                             }

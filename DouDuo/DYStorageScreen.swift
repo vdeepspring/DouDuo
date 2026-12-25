@@ -216,6 +216,7 @@ struct DYStorageScreen: View {
         defer { clearing = false }
 
         let videos = await DYVideoCache.shared.clearForStorage()
+        let clips = await DYLiveClipStore.shared.clear()
         let images = await ImageCache.shared.clear()
         let chatImages = await DYChatImageCache.shared.clear()
         let previews = await DYChatSnapshotCache.shared.clear()
@@ -228,7 +229,7 @@ struct DYStorageScreen: View {
         await DYCacheLimit.clearWebCaches()
 
         await updateUsage()
-        cleanupSucceeded = videos && images && chatImages && previews && logs
+        cleanupSucceeded = videos && clips && images && chatImages && previews && logs
         onCleared()
     }
 

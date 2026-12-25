@@ -287,8 +287,8 @@ struct DYStillTap: UIGestureRecognizerRepresentable {
 /// 图集画面（多图左右翻）+ 背景音乐
 struct DYImageGallery: View {
     let images: [String]
-    /// 实况照片的短视频地址，下标与 images 对齐；空串或越界表示这张是普通照片
-    var liveVideos: [String] = []
+    /// 实况照片的短视频，下标与 images 对齐；nil 或越界表示这张是普通照片
+    var liveClips: [DYLiveClipStore.Clip?] = []
     /// 同一段配乐的几个地址，按顺序试
     let musicURLs: [URL]
     let isActive: Bool
@@ -311,9 +311,14 @@ struct DYImageGallery: View {
 
     private var currentURL: URL? { images.indices.contains(page) ? URL(string: images[page]) : nil }
 
-    private func liveURL(at index: Int) -> URL? {
-        guard liveVideos.indices.contains(index), !liveVideos[index].isEmpty else { return nil }
-        return URL(string: liveVideos[index])
+    private func liveClip(at index: Int) -> DYLiveClipStore.Clip? {
+        liveClips.indices.contains(index) ? liveClips[index] : nil
+    }
+
+    /// 正在看的这一条：后面几张的动态图先下好
+    private func prefetchClips() {
+        guard isActive else { return }
+        DYLiveClipStore.shared.prefetch(DYLiveClipStore.following(liveClips, page: page, cellular: DYNetPath.shared.cellular))
     }
 
     private func syncAudio(urls: [URL], active: Bool, muted: Bool) {
@@ -355,8 +360,8 @@ struct DYImageGallery: View {
                     }
                     .id(retries[index] ?? 0)
                     // 实况照片：当前这一页循环播放配套短视频（静音，背景音乐照常），出画面后淡入盖住静态图
-                    if let live = liveURL(at: index), isActive, page == index {
-                        DYLiveClipView(url: live)
+                    if let live = liveClip(at: index), isActive, page == index {
+                        DYLiveClipView(clip: live)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -414,7 +419,10 @@ struct DYImageGallery: View {
                 .accessibilityIdentifier("douyin.gallery.retry")
             }
         }
-        .onChange(of: page) { _, p in DYLiveModel.log("DDGALLERY 翻到 \(p + 1)/\(images.count)") }
+        .onChange(of: page) { _, p in
+            DYLiveModel.log("DDGALLERY 翻到 \(p + 1)/\(images.count)")
+            prefetchClips()
+        }
         .accessibilityIdentifier("douyin.gallery")
         .onAppear {
             DYPushedPage.shared.cancel(playbackID)
@@ -428,6 +436,7 @@ struct DYImageGallery: View {
             )
             syncAudio(urls: musicURLs, active: isActive, muted: muted)
             prefetch()
+            prefetchClips()
         }
         .onDisappear {
             prefetchTask?.cancel()
@@ -440,7 +449,7 @@ struct DYImageGallery: View {
         }
         .onChange(of: isActive) { _, active in
             syncAudio(urls: musicURLs, active: active, muted: muted)
-            if active { prefetch() }
+            if active { prefetch(); prefetchClips() }
         }
         .onChange(of: muted) { _, m in
             syncAudio(urls: musicURLs, active: isActive, muted: m)
@@ -465,40 +474,117 @@ struct DYImageGallery: View {
 
 /// 实况照片的短视频：静音循环，首帧就绪后淡入；失败时保持静态图，不影响翻页和音乐。
 struct DYLiveClipView: View {
-    let url: URL
+    let clip: DYLiveClipStore.Clip
     @StateObject private var model = DYLiveClipModel()
 
     var body: some View {
-        DYLiveClipLayer(player: model.player, onReady: { model.ready = true })
+        DYLiveClipLayer(player: model.player, onReady: { model.firstFrame() })
             .opacity(model.ready ? 1 : 0)
             .animation(.easeIn(duration: 0.2), value: model.ready)
             .allowsHitTesting(false)
-            .onAppear { model.start(url) }
+            .onAppear { model.start(clip) }
             .onDisappear { model.stop() }
             .accessibilityIdentifier("douyin.gallery.live")
     }
 }
 
+/// 本地有就直接播；正在下就等它一小会儿；都没有才在线播，在线地址不行换备用。
 @MainActor
 final class DYLiveClipModel: ObservableObject {
     let player = AVQueuePlayer()
-    @Published var ready = false
+    @Published private(set) var ready = false
     private var looper: AVPlayerLooper?
+    private var looperObs: NSKeyValueObservation?
+    private var waitTask: Task<Void, Never>?
+    private var timeout: Task<Void, Never>?
+    private var clip: DYLiveClipStore.Clip?
+    private var remotes: [URL] = []
+    private var playingLocal = false
+    private var startedAt: CFAbsoluteTime = 0
 
-    func start(_ url: URL) {
+    /// 已经在下的那一段多半马上就好，先等这么久再改在线播
+    private static let grace = Duration.seconds(1)
+
+    func start(_ clip: DYLiveClipStore.Clip) {
+        self.clip = clip
+        remotes = clip.urls
+        startedAt = CFAbsoluteTimeGetCurrent()
         player.isMuted = true
         player.preventsDisplaySleepDuringVideoPlayback = false
-        let item = AVPlayerItem(asset: DYMedia.asset(url))
-        looper = AVPlayerLooper(player: player, templateItem: item)
+        let store = DYLiveClipStore.shared
+        if let file = store.local(clip) { play(file, local: true); return }
+        guard store.isLoading(clip) else {
+            store.unqueue(clip)
+            playRemote()
+            return
+        }
+        let timeout = Task { [weak self] in
+            try? await Task.sleep(for: Self.grace)
+            guard !Task.isCancelled, let self, self.looper == nil else { return }
+            self.playRemote()
+        }
+        waitTask = Task { [weak self] in
+            let file = await store.pending(clip)
+            timeout.cancel()
+            guard !Task.isCancelled, let self, !self.ready else { return }   // 在线那份已经出画面就不换，免得闪一下
+            if let file { self.play(file, local: true) } else if self.looper == nil { self.playRemote() }
+        }
+        self.timeout = timeout
+    }
+
+    private func playRemote() {
+        guard !remotes.isEmpty else { return }
+        play(remotes.removeFirst(), local: false)
+    }
+
+    private func play(_ url: URL, local: Bool) {
+        dropLoop()
+        playingLocal = local
+        // 本地文件不用攒缓冲
+        player.automaticallyWaitsToMinimizeStalling = !local
+        let item = AVPlayerItem(asset: local ? AVURLAsset(url: url) : DYMedia.asset(url))
+        let loop = AVPlayerLooper(player: player, templateItem: item)
+        looper = loop
+        looperObs = loop.observe(\.status, options: [.initial, .new]) { [weak self] loop, _ in
+            guard loop.status == .failed else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.looper === loop else { return }
+                self.failed()
+            }
+        }
         player.play()
     }
 
+    private func failed() {
+        DYLiveModel.log("DDLIVECLIP 播放失败 local=\(playingLocal) left=\(remotes.count)")
+        if playingLocal, let clip { DYLiveClipStore.shared.discard(clip) }
+        dropLoop()
+        playRemote()
+    }
+
+    func firstFrame() {
+        guard !ready, looper != nil, let clip else { return }
+        ready = true
+        DYLiveModel.log("DDLIVECLIP 起播 src=\(playingLocal ? "local" : "stream") ms=\(Int((CFAbsoluteTimeGetCurrent() - startedAt) * 1000))")
+        // 这次是在线播的：Wi-Fi 下补存一份，翻回来直接播
+        if !playingLocal, !DYNetPath.shared.cellular { DYLiveClipStore.shared.prefetch([clip]) }
+    }
+
     func stop() {
+        waitTask?.cancel(); waitTask = nil
+        timeout?.cancel(); timeout = nil
+        dropLoop()
+        clip = nil
+        remotes = []
+        ready = false
+    }
+
+    private func dropLoop() {
+        looperObs = nil
         player.pause()
         looper?.disableLooping()
         looper = nil
         player.removeAllItems()
-        ready = false
     }
 }
 

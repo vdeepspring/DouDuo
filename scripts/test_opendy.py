@@ -58,7 +58,7 @@ func DDOpenDyRequest(_ path: String, _ generation: String, _ header: String, _ a
          "streams":[{"format":"dash","urls":["https://example.org/silent"]}]},
        "text_extra":[{"hashtag":"旅行"}],"stats":{"digg_count":2,"play_count":7}},
       {"id":"22","photo_album":{"photos":[{"urls":["https://example.org/photo"],"width":1080,"height":1920},
-        {"urls":["https://example.org/photo2"],"live_video":{"play_addr":{"urls":["https://example.org/clip"]}}}]}},
+        {"urls":["https://example.org/photo2"],"live_video":{"play_addr":{"urls":["https://example.org/clip","https://example.org/clip-b"]}}}]}},
       {"id":"33","video":{"play_addr":{"urls":[]}}},
       {"id":"66","photo_album":{"photos":[
         {"urls":["https://p3.example.org/a_vvic~tplv-x-origin.image?s=1","https://p9.example.org/a_vvic~tplv-x-origin.image?s=2","https://p3.example.org/a~tplv-rs-v1:1440:2492:q80.jpeg?s=3"],
@@ -92,7 +92,7 @@ func DDOpenDyRequest(_ path: String, _ generation: String, _ header: String, _ a
         precondition(v.play == "https://example.org/main" && v.playAlt == "https://example.org/alt")
         precondition(v.duration == 24 && v.author.secUid == "sec" && v.userDigged == 1 && v.isCollect == 1)
         precondition(v.hashtagNames == ["旅行"] && v.stats.digg == 2 && v.isAd == true)
-        precondition(rows[1].images.count == 2 && rows[1].liveVideos == ["", "https://example.org/clip"])
+        precondition(rows[1].images.count == 2 && rows[1].liveVideos == ["", "https://example.org/clip"] && rows[1].liveVideoAlts == ["", "https://example.org/clip-b"])
         precondition(rows[2].images == ["https://p3.example.org/a~tplv-rs-v1:1440:2492:q80.jpeg?s=3",
                                         "https://p3.example.org/c~tplv-sr:q84.webp?from=_vvic"], "skip H.266 images, prefer unwatermarked")
         precondition(rows[2].liveVideos == ["", "https://example.org/clip2"], "live clips stay aligned after dropping a photo")

@@ -140,7 +140,7 @@ actor DYStorageFiles {
             if name.hasPrefix("CFNetworkDownload_") { return .video }
             if name == "WebKit" { return .web }
             return name == videoWorkDirectory.lastPathComponent || isLegacyVideoWork(name) ? .video : .other
-        case ["Library", "Caches", "dd-videos"]:
+        case ["Library", "Caches", "dd-videos"], ["Library", "Caches", "dd-live-clips"]:
             return .video
         case ["Library", "Application Support", offlineDirectoryName]:
             return .offline

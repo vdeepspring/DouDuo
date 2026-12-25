@@ -72,6 +72,7 @@ enum DYCacheLimit {
             need = await over()
         }
         if need > 0 {
+            _ = await DYLiveClipStore.shared.clear()
             _ = await ImageCache.shared.clear()
             _ = await DYChatImageCache.shared.clear()
             _ = await DYChatSnapshotCache.shared.clear()

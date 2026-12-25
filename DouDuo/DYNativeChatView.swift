@@ -21,11 +21,14 @@ final class DYNativeChatModel: ObservableObject {
     /// 最新一页拉到了、知道从哪往上翻。在这之前转圈就算露出来也翻不了
     var olderReady: Bool { oldestIndex > 0 && conversation != nil }
     private var poller: Task<Void, Never>?
+    /// 聊天开着才轮询。关得快时，拉消息的请求可能在关掉之后才回来
+    private var active = false
 
     var selfUID: UInt64 { DYNativeIM.shared.selfUID }
 
     /// 打开会话：先铺本地缓存，再拉最新一页
     func open(_ rowID: String) async {
+        active = true
         let id = rowID.hasPrefix("conversation:") ? String(rowID.dropFirst("conversation:".count)) : rowID
         if conversationID != id {
             conversationID = id
@@ -41,10 +44,12 @@ final class DYNativeChatModel: ObservableObject {
         defer { loading = false }
         await refreshLatest()
         await loadSenders()
+        guard active, conversationID == id else { return }
         startPolling()
     }
 
     func close() {
+        active = false
         poller?.cancel(); poller = nil
     }
 
@@ -204,7 +209,7 @@ final class DYNativeChatModel: ObservableObject {
         }
     }
 
-    func bumpPolling() { startPolling() }
+    func bumpPolling() { if active { startPolling() } }
 
     /// 服务端确认删除后从界面和本地缓存移除
     func removeLocal(_ id: String) {

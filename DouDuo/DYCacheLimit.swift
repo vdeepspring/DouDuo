@@ -93,16 +93,33 @@ enum DYCacheLimit {
             ofTypes: [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeFetchCache],
             modifiedSince: .distantPast
         )
+        await clearWebMedia()
+    }
+
+    /// 网页自己缓的视频：没有复用价值，随时可清
+    static func clearWebMedia() async {
         await Task.detached(priority: .utility) {
             let media = FileManager.default.temporaryDirectory.appendingPathComponent("WebKit/MediaCache", isDirectory: true)
             _ = DYStorageFiles.removeIfPresent(media)
         }.value
     }
 
-    /// 进后台时顺手收一次：网页缓存每次都清（下次用到再下，很小），总量超限再按规则回收
+    /// 网页磁盘缓存超过这么多才在进后台时清
+    nonisolated static let webCacheKeep: Int64 = 150 << 20
+
+    nonisolated static func webCacheBytes() -> Int64 {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        return DYStorageFiles.directorySize(
+            caches.appendingPathComponent("\(Bundle.main.bundleIdentifier ?? "")/WebKit", isDirectory: true))
+    }
+
+    /// 进后台时顺手收一次。网页缓存（签名页的脚本，实测 40–80 MB）留着：
+    /// 以前每次都清，下次冷启动就要整份重下，白费流量。涨过头才清；总量超限再按规则回收
     @MainActor
     static func trimOnBackground() async {
-        await clearWebCaches()
+        let web = await Task.detached(priority: .utility) { webCacheBytes() }.value
+        DYLiveModel.log("DDCACHE background web=\(web >> 20)MB")
+        if web > webCacheKeep { await clearWebCaches() } else { await clearWebMedia() }
         await Task.detached(priority: .utility) { DYStreamStore.shared.trim() }.value
         await enforce()
     }

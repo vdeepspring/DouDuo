@@ -215,7 +215,7 @@ actor DYStorageFiles {
         }
     }
 
-    private static func directorySize(_ url: URL) -> Int64 {
+    static func directorySize(_ url: URL) -> Int64 {
         let fm = FileManager.default
         var isDir: ObjCBool = false
         guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { return 0 }

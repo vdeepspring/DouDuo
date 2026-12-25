@@ -61,4 +61,16 @@ test('new message identity and server time survive identical previews',()=>{
  delete c.lastVisibleMessage.createdAt;c.lastMessage={createdAt:1700000001};
  r=scan();assert.equal(r.items[0].lastMessageTime,1700000001);commit(r.revision);
 });
+test('native list fills streaks from rendered rows only, without touching the delta',()=>{
+ const sync=fs.readFileSync(path.join(__dirname,'../DouDuo/DYConversationSync.swift'),'utf8');
+ const js=sync.match(/static let streaksJS = #"""\n([\s\S]*?)\n\s*"""#/)[1];
+ const streaks=()=>JSON.parse(vm.runInContext(js,context));
+ rows[0].streak=null;assert.deepEqual(streaks(),[]);
+ rows[0].streak={text:' 128 ',icon:'https://example.invalid/flame.png'};
+ const pending=context.window.__ddConversationDelta;
+ assert.deepEqual(streaks(),[{id:'conversation:conv-1',text:'128',icon:'https://example.invalid/flame.png'}]);
+ assert.equal(context.window.__ddConversationDelta,pending);
+ const native=readSource(path.join(__dirname,'../DouDuo/DouyinMessages.swift'));
+ assert.ok(native.includes('DYConversationSync.readStreaks(web: web, account: account)'));
+});
 console.log(`Message delta: ${count} synthetic tests passed; network requests=0`);

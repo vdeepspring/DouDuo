@@ -74,6 +74,56 @@ enum DYConversationSync {
         await cache.resolveFollow(merged.compactMap { $0.kind == 1 ? $0.sec : nil })
         return outcome
     }
+
+    private struct StreakItem: Decodable {
+        let id: String
+        let text: String
+        let icon: String?
+    }
+
+    /// 原生会话接口不带火花天数，从常驻的私信网页列表里补：只读已经渲染出来的行，不滚动、不发请求。
+    /// 网页没渲染到的会话保留原值；火花没了由打开聊天时的标题栏清掉。返回有没有变化。
+    @discardableResult
+    static func readStreaks(web: WKWebView, account: String) async -> Bool {
+        let cache = DYMessageCache.shared
+        guard !account.isEmpty, !web.isLoading,
+              let raw = try? await web.evaluateJavaScript(streaksJS) as? String,
+              let items = try? JSONDecoder().decode([StreakItem].self, from: Data(raw.utf8)),
+              !items.isEmpty, cache.accountScope == account, cache.chatModel.web === web else { return false }
+        let found = Dictionary(items.map { ($0.id, DYConversationStreak(text: $0.text, icon: DYChatImageCache.originalURL($0.icon))) },
+                               uniquingKeysWith: { a, _ in a })
+        var rows = cache.snapshot.conversations
+        var changed = 0
+        // 正开着的聊天以标题栏为准（DouyinMessages 每秒读一次），两边不抢着写
+        let open = cache.selectedChat?.id
+        for i in rows.indices {
+            guard rows[i].id != open, let streak = found[rows[i].id], rows[i].streak != streak else { continue }
+            rows[i].streak = streak
+            changed += 1
+        }
+        guard changed > 0 else { return false }
+        cache.snapshot.conversations = rows
+        cache.save()
+        DYLiveModel.log("DDSTREAK list found=\(found.count) changed=\(changed)")
+        return true
+    }
+
+    static let streaksJS = #"""
+    (() => {
+      const convOf = e => {
+        const k = Object.keys(e).find(k => k.startsWith('__reactFiber'));
+        let f = k ? e[k] : null;
+        for (let i = 0; f && i < 6; i++, f = f.return) if (f.memoizedProps?.conversation) return f.memoizedProps.conversation;
+        return null;
+      };
+      return JSON.stringify([...document.querySelectorAll('[data-e2e="conversation-item"]')].flatMap(e => {
+        const flame = e.querySelector('[class*="commonStreakstreakContainer"]');
+        const id = flame ? convOf(e)?.id : null;
+        if (typeof id !== 'string' || !id) return [];
+        return [{id: 'conversation:' + id, text: flame.textContent.trim(), icon: flame.querySelector('img')?.src || null}];
+      }));
+    })()
+    """#
 }
 
 /// 信息板块后台预热：刷视频时就把私信网页挂起来、列表读好。
@@ -105,6 +155,7 @@ final class DYChatPrewarm {
         if DYNativeChat.enabled, let bridge = DouyinBridge.primary {
             lastRead = now
             out = await DYNativeConversationSync.read(account: cache.accountScope, bridge: bridge, minInterval: 15)
+            if let web { await DYConversationSync.readStreaks(web: web, account: cache.accountScope) }
         } else {
             guard let web, !web.isLoading else { return }
             lastRead = now

@@ -13,7 +13,11 @@ enum DYChatWebBridge {
             "document.documentElement.style.setProperty('--dd-header-inset', inset+'px'); return " + snapshotJS,
             arguments: ["inset": headerInset], contentWorld: .page) as? String,
               let data = text.data(using: .utf8) else { return nil }
-        return try? JSONDecoder().decode(DYChatChromeSnapshot.self, from: data)
+        guard let snapshot = try? JSONDecoder().decode(DYChatChromeSnapshot.self, from: data) else { return nil }
+        // 跟列表读到的火花图标用同一种地址，不然两边来回改
+        return DYChatChromeSnapshot(id: snapshot.id, streak: snapshot.streak.map {
+            DYConversationStreak(text: $0.text, icon: DYChatImageCache.originalURL($0.icon))
+        })
     }
 
     /// 键盘弹出 / 收起时聊天网页会变矮 / 变高。浏览器默认按顶部对齐，变矮后最新几条消息就掉到输入框后面去了。

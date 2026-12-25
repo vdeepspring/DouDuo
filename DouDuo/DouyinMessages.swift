@@ -742,6 +742,12 @@ struct DYMessagesScreen: View {
             let unfollowed = unfollowedConversations
             if unfollowed != cache.unfollowedRows { cache.unfollowedRows = unfollowed }
         }
+        // 列表先出来，火花随后补上，不让网页拖慢列表
+        if DYNativeChat.enabled, let web = chatModel.web,
+           await DYConversationSync.readStreaks(web: web, account: account),
+           DYMessageCache.shared.accountScope == account {
+            conversations = cache.snapshot.conversations
+        }
     }
 
     #if DEBUG

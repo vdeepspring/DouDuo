@@ -41,7 +41,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
         // 从另一套界面切过来：接着播同一条、同一进度
         // 首次布局 LazyVStack 不认 scrollPosition 初值（会停在第一条），由 DYFeedPager.onAppear 显式滚到当前条。
         let handoff = feed.handoff()
-        _resume = State(initialValue: handoff?.positions ?? [:])
+        _resumeStore = State(initialValue: DYResumeStore(handoff?.positions ?? [:]))
         _handoffID = State(initialValue: handoff?.currentID)
         _currentID = State(initialValue: handoff?.currentID)
         _scrollID = State(initialValue: handoff?.currentID)
@@ -64,7 +64,13 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     @Environment(\.dyHashtagFilterPresented) private var hashtagFilterPresented
     @State private var insets = EdgeInsets()
     @State var preloader = DYPreloader()
-    @State var resume: [String: Double] = [:]
+    /// 各条看到哪了。故意不通知界面：每次换条都会存一两次，存一次整个首页就白算一遍；
+    /// 换条后分页器移动窗口时页面会重新读到最新值（见 DYFeedPageKey.resume）
+    @State private var resumeStore = DYResumeStore([:])
+    var resume: [String: Double] {
+        get { resumeStore.positions }
+        nonmutating set { resumeStore.positions = newValue }
+    }
     @State var currentID: String?
     @State var scrollID: String?
     @State var userScrolling = false
@@ -884,6 +890,11 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     }
 
     private func rateTitle(_ r: Double) -> String { r == 1 ? "正常速度" : String(format: "%g 倍速", r) }
+}
+
+@MainActor private final class DYResumeStore {
+    var positions: [String: Double]
+    nonisolated init(_ positions: [String: Double]) { self.positions = positions }
 }
 
 struct DYWebTarget: Identifiable { let id = UUID(); let url: URL }

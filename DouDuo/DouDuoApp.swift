@@ -160,6 +160,10 @@ struct DouDuoApp: App {
     init() {
         // 发热浮窗只留给调试：设置里没有开关，存过的开启状态每次启动清掉，只认启动参数 -douduo_heat_hud_v1 YES
         UserDefaults.standard.removeObject(forKey: DDHeatMonitor.key)
+        // 自动续火花已删：清掉以前存的开关、好友和内容，装回旧版也不会接着自动发
+        for key in ["auto_v2", "text_v2", "targets_v2", "target_v2", "done_v2", "targets_v1", "text_v1"] {
+            UserDefaults.standard.removeObject(forKey: "douduo_streak_" + key)
+        }
         DispatchQueue.main.async { DYDebugSeed.applyIfPresent() }
         // 信息里的图片/封面都走网页：默认的 URLCache 又小又是内存为主，进聊天每次都要重新下载。
         // 放大到 128MB 磁盘（跨启动复用）：聊天图够用，再大只是堆着占空间。
@@ -231,11 +235,6 @@ struct DouDuoApp: App {
                 if scenePhase == .active { await DYOfflineDownloads.shared.refreshRetention() }
                 if scenePhase == .background { await DYCacheLimit.trimOnBackground() }
             }
-            // 冷启动补做续火花：SwiftUI 的 scenePhase 初值就是 .active 时不会触发 onChange，
-            // 只挂 onChange 等于没有「启动补发」——2.2.0 真机就是不发的这个现象。bootstrap 内部只跑一次。
-            .task {
-                await DYStreakKeeper.shared.bootstrap()
-            }
         }
         // 退到后台 / 锁屏：短视频按「后台播放」停声。直播走同一条恢复，是否出声看「后台直播声音」。
         // 回到前台会先经过 inactive。这里如果当成后台，会把刚刚恢复的直播立刻停掉。
@@ -252,15 +251,6 @@ struct DouDuoApp: App {
                 for delay in [0.3, 1.0] {
                     DispatchQueue.main.asyncAfter(deadline: .now() + delay) { DDStatusBarRefresh.run() }
                 }
-                // 自动续火花：回前台重排下一次零点任务；零点没开着就由下面的 tick 补发。
-                DYStreakKeeper.shared.scheduleNextRun()
-                Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(3))
-                    await DYStreakKeeper.shared.tick(reason: "foreground")
-                }
-            } else if phase == .background {
-                // 后台定时器会被冻结，取消掉，回前台再排，避免醒来时一次补跑多次。
-                DYStreakKeeper.shared.cancelNextRun()
             }
             let signal: DYLiveSceneSignal
             switch phase {

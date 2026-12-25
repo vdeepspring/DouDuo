@@ -18,7 +18,7 @@ check("Form {" in root and "DDSettingRow" not in root and "labelsHidden" not in 
 order = ['Text("播放")', 'Text("推荐")', 'Text("私信")', 'Text("储存")', 'Text("帮助")']
 check([root.index(o) for o in order] == sorted(root.index(o) for o in order), "分组顺序")
 for keep in ("DYFeedExtras.shortOnlyKey", "DYFeedExtras.portraitOnlyKey", "DYVideoQuality.wifiKey", "DYVideoQuality.cellularKey",
-             "DYLaunchMute.key", "DYAutoPiP.storageKey", "DYDMNotificationSettings.notifyKey", "DYStreakSettingsScreen()",
+             "DYLaunchMute.key", "DYAutoPiP.storageKey", "DYDMNotificationSettings.notifyKey",
              "DYOfflineDownloadScreen(", "DYStorageScreen(", "DDUpdateChecker.issuesURL", "DDAboutScreen()",
              "DYExperimentSettingsScreen()"):
     check(keep in root, f"主页有：{keep}")

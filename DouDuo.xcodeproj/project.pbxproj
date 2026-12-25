@@ -80,7 +80,6 @@
 		5033D8BCD68980724E5FB463 /* DYChatComposerBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F044445A091AB9C480808D5 /* DYChatComposerBridge.swift */; };
 		506C4247613FA0CE70C4078D /* DYLivePlaybackGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A74C4EF1EBA93DA9EC76CF26 /* DYLivePlaybackGate.swift */; };
 		507F521968FFD201BA3FB63B /* DYMineScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = CADCDE698DDE952A124904FE /* DYMineScreen.swift */; };
-		50846F7FE4FD0126CC6F835F /* DYStreakSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6C4CC255CA330D12E5A791A /* DYStreakSettings.swift */; };
 		5105B62D5153E9603EDBB418 /* DYConceptChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF4368602CD1F0B8F9FDF587 /* DYConceptChrome.swift */; };
 		521F2AA5A2580F90FA4D38CB /* DDLogWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37F3B0857ECCD4232D6A1D95 /* DDLogWriter.swift */; };
 		52563CA162FA95F96FE27785 /* DYForwardFeedback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E0C4AB926730D897C79B9C7 /* DYForwardFeedback.swift */; };
@@ -172,7 +171,6 @@
 		B4871107C2532DEC4F684645 /* DYNativeIM.swift in Sources */ = {isa = PBXBuildFile; fileRef = 178A632F34238A757FCF8176 /* DYNativeIM.swift */; };
 		B6C12A97D054814FFFCCE8A0 /* DouyinVideoCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 008B7FB68E974359DCF77E02 /* DouyinVideoCache.swift */; };
 		B7C0F2CC1569F353AB0FDAFE /* DYChatWebSender.swift in Sources */ = {isa = PBXBuildFile; fileRef = 115FA22F7152BD2498D80583 /* DYChatWebSender.swift */; };
-		B997399CB67040F58E36AD7F /* DYStreakKeeper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 505B6AC167C773407A516F22 /* DYStreakKeeper.swift */; };
 		BEE5A22C2C2DD5A8496C8697 /* DYPhotoViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E359CF1C55B73A97512BA23D /* DYPhotoViewer.swift */; };
 		C1166D7EF9108A4F07FDFA35 /* DYPagerWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6D70EC03370C3E82A74E8D1 /* DYPagerWindow.swift */; };
 		C1F616D391061A91893A35CD /* DYForwardLayoutProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 532CF765F5503BE70F2B7BBE /* DYForwardLayoutProbe.swift */; };
@@ -318,7 +316,6 @@
 		4B7A271E4B9FBBE700583EE6 /* DouyinBridge+Gallery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DouyinBridge+Gallery.swift"; sourceTree = "<group>"; };
 		4C1FF9A03C63C28085E518B4 /* DYWebApiProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DYWebApiProbe.swift; sourceTree = "<group>"; };
 		4E376DF6B857C6472655109E /* DYOpenDy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DYOpenDy.swift; sourceTree = "<group>"; };
-		505B6AC167C773407A516F22 /* DYStreakKeeper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DYStreakKeeper.swift; sourceTree = "<group>"; };
 		5160EE78A0E6B22B21952185 /* DDNowPlaying.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DDNowPlaying.swift; sourceTree = "<group>"; };
 		53034ACDCBDC31BB8960F1B5 /* DYForwardConversation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DYForwardConversation.swift; sourceTree = "<group>"; };
 		532CF765F5503BE70F2B7BBE /* DYForwardLayoutProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DYForwardLayoutProbe.swift; sourceTree = "<group>"; };
@@ -392,7 +389,6 @@
 		A4F1DFA94B73649EE84FAC2B /* DYDanmakuEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DYDanmakuEngine.swift; sourceTree = "<group>"; };
 		A6754C7BC29DD87FCABDB757 /* DouDuoUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DouDuoUITests.swift; sourceTree = "<group>"; };
 		A6A275220C6A4F195C3A1240 /* DYPagedModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DYPagedModel.swift; sourceTree = "<group>"; };
-		A6C4CC255CA330D12E5A791A /* DYStreakSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DYStreakSettings.swift; sourceTree = "<group>"; };
 		A73A4CD5DDF2270B64158BA0 /* DYLiveRoomPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DYLiveRoomPage.swift; sourceTree = "<group>"; };
 		A74C4EF1EBA93DA9EC76CF26 /* DYLivePlaybackGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DYLivePlaybackGate.swift; sourceTree = "<group>"; };
 		A8976E0F1B1DE6DB6B7D25BC /* DYMessageCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DYMessageCache.swift; sourceTree = "<group>"; };
@@ -701,8 +697,6 @@
 				357FC289432690E166D569FA /* DYStorageScreen.swift */,
 				1EE1E0F20F7578F6AA9FDC7F /* DYStrangerListScreen.swift */,
 				E6D96CD4F0723A239A6567B9 /* DYStreakBadge.swift */,
-				505B6AC167C773407A516F22 /* DYStreakKeeper.swift */,
-				A6C4CC255CA330D12E5A791A /* DYStreakSettings.swift */,
 				42AB4D4EC83FFBC8C7A7DF56 /* DYStreamCache.swift */,
 				155B32250F5E880D0E5980F8 /* DYStreamPlan.swift */,
 				730650A08AE183BAB384340D /* DYSwipeProbe.swift */,
@@ -1097,8 +1091,6 @@
 				319FF5DEE2FDC04B9E0D9A90 /* DYStorageScreen.swift in Sources */,
 				8C211777DC01599CAE7A17AB /* DYStrangerListScreen.swift in Sources */,
 				1710FB16E0B12F7246B4ADDE /* DYStreakBadge.swift in Sources */,
-				B997399CB67040F58E36AD7F /* DYStreakKeeper.swift in Sources */,
-				50846F7FE4FD0126CC6F835F /* DYStreakSettings.swift in Sources */,
 				CFF3FBF835765F21CC93564B /* DYStreamCache.swift in Sources */,
 				9FDD1965337CF3D52231C4D0 /* DYStreamPlan.swift in Sources */,
 				196DFE4B096524D7B0FC5A7B /* DYSwipeProbe.swift in Sources */,

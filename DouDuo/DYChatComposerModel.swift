@@ -18,7 +18,7 @@ final class DYChatComposerModel: ObservableObject {
     private var sendChain: Task<Void, Never>?
     /// 后台代发进行中（排队的文字正写进网页输入框发出）：此时不拿网页草稿覆盖本地正在打的字
     private var queuedSending = 0
-    /// 网页输入框一直没连上时的兜底：另开一张看不见的私信网页代发（同续火花），参数（会话 id 不带前缀、文字）
+    /// 网页输入框一直没连上时的兜底：另开一张看不见的私信网页代发，参数（会话 id 不带前缀、文字）
     var detachedSend: ((String, String) async -> DYChatSendOutcome)?
     /// 等主私信网页连上的最长时间，超时改走兜底
     var webWaitLimit: Duration = .seconds(20)

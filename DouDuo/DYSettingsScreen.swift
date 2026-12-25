@@ -60,8 +60,6 @@ struct DYSettingsScreen: View {
                 Section {
                     Toggle("新私信横幅", isOn: $dmNotifications)
                         .accessibilityIdentifier("settings.dm.notify")
-                    NavigationLink("自动续火花") { DYStreakSettingsScreen() }
-                        .accessibilityIdentifier("settings.streak")
                 } header: { Text("私信") }
 
                 Section {

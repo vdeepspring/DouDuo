@@ -824,7 +824,7 @@ struct DYMessagesScreen: View {
         Task { await DYChatOpener.reportRead(rowID, web: web) }
     }
 
-    /// 主私信网页一直没连上：另开一张后台私信网页代发（同续火花），网页还活着时回查送达再拆
+    /// 主私信网页一直没连上：另开一张后台私信网页代发，网页还活着时回查送达再拆
     static func detachedChatSend(_ convID: String, _ text: String) async -> DYChatSendOutcome {
         let c = try? await DYNativeIM.shared.conversation(convID)
         var recent: [DYIMMessage] = []

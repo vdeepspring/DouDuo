@@ -3,15 +3,16 @@
 转发见 test_forward_share_safety.py；发文字走网页输入框。"""
 from source_files import read_source
 from pathlib import Path
+import re
 root = Path(__file__).resolve().parent.parent / "DouDuo"
-sw = (root / "DYNativeSwitchScreen.swift").read_text()
 im = (root / "DYNativeIM.swift").read_text()
 msg = read_source(root / "DouyinMessages.swift")
+every = "\n".join(p.read_text() for p in root.glob("*.swift"))
 checks = [
-    ("发文字开关固定关", "case .imText: false" in sw),
-    ("转发原生列表仍开", "case .forward, .imText" not in sw and "default: true" in sw),
-    ("发送总闸关", "static let directSendAllowed = false" in im),
-    ("sendContent 先过总闸", "guard Self.directSendAllowed else {" in im),
+    ("没有发文字的原生开关", "imText" not in every),
+    ("没有原生发消息的命令和地址", "case send = 100" not in every and "/message/send\"" not in every),
+    ("没有原生直发的函数", not re.search(r"func (sendText|sendTextReceipt|sendContent)\(", every)),
+    ("经网页签名的命令必须写明是哪条", "_ cmd: Cmd, _ payload: Data, identity:" in im),
 ]
 streak = (root / "DYStreakKeeper.swift").read_text()
 sender = (root / "DYChatWebSender.swift").read_text()

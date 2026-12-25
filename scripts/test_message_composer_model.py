@@ -54,13 +54,7 @@ enum DYLiveModel { static func log(_ message: String) {} }
 struct DYImageMeasure { let format: String }
 struct DYCommentImageDraft { let data: Data; let fileName: String; let measured: DYImageMeasure }
 @MainActor final class DYEmojiStore { static let shared = DYEmojiStore(); var images: [String: String] = [:] }
-// 只测网页输入框路径，原生发送关闭
-enum DYNative { static let imSendEnabled = false }
-enum DYNativeSwitch { case imText; var on: Bool { false } }
-enum DYIMError: Error { case noLogin, badResponse(String), rejected(String), unconfirmed }
-struct DYIMSendResult { let serverID: UInt64 }
 enum DYChatSendOutcome { case sent, failed, unconfirmed }
-@MainActor final class DYNativeIM { static let shared = DYNativeIM(); func sendTextReceipt(_ t: String, to: String, clientID: String? = nil) async throws -> DYIMSendResult { throw DYIMError.noLogin } }
 
 @main struct Tests {
     @MainActor static func main() async {

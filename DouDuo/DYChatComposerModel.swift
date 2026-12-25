@@ -11,13 +11,11 @@ final class DYChatComposerModel: ObservableObject {
     /// 网页输入框发送成功（输入框已清空）后回调：原生聊天先放一条「发送中」占位并加快轮询
     var onSent: ((String) -> Void)?
     var onImageSent: (() -> Void)?
-    /// 原生发文字：点发送立刻回调（界面先画「发送中」气泡），有结果再回调一次
-    var onNativeStart: ((String, String) -> Void)?
-    var onNativeResult: ((String, String, DYChatSendOutcome) -> Void)?
-    /// 原生发送排队：连发几条按顺序一条条发，输入框不用等上一条
-    private var nativeChain: Task<Void, Never>?
-    /// 原生确定没发出去：下一次点发送改走网页输入框
-    private var nativeBypassOnce = false
+    /// 发文字：点发送立刻回调（界面先画「发送中」气泡），有结果再回调一次
+    var onSendStart: ((String, String) -> Void)?
+    var onSendResult: ((String, String, DYChatSendOutcome) -> Void)?
+    /// 发送排队：连发几条按顺序一条条发，输入框不用等上一条
+    private var sendChain: Task<Void, Never>?
     /// 后台代发进行中（排队的文字正写进网页输入框发出）：此时不拿网页草稿覆盖本地正在打的字
     private var queuedSending = 0
     /// 网页输入框一直没连上时的兜底：另开一张看不见的私信网页代发（同续火花），参数（会话 id 不带前缀、文字）
@@ -67,7 +65,6 @@ final class DYChatComposerModel: ObservableObject {
         selection = NSRange(location: 0, length: 0)
         emojiSelection = nil
         deliveryUncertain = false
-        nativeBypassOnce = false
         editRevision += 1
     }
 
@@ -242,61 +239,6 @@ final class DYChatComposerModel: ObservableObject {
         error = nil
     }
 
-    /// 原生直发私信（imapi），不经过网页输入框：
-    /// 点发送立刻清空输入框、气泡先上屏，请求在后台排队发；
-    /// 成功气泡转正；确定没发出去就撤掉气泡、把字放回输入框，下次改走网页；结果不明只标出来，绝不自动重发。
-    private func sendNativeOptimistic() {
-        let id = conversationID
-        let scope = accountScope
-        let draft = text
-        let convID = String(id.dropFirst("conversation:".count))
-        let clientID = UUID().uuidString.lowercased()
-        error = nil
-        returned[id] = nil
-        replaceLocalText("")
-        onNativeStart?(draft, clientID)
-        DYLiveModel.log("DDCHAT send via=native optimistic len=\(draft.count)")
-        let previousSend = nativeChain
-        nativeChain = Task { [weak self] in
-            await previousSend?.value
-            let t0 = Date()
-            let outcome: DYChatSendOutcome
-            var why = ""
-            do {
-                _ = try await DYNativeIM.shared.sendTextReceipt(draft, to: convID, clientID: clientID)
-                outcome = .sent
-            } catch DYIMError.unconfirmed {
-                outcome = .unconfirmed
-            } catch DYIMError.rejected(let r) {
-                outcome = .failed; why = "rejected " + r
-            } catch {
-                outcome = .failed; why = "not-sent \(error)"
-            }
-            guard let self else { return }
-            DYLiveModel.log("DDCHAT send via=native \(outcome) ms=\(Int(Date().timeIntervalSince(t0) * 1000)) \(why)")
-            self.onNativeResult?(convID, clientID, outcome)
-            if outcome == .failed { self.giveBack(draft, to: id, scope: scope) }
-            guard self.conversationID == id, self.accountScope == scope else { return }
-            switch outcome {
-            case .sent:
-                if let web = self.web, !self.acknowledgedText.isEmpty {
-                    _ = try? await DYChatComposerBridge.edit(web, id: id, previous: self.acknowledgedText, text: "")
-                    self.acknowledgedText = ""
-                }
-            case .unconfirmed:
-                self.deliveryUncertain = true
-                self.error = "发送结果未确认，请先查看聊天记录。"
-            case .failed:
-                if why.hasPrefix("rejected") {
-                    self.error = "抖音没有接受这条消息，可能被对方设置或平台限制拦截。"
-                } else {
-                    self.nativeBypassOnce = true
-                    self.error = "没发出去，再点一次发送会改用网页发。"
-                }
-            }
-        }
-    }
-
     /// 发文字跟转发视频一个思路：点发送立刻清空输入框、气泡先上屏，真正的发送在后台排队做——
     /// 等主私信网页连上这条会话，把字写进官方输入框再点官方发送；等不到就另开一张后台网页代发。
     /// 只发一次：没发出去把字放回输入框，结果不明标出来，绝不自动重发。
@@ -309,10 +251,10 @@ final class DYChatComposerModel: ObservableObject {
         error = nil
         returned[id] = nil
         replaceLocalText("")
-        onNativeStart?(draft, clientID)
+        onSendStart?(draft, clientID)
         DYLiveModel.log("DDCHAT send via=queue len=\(draft.count) web=\(web != nil)")
-        let previousSend = nativeChain
-        nativeChain = Task { [weak self] in
+        let previousSend = sendChain
+        sendChain = Task { [weak self] in
             await previousSend?.value
             guard let self else { return }
             let t0 = Date()
@@ -335,7 +277,7 @@ final class DYChatComposerModel: ObservableObject {
                 outcome = .failed
             }
             DYLiveModel.log("DDCHAT send via=queue-\(via) \(outcome) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
-            self.onNativeResult?(convID, clientID, outcome)
+            self.onSendResult?(convID, clientID, outcome)
             if outcome == .failed { self.giveBack(draft, to: id, scope: scope) }
             guard self.conversationID == id, self.accountScope == scope else { return }
             switch outcome {
@@ -372,16 +314,11 @@ final class DYChatComposerModel: ObservableObject {
 
     func perform(_ action: DYChatComposerBridge.Action) async {
         guard !working, ready, action != .send || canSend else { return }
-        if action == .send, DYNativeSwitch.imText.on, conversationID.hasPrefix("conversation:"), !nativeBypassOnce {
-            sendNativeOptimistic()
-            return
-        }
         if action == .send, conversationID.hasPrefix("conversation:") {
             sendQueued()
             return
         }
         guard queuedSending == 0 else { error = "上一条还在发送，请稍等。"; return }
-        nativeBypassOnce = false
         working = true
         defer { working = false }
         let id = conversationID

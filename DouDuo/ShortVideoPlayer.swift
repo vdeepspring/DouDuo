@@ -2517,7 +2517,7 @@ struct PlayerPage: View {
         on(c.changePlaybackRateCommand) { e in
             if let e = e as? MPChangePlaybackRateCommandEvent {
                 // 锁屏/控制中心改的速度算「本条视频」：不污染设置里的全局速度
-                if e.playbackRate >= 2 { lockedBoost = true } else { lockedBoost = false; playbackRate = Double(e.playbackRate) }
+                if e.playbackRate >= 2 { lockedBoost = true } else { lockedBoost = false; rateOverride = Double(e.playbackRate) }
             }
         }
         lastNowPlaying = -10

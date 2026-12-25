@@ -5,9 +5,10 @@ import DDOpenDy
 /// OpenDy 只读。SDK 保存匿名设备信息；登录只经 DYOpenDyLogin 拿，它只放行新登录页上的登录，直接读网页登录会让旧登录在真机上掉。
 @MainActor
 enum DYOpenDy {
-    static let preferenceKey = "douyin_opendy_feed_v1"
-    /// 没动过开关就是开；手动关过的保持关
-    static let defaultOn = true
+    /// 从 v1 换成 v2：默认改成关，v1 里存过「开」的升级后也要变成关，所以不再读旧键
+    static let preferenceKey = "douyin_opendy_feed_v2"
+    /// 默认关，走网页推荐：带登录请求 OpenDy 后，真机上的抖音登录多次被作废。手动打开的会记住
+    static let defaultOn = false
     static var enabled: Bool { UserDefaults.standard.object(forKey: preferenceKey) as? Bool ?? defaultOn }
     private static let worker = DispatchQueue(label: "DouDuo.OpenDy", qos: .userInitiated)
     private static var generation = UUID()

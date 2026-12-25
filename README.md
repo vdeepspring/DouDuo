@@ -29,7 +29,7 @@
 
 ## 推荐来源
 
-默认使用 App 推荐，由 [MyDouyin 的 OpenDy](https://github.com/margbug01/MyDouyin/tree/8a01f1b85741296c4b733eff7deaac3daaa5c744/opendy) 获取推荐视频、图文和直播，可在「设置 → 实验功能」关闭并改用网页推荐。切换来源会刷新推荐，失败时保留当前画面。App 接口暂时不可用时自动回到网页推荐。登录抖音后推荐按账号来，没登录时不带账号。登录、点赞、评论和观看记录继续使用原有通道。
+默认使用网页推荐。可在「设置 → 实验功能」打开 App 推荐，由 [MyDouyin 的 OpenDy](https://github.com/margbug01/MyDouyin/tree/8a01f1b85741296c4b733eff7deaac3daaa5c744/opendy) 获取推荐视频、图文和直播，打开后可能让抖音登录失效。切换来源会刷新推荐，失败时保留当前画面。App 接口暂时不可用时自动回到网页推荐。登录抖音后 App 推荐按账号来，没登录时不带账号。登录、点赞、评论和观看记录继续使用原有通道。
 
 ## 自己编译
 

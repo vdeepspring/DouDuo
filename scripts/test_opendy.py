@@ -37,7 +37,8 @@ enum DYNative {
 }
 enum DYNativeCookies {
     nonisolated(unsafe) static var map: [String: String] = [:]
-    @MainActor static func load(maxAge: TimeInterval) async -> (header: String, map: [String: String]) { ("", map) }
+    nonisolated(unsafe) static var loads = 0
+    @MainActor static func load(maxAge: TimeInterval) async -> (header: String, map: [String: String]) { loads += 1; return ("", map) }
 }
 nonisolated(unsafe) var headers: [String] = []
 nonisolated(unsafe) var answer = "account:777"
@@ -81,11 +82,26 @@ func DDOpenDyRequest(_ path: String, _ generation: String, _ header: String, _ a
             try await b.fetchRecommendations(refresh: refresh, relatedTo: seed, webOnly: web)
         }
         defaults.removeObject(forKey: DYOpenDy.preferenceKey)
-        precondition(DYOpenDy.enabled, "on unless the user turned it off")
+        let oldKey = "douyin_opendy_feed_v1"
+        defaults.removeObject(forKey: oldKey)
+        defer { defaults.removeObject(forKey: oldKey) }
+        func silent(_ why: String) async throws {
+            precondition(!DYOpenDy.enabled, why)
+            for action in [DYOpenDy.Action.next, .refresh, .related, .detail] {
+                let rows = try await DYOpenDy.read(action, id: "22")
+                precondition(rows == nil, why)
+            }
+            precondition(headers.isEmpty && DYNativeCookies.loads == 0, "while off OpenDy sends nothing and does not read the login: " + why)
+        }
+        try await silent("off unless the user turned it on")
+        defaults.set(true, forKey: oldKey)
+        try await silent("on under the old key does not carry over")
         defaults.set(false, forKey: DYOpenDy.preferenceKey)
+        try await silent("turned off by hand")
         _ = try await get()
-        precondition(b.calls == 1)
+        precondition(b.calls == 1 && headers.isEmpty, "the web feed takes over")
         defaults.set(true, forKey: DYOpenDy.preferenceKey)
+        precondition(DYOpenDy.enabled, "turned on by hand")
         let rows = try await get()
         precondition(rows.map(\.id) == ["7711000000000000123", "22", "66", "live_55"], "H.266-only gallery must not become a video")
         let v = rows[0]
@@ -108,6 +124,7 @@ func DDOpenDyRequest(_ path: String, _ generation: String, _ header: String, _ a
         _ = try await get(refresh: true)
         _ = try await get()
         precondition(b.calls == 6, "empty page must fall back without repeated SDK requests")
+        print("PASS OpenDy is off by default and silent while off")
         print("PASS OpenDy video, live, gallery, filtering, fallback and cooldown")
 
         let own = DYOpenDyLogin.shared

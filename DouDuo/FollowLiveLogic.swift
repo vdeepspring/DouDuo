@@ -294,11 +294,9 @@ struct DYFollowSelection {
     private(set) var token = 0
     private(set) var roomID: String?
     private(set) var detailWebRids: [String] = []
-    private(set) var resolvingID: String?
 
     mutating func begin(roomID: String, webRid: String, hasStream: Bool) -> Int {
         token += 1
-        resolvingID = nil
         self.roomID = roomID
         if !hasStream, !webRid.isEmpty { detailWebRids.append(webRid) }
         return token
@@ -308,45 +306,9 @@ struct DYFollowSelection {
         self.token == token && self.roomID == roomID
     }
 
-    mutating func startResolving(roomID: String) {
-        guard self.roomID == roomID else { return }
-        resolvingID = roomID
-    }
-
-    mutating func complete(roomID: String, token: Int) -> Bool {
-        guard isCurrent(roomID: roomID, token: token), resolvingID == roomID else { return false }
-        resolvingID = nil
-        return true
-    }
-
     mutating func cancel() {
         token += 1
         roomID = nil
-        resolvingID = nil
-    }
-}
-
-enum DYFollowSelectionFailure: Equatable {
-    case unavailable
-    case requestFailed
-    case decodeFailed
-
-    var message: String {
-        switch self {
-        case .unavailable: "这个直播间暂时没有可播放的线路"
-        case .requestFailed: "直播线路获取失败"
-        case .decodeFailed: "直播数据无法解析"
-        }
-    }
-
-    static func from(kind: DYFollowLiveKind, hasPlayableRoom: Bool) -> DYFollowSelectionFailure? {
-        switch kind {
-        case .rooms where hasPlayableRoom: return nil
-        case .rooms, .filtered, .nobodyLive: return .unavailable
-        case .requestFailed: return .requestFailed
-        case .decodeFailed, .unexpectedShape: return .decodeFailed
-        case .notLoggedIn: return nil
-        }
     }
 }
 
@@ -679,36 +641,10 @@ enum DYFollowLiveLogicTests {
         var missingRid = DYFollowSelection()
         _ = missingRid.begin(roomID: "s1", webRid: "", hasStream: false)
         check(missingRid.detailWebRids.isEmpty, "没有 webRid 时不能发详情请求")
-        var resolving = DYFollowSelection()
-        let ticketA = resolving.begin(roomID: "A", webRid: "wa", hasStream: false)
-        resolving.startResolving(roomID: "A")
-        let ticketB = resolving.begin(roomID: "B", webRid: "wb", hasStream: false)
-        check(resolving.resolvingID == nil, "新的选择清掉上一个解析指示")
-        resolving.startResolving(roomID: "B")
-        check(resolving.isCurrent(roomID: "B", token: ticketB) && resolving.resolvingID == "B", "新房间可以进入解析")
-        check(!resolving.complete(roomID: "A", token: ticketA) && resolving.resolvingID == "B", "旧房间完成不能清掉新指示")
         var emptyAfterResolving = DYFollowSelection()
         _ = emptyAfterResolving.begin(roomID: "s1", webRid: "w1", hasStream: false)
-        emptyAfterResolving.startResolving(roomID: "s1")
         _ = emptyAfterResolving.begin(roomID: "s2", webRid: "", hasStream: false)
-        check(emptyAfterResolving.resolvingID == nil && emptyAfterResolving.detailWebRids == ["w1"], "空 webRid 的新选择不显示指示也不追加详情")
-        var dismissed = DYFollowSelection()
-        let dismissedTicket = dismissed.begin(roomID: "s9", webRid: "w9", hasStream: false)
-        dismissed.startResolving(roomID: "s9")
-        dismissed.cancel()
-        check(dismissed.resolvingID == nil && !dismissed.isCurrent(roomID: "s9", token: dismissedTicket), "关闭列表清掉指示且旧票据失效")
-
-        check(DYFollowSelectionFailure.from(kind: .filtered, hasPlayableRoom: false) == .unavailable, "没有线路要有明确失败")
-        check(DYFollowSelectionFailure.from(kind: .nobodyLive, hasPlayableRoom: false) == .unavailable, "进房时已经下播")
-        check(DYFollowSelectionFailure.from(kind: .rooms, hasPlayableRoom: false) == .unavailable, "进房结果没有可播地址")
-        check(DYFollowSelectionFailure.from(kind: .rooms, hasPlayableRoom: true) == nil, "拿到可播地址就可以进入")
-        check(DYFollowSelectionFailure.from(kind: .requestFailed, hasPlayableRoom: false) == .requestFailed, "进房网络失败")
-        check(DYFollowSelectionFailure.from(kind: .decodeFailed, hasPlayableRoom: false) == .decodeFailed, "进房数据无法解析")
-        check(DYFollowSelectionFailure.from(kind: .unexpectedShape, hasPlayableRoom: false) == .decodeFailed, "进房结构异常按解析失败")
-        check(DYFollowSelectionFailure.from(kind: .notLoggedIn, hasPlayableRoom: false) == nil, "未登录交给原来的登录状态")
-        check(DYFollowSelectionFailure.unavailable.message == "这个直播间暂时没有可播放的线路", "没有线路的文案")
-        check(DYFollowSelectionFailure.requestFailed.message == "直播线路获取失败", "网络失败的文案")
-        check(DYFollowSelectionFailure.decodeFailed.message == "直播数据无法解析", "解析失败的文案")
+        check(emptyAfterResolving.detailWebRids == ["w1"], "空 webRid 的新选择不追加详情")
 
         let resolved = DYFollowMetadata(id: "", webRid: "w", title: "", owner: "", avatar: nil, cover: "cover", viewers: "", portrait: false)
         let tapped = DYFollowMetadata(id: "1", webRid: "w", title: "标题", owner: "主播", avatar: "avatar", cover: nil, viewers: "9", portrait: true)

@@ -26,12 +26,6 @@ class LandscapeButtonRailTests(unittest.TestCase):
     def test_only_preview_state_shifts(self):
         self.assertIn("besideRail: avoidsRail && !model.entered", SOURCE)
 
-    def test_preview_fill_button_follows_preview_chrome(self):
-        # 预览态铺满钮跟「发现更多」同一行，不能再用进房后的顶部 inset 压到顶栏的信息 / 我的上
-        self.assertIn("previewFillTop: previewFillChrome.top", SOURCE)
-        self.assertIn(".padding(.top, previewFillTop)", SOURCE)
-        self.assertIn(".padding(.trailing, previewFillTrailing)", SOURCE)
-
     def test_entered_header_reaches_right_edge(self):
         # 进房后顶部一排（缩放 / 退出）贴右边缘，右侧预留列只给底部一排
         self.assertIn(".padding(.trailing, hSize == .compact ? 64 : 0)", SOURCE)

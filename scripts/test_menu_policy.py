@@ -60,13 +60,11 @@ class MenuPolicyTests(unittest.TestCase):
         self.assertNotIn("case .followed:", room)
         followed = room.split("case .followedLive:", 1)[1].split("case .discover:", 1)[0]
         self.assertIn("followStripExpanded = true", followed)
-        self.assertNotIn("showFollowLive = true", followed)
         self.assertIn("showDiscover = false", followed)
         discover = room.split("case .discover:", 1)[1].split(".onChange(of: classicPreviewChrome)", 1)[0]
         self.assertIn("followStripExpanded = false", discover)
         self.assertIn("showDiscover = true", discover)
         self.assertIn("live.follow.strip.close", room)
-        self.assertIn("DYFollowLiveSheet(bridge: bridge)", room)
         self.assertIn("DYRailReservedNudge()", room.split("private struct DYLiveRoomPage", 1)[1])
         self.assertIn("followStrip", preview)
         self.assertLess(preview.index("railFollowDismiss"), preview.index("followStrip(scrollTail:"))

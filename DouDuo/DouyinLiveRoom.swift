@@ -164,7 +164,6 @@ final class DYLiveModel: ObservableObject {
     @Published var followLiveKind: DYFollowLiveKind?
     private var followLiveFetchedAt = Date.distantPast
     private var loadedFollowSession = -1
-    private var followedOnly = false
     @Published var clean = false
     /// 「铺满」：开着时画面和屏幕同方向就裁剪铺满（横对横、竖对竖），关掉一律完整显示。
     /// 默认开（跟以前竖屏直播在竖屏上默认铺满一致）；记住偏好，预览、进房、换直播间都沿用
@@ -172,8 +171,6 @@ final class DYLiveModel: ObservableObject {
         didSet { if DYVideoFit.storedFillWidth(in: .standard) != fillScreen { DYVideoFit.setFillWidth(fillScreen, in: .standard) } }
     }
     @Published var entered = false
-    /// 「发现更多」面板展开（在挑直播间）：不播任何直播，免得后台挂着一个还在出声
-    var browsing = false
     /// 手动选的清晰度（nil = 自动，用抖音给的默认）；全局记住，换直播间也沿用
     @Published var quality: String? = UserDefaults.standard.string(forKey: "douyin_live_quality_v1")
     /// 这个直播间有的清晰度，高到低
@@ -251,9 +248,6 @@ final class DYLiveModel: ObservableObject {
     private var visit = DYLiveVisit()
     private var savedFeed: SavedLiveFeed?
     var isFollowedVisit: Bool { visit.followed }
-    var isFollowedCatalog: Bool { followedOnly }
-    /// 关注分类里的当前房间还没有播放地址时，界面用它重新解析这一间。
-    @Published private(set) var catalogResolveNonce = 0
 
     private struct SavedLiveFeed {
         var rooms: [DYLiveRoom]
@@ -371,7 +365,7 @@ final class DYLiveModel: ObservableObject {
             return
         }
         #endif
-        guard !loading, !followedOnly else { return }
+        guard !loading else { return }
         let generation = requestGeneration, requestedZone = zone
         let start = ProcessInfo.processInfo.systemUptime
         loading = true
@@ -406,7 +400,7 @@ final class DYLiveModel: ObservableObject {
             suspendedAt = nil
             audioInterrupted = false
         }
-        guard !browsing, DYLivePlaybackGate.acceptsRoomChange(playbackRegisteredActive: DDPlayback.shared.appIsActive, applicationActive: applicationActive, visible: visible), !suspended else {
+        guard DYLivePlaybackGate.acceptsRoomChange(playbackRegisteredActive: DDPlayback.shared.appIsActive, applicationActive: applicationActive, visible: visible), !suspended else {
             if loadedRoom != room.id {
                 ready = false
                 playbackError = nil
@@ -490,7 +484,7 @@ final class DYLiveModel: ObservableObject {
 
     /// 下一间（往上滑看到的那间）。还在等进房接口换 H.264 的先不预加载，换好后 warmNeighbors 会再叫一次。
     private func warmTarget() -> (DYLiveRoom, DYLiveStream)? {
-        guard visible, !suspended, !browsing, ready, warmAllowed,
+        guard visible, !suspended, ready, warmAllowed,
               UIApplication.shared.applicationState == .active,
               let id = currentID, loadedRoom == id,
               let i = rooms.firstIndex(where: { $0.id == id }), rooms.indices.contains(i + 1) else { return nil }
@@ -504,7 +498,7 @@ final class DYLiveModel: ObservableObject {
     func updateWarmNext() {
         guard let (room, source) = warmTarget() else {
             // 当前这间还在起播时别丢掉已经预加载好的（可能马上就划过去）；其余情况才放掉
-            if !ready || !visible || suspended || browsing { return }
+            if !ready || !visible || suspended { return }
             releaseWarm(reason: "no-target")
             return
         }
@@ -1171,11 +1165,6 @@ final class DYLiveModel: ObservableObject {
     }
 
     func retry() {
-        if isFollowedCatalog, let room = rooms.first(where: { $0.id == currentID }), room.liveStreams.isEmpty {
-            playbackError = nil
-            catalogResolveNonce += 1
-            return
-        }
         guard let room = roomRef else { return }
         loadedRoom = nil; play(room)
     }
@@ -1208,12 +1197,7 @@ final class DYLiveModel: ObservableObject {
         playbackError = nil
         visit.replaceFeed(ids: rooms.map(\.id), currentID: currentID, zoneID: zone?.id)
         Self.log("DDLIVE_LEAVE followed=1 restored=\(rooms.count)")
-        let restored = rooms.first { $0.id == currentID }
-        if followedOnly, restored?.liveStreams.isEmpty != false {
-            playbackError = nil
-        } else {
-            play(restored)
-        }
+        play(rooms.first { $0.id == currentID })
     }
     func stop() {
         suspended = false
@@ -1229,7 +1213,6 @@ final class DYLiveModel: ObservableObject {
         loadedRoom = nil; vlc.stop(); ready = false
     }
     func reset() {
-        followedOnly = false
         requestGeneration = UUID(); loading = false
         stop(); rooms = []; currentID = nil; error = nil; playbackError = nil
         entered = false; clean = false
@@ -1261,20 +1244,6 @@ final class DYLiveModel: ObservableObject {
                             startedAt: CACurrentMediaTime(), preview: false)
             Self.log("DDLIVE_ENTER handoff room=\(room.id.suffix(6))")
         }
-        play(room)
-    }
-
-    /// 关注分类里只补当前这一间的播放地址，不换掉整条列表。
-    func adoptFollowPlayback(_ room: DYLiveRoom) {
-        guard followedOnly else { return }
-        guard let index = rooms.firstIndex(where: {
-            $0.id == room.id || (!room.webRid.isEmpty && $0.webRid == room.webRid)
-        }) else { return }
-        let previous = rooms[index].id
-        rooms[index] = room
-        if currentID == previous { currentID = room.id }
-        guard currentID == room.id else { return }
-        loadedRoom = nil
         play(room)
     }
 
@@ -1655,7 +1624,6 @@ struct DYLiveFeed: View {
     /// 没进房时长按画面弹出的菜单
     var previewMenu: () -> [DYMoreAction] = { [] }
     /// 默认模式保留左上角「发现更多 / 正在直播」。简洁和极简只从模块菜单进入。
-    var onChannelDrag: ((CGFloat, CGFloat) -> Void)? = nil
     var onChannelDragEnd: ((CGFloat, CGFloat, CGFloat, Bool) -> Void)? = nil
     @StateObject private var chat = DYLiveChat()
     @State private var draft = ""
@@ -1668,7 +1636,6 @@ struct DYLiveFeed: View {
     @State private var roomChromeDimmed = false
     @State private var sendError: String?
     @State private var showCategories = false
-    @State private var showFollowLive = false
     /// 直播间里点了主播：打开原生主播主页
     @State private var liveAuthor: DYAweme.Author?
     /// 「发现更多」只放分类。关注开播走旁边的「关注直播」。
@@ -1707,7 +1674,7 @@ struct DYLiveFeed: View {
     }
     /// 评论网页要加载的房间。进房立刻加载；预览阶段视频出画后再预热当前这一间，进房时评论区已经连上。
     private var chatTarget: String? {
-        guard active, danmakuOn, !model.browsing, let rid = currentRoom?.webRid, !rid.isEmpty else { return nil }
+        guard active, danmakuOn, let rid = currentRoom?.webRid, !rid.isEmpty else { return nil }
         if model.entered { return rid }
         return model.ready ? rid : nil
     }
@@ -1781,12 +1748,9 @@ struct DYLiveFeed: View {
                 }
                 if model.rooms.isEmpty { emptyState }
                 else {
-                    let previewFillChrome = previewChrome(in: geo, pane: shown.interaction)
                     pages(video: shown.video, interaction: shown.interaction,
                           ambientAxis: DYLiveAmbientTreatment.axis(for: shown.layout),
                           paneWidth: geo.size.width,
-                          previewFillTop: previewFillChrome.top,
-                          previewFillTrailing: previewFillChrome.trailing,
                           splitRole: menuSplitRole(placement.role),
                           splitAction: {
                               if canManualSplit { withAnimation(DYMotion.panel) { manualSplit.toggle() } }
@@ -1866,7 +1830,6 @@ struct DYLiveFeed: View {
         .onAppear {
             guard active else { return }
             model.activate()
-            if model.isFollowedCatalog, currentRoom?.liveStreams.isEmpty == true { model.playbackError = nil }
         }
         .onChange(of: active) { _, value in
             if value {
@@ -1896,7 +1859,7 @@ struct DYLiveFeed: View {
             draft = ""; sendError = nil; inputFocused = false; queuedSend = nil; emojiOpen = false; roomChromeDimmed = false
             presentCurrentRoom()
             model.warmNeighbors()
-            if !model.isFollowedVisit, !model.isFollowedCatalog, let id, let i = model.rooms.firstIndex(where: { $0.id == id }), i >= model.rooms.count - 3 {
+            if !model.isFollowedVisit, let id, let i = model.rooms.firstIndex(where: { $0.id == id }), i >= model.rooms.count - 3 {
                 Task { await model.load(bridge) }
             }
         }
@@ -1938,15 +1901,10 @@ struct DYLiveFeed: View {
             else {
                 // 排队没发的那句也清掉，不然再进同一间会自己发出去
                 inputFocused = false; draft = ""; sendError = nil; queuedSend = nil; emojiOpen = false; roomChromeDimmed = false
-                if model.isFollowedCatalog, currentRoom?.liveStreams.isEmpty == true { presentCurrentRoom() }
             }
         }
-        .onChange(of: model.catalogResolveNonce) { _, _ in presentCurrentRoom() }
         .onChange(of: model.isFollowedVisit) { _, followed in
             if !followed, model.rooms.isEmpty { Task { await model.load(bridge, reset: true) } }
-        }
-        .onChange(of: showFollowLive) { _, shown in
-            if shown { cancelFollowPick() }
         }
         .onChange(of: moduleRequest) { _, request in
             guard let request, request.token != appliedModuleToken else { return }
@@ -2007,16 +1965,6 @@ struct DYLiveFeed: View {
             }
             // 主页里可能点开作品播放：先把直播停住，关掉主页再接上
             .onAppear { DDPlayback.shared.pauseAll(reason: .cover) }
-        }
-        .sheet(isPresented: $showFollowLive) {
-            DYFollowLiveSheet(bridge: bridge) { room in
-                showFollowLive = false
-                model.open(room)
-            } onLogin: {
-                showFollowLive = false
-                onWeb(DouyinWeb.home)
-            }
-            .presentationDragIndicator(.visible)
         }
     }
 
@@ -2232,50 +2180,32 @@ struct DYLiveFeed: View {
 
     private func dismissPreviewOverlays() {
         showDiscover = false
-        showFollowLive = false
         followStripExpanded = false
     }
 
-    /// 有播放地址就直接播。关注分类里还没有地址的当前房间，只解析这一间。
     private func presentCurrentRoom() {
-        if model.isFollowedCatalog, let room = currentRoom, room.liveStreams.isEmpty {
-            model.playbackError = nil
-            model.stop()
-            resolveListedFollow(room, enter: false)
-        } else {
-            model.play(currentRoom)
-        }
+        model.play(currentRoom)
     }
 
-    /// 列表里的关注直播只有展示信息。点某一间，或滑到分类里的一间时，才补这一间的播放地址。
-    private func resolveListedFollow(_ room: DYLiveRoom, enter: Bool) {
+    /// 列表里的关注直播只有展示信息。点某一间时，才补这一间的播放地址。
+    private func resolveListedFollow(_ room: DYLiveRoom) {
         var pick = followPick
         let ticket = pick.begin(roomID: room.id, webRid: room.webRid, hasStream: !room.liveStreams.isEmpty)
         followPick = pick
         guard room.liveStreams.isEmpty else {
-            if enter { model.open(room) } else { model.adoptFollowPlayback(room) }
+            model.open(room)
             return
         }
-        guard !room.webRid.isEmpty else {
-            if !enter { model.playbackError = DYFollowSelectionFailure.unavailable.message }
-            return
-        }
+        guard !room.webRid.isEmpty else { return }
         Task {
             let result = await bridge.resolveFollowRoom(webRid: room.webRid)
             guard followPick.isCurrent(roomID: room.id, token: ticket), !result.stale else { return }
             if result.kind == .notLoggedIn {
                 model.followLive = []
-                if !enter { model.playbackError = "抖音未登录" }
                 return
             }
             if result.kind == .rooms, let resolved = result.items.first, !resolved.liveStreams.isEmpty {
-                let ready = DYLiveRoom(playback: resolved, fallback: room)
-                if enter { model.open(ready) } else { model.adoptFollowPlayback(ready) }
-                return
-            }
-            if !enter {
-                let failure = DYFollowSelectionFailure.from(kind: result.kind, hasPlayableRoom: false) ?? .unavailable
-                model.playbackError = failure.message
+                model.open(DYLiveRoom(playback: resolved, fallback: room))
             }
         }
     }
@@ -2293,7 +2223,7 @@ struct DYLiveFeed: View {
                 ForEach(model.followLive) { r in
                     Button {
                         followStripExpanded = false
-                        resolveListedFollow(r, enter: true)
+                        resolveListedFollow(r)
                     } label: {
                         VStack(spacing: 4) {
                             CachedAsyncImage(url: r.avatar.flatMap(URL.init(string:))) { img in img.resizable().scaledToFill() }
@@ -2386,7 +2316,7 @@ struct DYLiveFeed: View {
     }
 
     private func pages(video: CGRect, interaction: CGRect, ambientAxis: DYLiveAmbientAxis?,
-                       paneWidth: CGFloat, previewFillTop: CGFloat, previewFillTrailing: CGFloat, splitRole: DYLiveLayoutToggleRole, splitAction: @escaping () -> Void) -> some View {
+                       paneWidth: CGFloat, splitRole: DYLiveLayoutToggleRole, splitAction: @escaping () -> Void) -> some View {
         ScrollView(.vertical) {
             LazyVStack(spacing: 0) {
                 ForEach(model.rooms) { room in
@@ -2403,9 +2333,6 @@ struct DYLiveFeed: View {
                                    isolationID: "\(bridge.followSession):\(room.id)",
                                    bridge: bridge, onAuthor: { liveAuthor = $0 },
                                    onLike: { await chat.like() },
-                                   showsPreviewFill: false,
-                                   previewFillTop: previewFillTop,
-                                   previewFillTrailing: previewFillTrailing,
                                    previewMenu: previewMenu,
                                    avoidsRail: true,
                                    holdsChrome: emojiOpen,
@@ -2430,11 +2357,6 @@ struct DYLiveFeed: View {
         .background(DYLivePagingKeyboardLock(locked: keyboardLocksPaging))
         .simultaneousGesture(DragGesture(minimumDistance: 12)
             .onChanged { value in
-                let horizontal = abs(value.translation.width) > abs(value.translation.height) * 1.2
-                if horizontal, !model.entered, !model.clean, onChannelDrag != nil {
-                    onChannelDrag?(value.translation.width, paneWidth)
-                    return
-                }
                 guard abs(value.translation.height) > abs(value.translation.width) else { return }
                 if !userScrolling {
                     gestureStartID = model.currentID
@@ -2707,10 +2629,6 @@ private struct DYLiveRoomPage: View {
     var onAuthor: (DYAweme.Author) -> Void = { _ in }
     /// 双击屏幕点赞：返回给用户看的提示（nil = 点上了或静默忽略）
     var onLike: () async -> String? = { nil }
-    var showsPreviewFill = true
-    /// 预览态铺满钮的位置：和「发现更多」同一行（在顶栏下沿之下），右边距跟外层预览头一致，不压住顶栏的「信息 / 我的」
-    var previewFillTop: CGFloat = 12
-    var previewFillTrailing: CGFloat = 18
     var previewMenu: () -> [DYMoreAction] = { [] }
     /// 简洁 / 极简模式的预览态右缘由功能栏占着：横屏钮要往画面里让一格，不压在模块圆钮上
     var avoidsRail = false
@@ -2986,15 +2904,6 @@ private struct DYLiveRoomPage: View {
                     .padding(.bottom, max(geo.safeAreaInsets.bottom, 12) + 12)
                     .padding(.bottom, DYSideColumn.liveLift)
                     .background { DYInfoScrim(height: 260) }
-                    .overlay(alignment: .topTrailing) {
-                        // 预览态这里只留铺满按钮；横屏按钮统一放到画面右侧居中，不再挤进右上角。
-                        // 横屏时刘海/灵动岛这一侧的安全区非零，补上才不会被切掉。
-                        if isCurrent, showsPreviewFill {
-                            fillButton
-                                .padding(.top, previewFillTop)
-                                .padding(.trailing, previewFillTrailing)
-                        }
-                    }
                 }
                 }
                 // 分屏时弹键盘，半格可能放不下：往上溢出，输入框始终贴着键盘
@@ -3370,22 +3279,6 @@ private struct DYLiveRoomPage: View {
         else { DYLiveLandscapeButton(tint: foreground, pageLandscape: landscape) }
     }
 
-    /// 铺满 / 还原（预览和进房都一直显示）：画面和屏幕同方向时裁剪铺满（横对横、竖对竖）；方向不同点了画面不变
-    private var fillButton: some View {
-        Button { withAnimation(DYMotion.panel) { model.fillScreen.toggle() } } label: {
-            Image(systemName: model.fillScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                .font(.dyMediaName)
-                .foregroundStyle(theme.media.onMedia.color(for: scheme))
-                .frame(width: 34, height: 34)
-                .background(Circle().fill(.black.opacity(0.28)))
-                .frame(width: 40, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(model.fillScreen ? "还原画面" : "铺满全屏")
-        .accessibilityIdentifier("live.room.fill")
-    }
-
     /// 退出直播间：跟视频页返回键同样大小、同一种玻璃
     private func closeX(action: @escaping () -> Void, id: String) -> some View {
         Button(action: action) {
@@ -3609,11 +3502,6 @@ enum DYLiveLayoutToggle {
             width: min(composerMaxWidth, available),
             height: composerHeight)
     }
-
-    private static func clamped(_ value: CGFloat, min lower: CGFloat, max upper: CGFloat) -> CGFloat {
-        guard upper >= lower else { return lower }
-        return min(max(value, lower), upper)
-    }
 }
 // MARK: - live-layout-toggle-end
 
@@ -3701,361 +3589,6 @@ private struct DYLiveCategories: View {
     }
 }
 
-@MainActor
-private final class DYFollowLiveList: ObservableObject {
-    enum Phase: Equatable {
-        case idle, loading, ready, empty, notLoggedIn, failed, decodeFailed, filtered
-    }
-
-    @Published var rooms: [DYLiveRoom] = []
-    @Published private(set) var phase: Phase = .idle
-    @Published var resolvingID: String?
-    @Published var selectionMessage: String?
-    private var token = UUID()
-    private var task: Task<Void, Never>?
-    private var resolveTask: Task<Void, Never>?
-    private var selection = DYFollowSelection()
-    private var didRetryStale = false
-
-    func reload(_ bridge: DouyinBridge, refresh: Bool = false) {
-        task?.cancel()
-        resolveTask?.cancel()
-        selection.cancel()
-        resolvingID = selection.resolvingID
-        selectionMessage = nil
-        let token = UUID()
-        self.token = token
-        #if DEBUG
-        if let mocked = Self.mocked() {
-            rooms = mocked.rooms
-            phase = mocked.phase
-            return
-        }
-        #endif
-        phase = .loading
-        let started = ProcessInfo.processInfo.systemUptime
-        task = Task {
-            let result = await bridge.followLiveResult(ignoreCache: refresh)
-            guard !Task.isCancelled, token == self.token else { return }
-            if result.stale {
-                guard !didRetryStale else {
-                    rooms = []
-                    phase = .failed
-                    return
-                }
-                didRetryStale = true
-                reload(bridge)
-                return
-            }
-            didRetryStale = false
-            switch result.kind {
-            case .rooms where !result.items.isEmpty:
-                rooms = result.items
-                phase = .ready
-            case .nobodyLive:
-                rooms = []
-                phase = .empty
-            case .notLoggedIn:
-                rooms = []
-                phase = .notLoggedIn
-            case .filtered:
-                rooms = []
-                phase = .filtered
-            case .requestFailed:
-                rooms = []
-                phase = .failed
-            case .rooms, .decodeFailed, .unexpectedShape:
-                rooms = []
-                phase = .decodeFailed
-            }
-            let elapsed = String(format: "%.3f", ProcessInfo.processInfo.systemUptime - started)
-            DYLiveModel.log("DDFOLLOWLIST phase=\(self.phase) n=\(self.rooms.count) elapsed=\(elapsed) cache=\(result.fromCache ? 1 : 0) listRequests=\(result.fromCache ? 0 : 1) detailRequests=0")
-        }
-    }
-
-    func pick(_ room: DYLiveRoom, bridge: DouyinBridge, open: @escaping (DYLiveRoom) -> Void) {
-        resolveTask?.cancel()
-        selectionMessage = nil
-        let ticket = selection.begin(roomID: room.id, webRid: room.webRid, hasStream: !room.liveStreams.isEmpty)
-        resolvingID = selection.resolvingID
-        guard room.liveStreams.isEmpty else {
-            guard selection.isCurrent(roomID: room.id, token: ticket) else { return }
-            DYLiveModel.log("DDFOLLOWPLAY outcome=ready reused=1 detailRequests=0 elapsed=0.000")
-            open(room)
-            return
-        }
-        guard !room.webRid.isEmpty else {
-            selectionMessage = DYFollowSelectionFailure.unavailable.message
-            return
-        }
-        selection.startResolving(roomID: room.id)
-        resolvingID = selection.resolvingID
-        let started = ProcessInfo.processInfo.systemUptime
-        resolveTask = Task {
-            let result = await bridge.resolveFollowRoom(webRid: room.webRid)
-            guard selection.complete(roomID: room.id, token: ticket) else { return }
-            resolvingID = selection.resolvingID
-            guard !Task.isCancelled else { return }
-            let elapsed = String(format: "%.3f", ProcessInfo.processInfo.systemUptime - started)
-            if result.stale { return }
-            if result.kind == .notLoggedIn {
-                DYLiveModel.log("DDFOLLOWPLAY outcome=notLoggedIn reused=0 detailRequests=1 elapsed=\(elapsed)")
-                rooms = []
-                phase = .notLoggedIn
-                return
-            }
-            if result.kind == .rooms, let resolved = result.items.first, !resolved.liveStreams.isEmpty {
-                DYLiveModel.log("DDFOLLOWPLAY outcome=ready reused=0 detailRequests=1 elapsed=\(elapsed)")
-                open(DYLiveRoom(playback: resolved, fallback: room))
-                return
-            }
-            let failure = DYFollowSelectionFailure.from(kind: result.kind, hasPlayableRoom: false) ?? .unavailable
-            DYLiveModel.log("DDFOLLOWPLAY outcome=\(failure) reused=0 detailRequests=1 elapsed=\(elapsed)")
-            selectionMessage = failure.message
-        }
-    }
-
-    func cancel() {
-        task?.cancel()
-        resolveTask?.cancel()
-        selection.cancel()
-        token = UUID()
-        resolvingID = selection.resolvingID
-    }
-
-    #if DEBUG
-    private static func mocked() -> (phase: Phase, rooms: [DYLiveRoom])? {
-        switch ProcessInfo.processInfo.environment["DOUDUO_FOLLOWMOCK"] {
-        case "rooms": return (.ready, DYLiveRoom.debugFollowed())
-        case "empty": return (.empty, [])
-        case "login": return (.notLoggedIn, [])
-        case "failed": return (.failed, [])
-        case "decode": return (.decodeFailed, [])
-        case "filtered": return (.filtered, [])
-        default: return nil
-        }
-    }
-    #endif
-}
-
-// MARK: - follow-live-sheet-layout
-enum DYFollowLiveSheetLayout {
-    static let minimumTap: CGFloat = 44
-    static let ringWidth: CGFloat = 2
-    static let expandedContentWidth: CGFloat = 520
-    static let navigationChrome: CGFloat = 64
-    static let bottomAllowance: CGFloat = 36
-    static let messageHeight: CGFloat = 44
-
-    static func avatarSide(regularWidth: Bool) -> CGFloat { regularWidth ? 64 : 56 }
-    static func rowSpacing(regularWidth: Bool) -> CGFloat { regularWidth ? 12 : 6 }
-    static func rowVerticalPadding(regularWidth: Bool) -> CGFloat { regularWidth ? 8 : 6 }
-    static let listVerticalPadding: CGFloat = 8
-    static func maximumSheetHeight(regularWidth: Bool) -> CGFloat { regularWidth ? 640 : 520 }
-
-    static func contentMaxWidth(regularWidth: Bool) -> CGFloat {
-        regularWidth ? expandedContentWidth : .infinity
-    }
-
-    static func rowHeight(regularWidth: Bool) -> CGFloat {
-        let avatar = avatarSide(regularWidth: regularWidth) + ringWidth * 2
-        let padded = avatar + rowVerticalPadding(regularWidth: regularWidth) * 2
-        return max(padded, minimumTap)
-    }
-
-    /// 按行数估算 sheet 高度，并限制在一屏可放下的上限内。人少时不拉高，人多时只让列表滚动。
-    static func sheetHeight(rowCount: Int, regularWidth: Bool, showsMessage: Bool) -> CGFloat {
-        let maximum = maximumSheetHeight(regularWidth: regularWidth)
-        let message = showsMessage ? messageHeight : 0
-        guard rowCount > 0 else {
-            return min(navigationChrome + bottomAllowance + 168 + message, maximum)
-        }
-        let spacing = rowSpacing(regularWidth: regularWidth)
-        let rows = CGFloat(rowCount) * rowHeight(regularWidth: regularWidth)
-        let gaps = CGFloat(rowCount - 1) * spacing
-        let raw = navigationChrome + bottomAllowance + message + rows + gaps + listVerticalPadding * 2
-        return min(max(raw, navigationChrome + minimumTap), maximum)
-    }
-}
-// MARK: - follow-live-sheet-layout-end
-
-private struct DYFollowLiveSheet: View {
-    @Environment(\.appTheme) private var theme
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.horizontalSizeClass) private var hSize
-    @ObservedObject var bridge: DouyinBridge
-    let onPick: (DYLiveRoom) -> Void
-    let onLogin: () -> Void
-    @StateObject private var model = DYFollowLiveList()
-    @State private var foldActive = false
-    private var foreground: Color { Color.primary }
-    private var secondary: Color { Color.secondary }
-    private var regularWidth: Bool { hSize == .regular && !foldActive }
-    private var sheetDetent: CGFloat {
-        DYFollowLiveSheetLayout.sheetHeight(
-            rowCount: model.phase == .ready ? model.rooms.count : 0,
-            regularWidth: regularWidth,
-            showsMessage: model.selectionMessage != nil)
-    }
-
-    var body: some View {
-        NavigationStack {
-            Group {
-                switch model.phase {
-                case .idle, .loading:
-                    ProgressView("加载我的关注…").tint(foreground)
-                case .ready:
-                    VStack(alignment: .leading, spacing: 0) {
-                        if let message = model.selectionMessage {
-                            Text(message)
-                                .font(.footnote)
-                                .multilineTextAlignment(.center)
-                                .padding(.horizontal, 24)
-                                .padding(.top, 8)
-                                .accessibilityIdentifier("live.follow.selection")
-                        }
-                        list
-                    }
-                case .empty:
-                    notice("关注的人现在没有在直播", id: "live.follow.empty", action: "刷新") { model.reload(bridge, refresh: true) }
-                case .notLoggedIn:
-                    notice("抖音未登录，登录后才能看到关注的直播", id: "live.follow.login", action: "网页版 / 登录", actionID: "live.follow.login.button", onLogin)
-                case .failed:
-                    notice("我的关注加载失败", id: "live.follow.failed", action: "重试") { model.reload(bridge, refresh: true) }
-                case .decodeFailed:
-                    notice("直播数据无法解析", id: "live.follow.decode", action: "重试") { model.reload(bridge, refresh: true) }
-                case .filtered:
-                    notice("关注的人正在直播，但暂时没有可播放的线路", id: "live.follow.filtered", action: "重试") { model.reload(bridge, refresh: true) }
-                }
-            }
-            .frame(maxWidth: DYFollowLiveSheetLayout.contentMaxWidth(regularWidth: regularWidth), maxHeight: .infinity, alignment: .top)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .foregroundStyle(foreground)
-            .navigationTitle("我的关注")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("刷新") { model.reload(bridge, refresh: true) }
-                        .disabled(model.phase == .loading)
-                        .accessibilityIdentifier("live.follow.refresh")
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }.accessibilityIdentifier("live.follow.close")
-                }
-            }
-        }
-        .background {
-            DYFollowFoldReader { foldActive = $0 }
-        }
-        .background(Color.ddBackground.ignoresSafeArea())
-        .presentationDetents([.height(sheetDetent)])
-        .presentationBackground(Color.ddBackground)
-        .presentationDragIndicator(.visible)
-
-        .task { model.reload(bridge) }
-        .onChange(of: bridge.followSession) { _, _ in
-            model.rooms = []
-            model.reload(bridge)
-        }
-        .onDisappear { model.cancel() }
-    }
-
-    @Environment(\.dismiss) private var dismiss
-
-    private var list: some View {
-        let side = DYFollowLiveSheetLayout.avatarSide(regularWidth: regularWidth)
-        return ScrollView {
-            LazyVStack(spacing: DYFollowLiveSheetLayout.rowSpacing(regularWidth: regularWidth)) {
-                ForEach(model.rooms) { room in
-                    Button { model.pick(room, bridge: bridge, open: onPick) } label: {
-                        HStack(spacing: 12) {
-                            liveAvatar(room, side: side)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(room.owner.isEmpty ? "未命名主播" : room.owner)
-                                    .font(.headline)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                HStack(spacing: 8) {
-                                    Text("直播中")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(Color.primary)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 2)
-                                        .background(Capsule().fill(theme.status.danger.color(for: scheme)))
-                                    if !room.viewers.isEmpty {
-                                        Text("\(room.viewers) 在看")
-                                            .font(.subheadline)
-                                            .foregroundStyle(secondary)
-                                            .lineLimit(1)
-                                    }
-                                }
-                            }
-                            Spacer(minLength: 8)
-                            if model.resolvingID == room.id {
-                                ProgressView().controlSize(.small).tint(foreground)
-                            } else {
-                                Image(systemName: "chevron.right")
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(secondary.opacity(0.75))
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, DYFollowLiveSheetLayout.rowVerticalPadding(regularWidth: regularWidth))
-                        .frame(maxWidth: .infinity, minHeight: DYFollowLiveSheetLayout.minimumTap, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("live.follow.room.\(room.id)")
-                    .accessibilityLabel(rowLabel(room))
-                }
-            }
-            .padding(.vertical, DYFollowLiveSheetLayout.listVerticalPadding)
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .accessibilityIdentifier("live.follow.list")
-    }
-
-    private func rowLabel(_ room: DYLiveRoom) -> String {
-        let name = room.owner.isEmpty ? "未命名主播" : room.owner
-        if room.viewers.isEmpty { return "\(name)，直播中" }
-        return "\(name)，直播中，\(room.viewers) 在看"
-    }
-
-    private func liveAvatar(_ room: DYLiveRoom, side: CGFloat) -> some View {
-        CachedAsyncImage(url: room.avatar.flatMap(URL.init(string:))) { $0.resizable().scaledToFill() }
-            placeholder: { theme.media.chromeFill.color(for: scheme) }
-            .frame(width: side, height: side)
-            .clipShape(Circle())
-            .padding(DYFollowLiveSheetLayout.ringWidth)
-            .overlay(Circle().stroke(theme.status.danger.color(for: scheme), lineWidth: DYFollowLiveSheetLayout.ringWidth))
-    }
-
-    private func notice(_ text: String, id: String, action: String, actionID: String? = nil, _ run: @escaping () -> Void) -> some View {
-        VStack(spacing: 16) {
-            Text(text).font(.footnote).multilineTextAlignment(.center).accessibilityIdentifier(id)
-            Button(action, action: run)
-                .buttonStyle(.bordered)
-                .accessibilityIdentifier(actionID ?? "\(id).action")
-        }
-        .padding(24)
-    }
-}
-
-private struct DYFollowFoldReader: View {
-    var onChange: (Bool) -> Void
-
-    var body: some View {
-        GeometryReader { geo in
-            let active = DYDuoMetrics.foldIsActive(geo)
-            Color.clear
-                .onAppear { onChange(active) }
-                .onChange(of: active) { _, value in onChange(value) }
-        }
-        .allowsHitTesting(false)
-    }
-}
-
 #if DEBUG
 extension DYLiveRoom {
     static func debugRoom(_ id: String, owner: String, title: String, viewers: String) -> DYLiveRoom {
@@ -4079,11 +3612,6 @@ extension DYLiveRoom {
         }
         return [debugRoom("rec-a", owner: "推荐甲", title: "推荐直播甲", viewers: "10"),
          debugRoom("rec-b", owner: "推荐乙", title: "推荐直播乙", viewers: "20")]
-    }
-
-    static func debugFollowed() -> [DYLiveRoom] {
-        [debugRoom("fol-a", owner: "关注甲", title: "关注直播甲", viewers: "30"),
-         debugRoom("fol-b", owner: "关注乙", title: "关注直播乙", viewers: "")]
     }
 }
 #endif

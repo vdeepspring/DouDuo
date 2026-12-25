@@ -716,48 +716,4 @@ extension DYLiveAmbientBitmap {
         for index in stride(from: 3, to: rgba.count, by: 4) { rgba[index] = 255 }
         return DYLiveAmbientBitmap(width: width, height: height, rgba: rgba)
     }
-
-    func uiImage() -> UIImage? {
-        guard width > 0, height > 0, rgba.count == width * height * 4 else { return nil }
-        let data = Data(rgba)
-        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
-        let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
-        guard let cg = CGImage(
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bitsPerPixel: 32,
-            bytesPerRow: width * 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: info,
-            provider: provider,
-            decode: nil,
-            shouldInterpolate: true,
-            intent: .defaultIntent
-        ) else { return nil }
-        return UIImage(cgImage: cg, scale: 1, orientation: .up)
-    }
 }
-
-#if DEBUG
-private enum DYLiveAmbientPreviewArt {
-}
-
-private struct DYLiveAmbientPreview: View {
-    var axis: DYLiveAmbientAxis
-    var artwork: UIImage?
-
-    var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            DouyinLiveAmbientBackground(axis: axis, artwork: artwork)
-            VStack(alignment: .leading, spacing: 8) {
-                Text("主播名称").font(.headline)
-                Text("评论在封面上保持可读").font(.subheadline)
-            }
-            .foregroundStyle(.white)
-            .padding(16)
-        }
-    }
-}
-
-#endif

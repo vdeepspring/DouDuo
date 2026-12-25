@@ -27,8 +27,6 @@ final class DYLiveOrientation: ObservableObject {
     /// 交还系统（离开直播间时调用）
     func followSystem() { apply(nil) }
 
-    func toggle() { landscape ? exit() : enter() }
-
     /// 按「界面实际朝向」切换，而不是只看方向锁：
     /// 用户自己把手机横过来时锁是空的，但界面已经是横的，这时点按钮应该是回竖屏。
     func switchFrom(_ currentlyLandscape: Bool) {

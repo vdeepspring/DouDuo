@@ -3149,10 +3149,6 @@ final class DouDuoUITests: XCTestCase {
         XCTAssertFalse(app.buttons["live.category.featured"].exists)
         discover.tap()
         XCTAssertTrue(app.buttons["live.category.featured"].waitForExistence(timeout: 5))
-        // v1.3.13 only exposes the followed-live strip when an author is live.
-        // This network-dependent optional strip is covered separately by its state tests.
-        let followed = app.descendants(matching: .any).matching(identifier: "live.follow").firstMatch
-        if followed.exists { XCTAssertTrue(followed.isHittable) }
         XCTAssertFalse(app.buttons["live.category.followed"].exists)
         XCTAssertFalse(app.buttons["live.category.nearby"].exists)
         app.buttons["live.category.chat"].tap()
@@ -5492,84 +5488,19 @@ final class DouDuoUITests: XCTestCase {
         throw XCTSkip("仅只读验收，不执行账号点赞或收藏写操作")
     }
 
-    func testFollowedLivePickerRestoresRecommendation() throws {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchEnvironment["DOUDUO_CHROME_MODE"] = "duoClassic"
-        app.launchArguments += ["-douyin_muted_v1", "YES"]
-        addTeardownBlock { app.terminate() }
-        app.launchEnvironment["DOUDUO_STARTLIVE"] = "1"
-        app.launchEnvironment["DOUDUO_LIVEMOCK"] = "1"
-        app.launchEnvironment["DOUDUO_FOLLOWMOCK"] = "rooms"
-        app.launch()
-        let current = app.staticTexts["live.currentID"]
-        XCTAssertTrue(current.waitForExistence(timeout: 15))
-        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: NSPredicate(format: "label == 'rec-a'"), evaluatedWith: current)], timeout: 10), .completed)
-        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "live.follow").firstMatch.label.contains("我的关注"))
-        app.descendants(matching: .any).matching(identifier: "live.follow").firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["我的关注"].waitForExistence(timeout: 5))
-        let row = app.buttons["live.follow.room.fol-b"]
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.scrollViews["live.follow.list"].exists)
-        XCTAssertTrue(row.label.contains("关注乙"))
-        XCTAssertTrue(row.label.contains("直播中"))
-        XCTAssertFalse(row.label.contains("关注直播乙"), "列表不显示房间标题")
-        XCTAssertFalse(row.label.contains("在看"))
-        let other = app.buttons["live.follow.room.fol-a"]
-        XCTAssertTrue(other.label.contains("关注甲"))
-        XCTAssertTrue(other.label.contains("直播中"))
-        XCTAssertTrue(other.label.contains("30"))
-        XCTAssertTrue(other.label.contains("在看"))
-        row.tap()
-        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: NSPredicate(format: "label == 'fol-b'"), evaluatedWith: current)], timeout: 5), .completed)
-        XCTAssertTrue(app.buttons["live.room.close"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "live.follow").firstMatch.exists, "进入关注直播间后不显示选择按钮")
-        app.buttons["live.room.close"].tap()
-        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: NSPredicate(format: "label == 'rec-a'"), evaluatedWith: current)], timeout: 5), .completed, "退出应回到原来的推荐直播")
-        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "live.follow").firstMatch.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["live.discover"].exists)
-        app.windows.firstMatch.swipeUp(velocity: .slow)
-        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: NSPredicate(format: "label == 'rec-b'"), evaluatedWith: current)], timeout: 5), .completed, "回到推荐后只能滑到原来的下一间")
-    }
-
-    func testFollowedLiveStatesStayDistinct() throws {
-        let empty = XCUIApplication()
-        empty.launchEnvironment["DOUDUO_STARTLIVE"] = "1"
-        empty.launchEnvironment["DOUDUO_LIVEMOCK"] = "1"
-        empty.launchEnvironment["DOUDUO_FOLLOWMOCK"] = "empty"
-        empty.launch()
-        XCTAssertTrue(empty.buttons["live.follow"].waitForExistence(timeout: 10))
-        empty.buttons["live.follow"].tap()
-        XCTAssertTrue(empty.staticTexts["live.follow.empty"].waitForExistence(timeout: 5))
-        XCTAssertFalse(empty.staticTexts["live.follow.login"].exists)
-        empty.terminate()
-
-        let login = XCUIApplication()
-        login.launchEnvironment["DOUDUO_STARTLIVE"] = "1"
-        login.launchEnvironment["DOUDUO_LIVEMOCK"] = "1"
-        login.launchEnvironment["DOUDUO_FOLLOWMOCK"] = "login"
-        login.launch()
-        XCTAssertTrue(login.buttons["live.follow"].waitForExistence(timeout: 10))
-        login.buttons["live.follow"].tap()
-        XCTAssertTrue(login.staticTexts["live.follow.login"].waitForExistence(timeout: 5))
-        XCTAssertTrue(login.buttons["live.follow.login.button"].exists)
-        XCTAssertFalse(login.staticTexts["live.follow.empty"].exists)
-    }
-
-    /// 关注开播只走直播页「我的关注」：直播页不挂头像条，关注页不挂直播头像。
-    func testFollowLiveOnlyViaMyFollowButton() throws {
+    /// 关注开播只走直播页展开的头像条：默认收起，关注页不挂直播头像。
+    func testFollowLiveStripStartsCollapsed() throws {
         continueAfterFailure = false
         let live = XCUIApplication()
         live.launchArguments += ["-douyin_muted_v1", "YES"]
         addTeardownBlock { live.terminate() }
         live.launchEnvironment["DOUDUO_STARTLIVE"] = "1"
         live.launchEnvironment["DOUDUO_LIVEMOCK"] = "1"
-        live.launchEnvironment["DOUDUO_FOLLOWMOCK"] = "rooms"
         live.launch()
-        XCTAssertTrue(live.buttons["live.follow"].waitForExistence(timeout: 10), "「我的关注」入口保留")
+        XCTAssertTrue(live.staticTexts["live.currentID"].waitForExistence(timeout: 15))
         sleep(2)
         attach(live, "live-no-strip")
-        XCTAssertFalse(live.scrollViews["live.follow.strip"].exists, "直播页不再挂关注头像条")
+        XCTAssertFalse(live.scrollViews["live.follow.strip"].exists, "关注头像条默认收起")
         XCTAssertFalse(live.buttons["live.follow.pill"].exists)
         live.terminate()
 
@@ -5577,7 +5508,6 @@ final class DouDuoUITests: XCTestCase {
         follow.launchArguments += ["-douyin_muted_v1", "YES"]
         addTeardownBlock { follow.terminate() }
         follow.launchEnvironment["DOUDUO_STARTFOLLOW"] = "1"
-        follow.launchEnvironment["DOUDUO_FOLLOWMOCK"] = "rooms"
         follow.launch()
         XCTAssertTrue(follow.otherElements["douyin.follow.feed"].waitForExistence(timeout: 15))
         attach(follow, "follow-no-live-row")

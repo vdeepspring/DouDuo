@@ -74,8 +74,8 @@ class LiveClosePlacementTests(unittest.TestCase):
         self.assertIn('accessibilityIdentifier("live.room.gift")', page)
         self.assertIn('accessibilityIdentifier("live.room.share")', page)
         self.assertIn("HStack(alignment: .bottom, spacing: 12)", page)
-        # 铺满：进房后收进「更多」，只在画面和屏幕同方向时出现；fillButton 只剩预览一处（定义 + 使用）
-        self.assertEqual(page.count("fillButton"), 2)
+        # 铺满：进房后收进「更多」，只在画面和屏幕同方向时出现；画面上不再单独放铺满钮
+        self.assertNotIn("fillButton", page)
         self.assertIn("moreButton(geo, canFill: canFill(geo.size))", page)
         # 整页进房：× 在侧边列、礼物 / 转发 / 横屏 / 更多一根胶囊；外屏横放矮，× 紧挨胶囊，不顶出屏幕
         rail = page.split("private func sideRail", 1)[1].split("private func canFill", 1)[0]

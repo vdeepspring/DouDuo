@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """私信名字旁的关系标签：判定与抖音网页版关注按钮同一套（follow_status 我→对方 / follower_status 对方→我）。"""
+from source_files import read_source
 import pathlib, re, subprocess, tempfile, unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CELL = (ROOT / "DouDuo" / "DYConversationCell.swift").read_text()
-MSG = (ROOT / "DouDuo" / "DouyinMessages.swift").read_text()
+MSG = read_source(ROOT / "DouDuo" / "DouyinMessages.swift")
 
 
 class RelationLabel(unittest.TestCase):

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """直播飘屏弹幕（带昵称、视频弹幕同区域）+ 博主名上方「弹」发弹幕入口。不联网、不编译。"""
+from source_files import read_source
 from pathlib import Path
 import sys
 R = Path(__file__).resolve().parents[1] / "DouDuo"
 dv = (R / "DYLiveDanmakuView.swift").read_text()
-room = (R / "DouyinLiveRoom.swift").read_text()
-feed = (R / "DouyinFeedView.swift").read_text()
+room = read_source(R / "DouyinLiveRoom.swift")
+feed = read_source(R / "DouyinFeedView.swift")
 fails = 0
 def check(ok, msg):
     global fails

@@ -1,8 +1,9 @@
 // Production stranger scan scripts on a virtualised 89-row local list; no network.
+const { readSource } = require('./source_files.js');
 const fs = require('fs');
 const assert = require('assert/strict');
 const vm = require('vm');
-const source = fs.readFileSync('DouDuo/DouyinMessages.swift', 'utf8');
+const source = readSource('DouDuo/DouyinMessages.swift');
 function script(name) {
   return source.match(new RegExp('(?:private )?static let '+name+' = #"""\\n([\\s\\S]*?)\\n    """#'))[1];
 }

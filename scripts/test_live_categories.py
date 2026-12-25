@@ -1,11 +1,12 @@
 """Compile the actual Swift category registry; do not invent network fixtures."""
+from source_files import read_source
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "DouDuo/DouyinLiveRoom.swift").read_text()
+SOURCE = read_source(ROOT / "DouDuo/DouyinLiveRoom.swift")
 
 
 class LiveCategoryTests(unittest.TestCase):

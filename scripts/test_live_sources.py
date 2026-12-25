@@ -1,11 +1,12 @@
 """直播线路选择回归：用明确的单元测试夹具，不请求网络、不包含真实签名 URL。"""
+from source_files import read_source
 import json
 from pathlib import Path
 import subprocess
 import unittest
 
 SOURCE = Path(__file__).resolve().parents[1] / "DouDuo/DouyinFeedView.swift"
-HELPER = SOURCE.read_text().split('static let requestJS = #"""', 1)[1].split('    const req =', 1)[0]
+HELPER = read_source(SOURCE).split('static let requestJS = #"""', 1)[1].split('    const req =', 1)[0]
 
 
 def compatible(sdk, flv):

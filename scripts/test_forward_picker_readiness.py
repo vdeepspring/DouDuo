@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Exercise the production open loop with independent website and cache readiness."""
+from source_files import read_source
 from pathlib import Path
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-source = (ROOT / 'DouDuo/DouyinMessages.swift').read_text()
+source = read_source(ROOT / 'DouDuo/DouyinMessages.swift')
 start = source.index('    private func openPanel() {')
 end = source.index('    func webView(', start)
 opening = source[start:end]

@@ -3,6 +3,7 @@
 
 Run: python3 scripts/test_live_adaptive_layout.py -v
 """
+from source_files import read_source
 import subprocess
 import tempfile
 import unittest
@@ -403,8 +404,8 @@ class LiveAdaptiveLayoutTests(unittest.TestCase):
         self.assertIn("DYLiveAdaptiveLayout passed", completed.stdout)
 
     def test_live_feed_keeps_one_surface(self):
-        room = (ROOT / "DouDuo/DouyinLiveRoom.swift").read_text()
-        feed = room.split("struct DYLiveFeed: View", 1)[1].split("private struct DYLiveRoomPage", 1)[0]
+        room = read_source(ROOT / "DouDuo/DouyinLiveRoom.swift")
+        feed = room.split("struct DYLiveFeed: View", 1)[1].split("struct DYLiveRoomPage", 1)[0]
         # 只有一个画面挂载点；挂的是当前这一路自己的视图（换到预加载的下一间时整块搬进来）
         self.assertEqual(feed.count("DYLiveVideoHost("), 1)
         self.assertEqual(feed.count("VLCPlayerSurface("), 0)
@@ -432,7 +433,7 @@ class LiveAdaptiveLayoutTests(unittest.TestCase):
         self.assertNotIn("mediaPlayer.drawable", surface)
         self.assertNotIn(".play(", surface)
         self.assertNotIn(".replace(", surface)
-        page = room.split("private struct DYLiveRoomPage", 1)[1].split("// MARK: - live-close-placement", 1)[0]
+        page = room.split("struct DYLiveRoomPage", 1)[1].split("// MARK: - live-close-placement", 1)[0]
         self.assertEqual(page.count("DouyinLiveAmbientBackground("), 1)
         self.assertIn("if isCurrent, let axis = ambientAxis", page)
         self.assertNotIn("VLCPlayerSurface(", page)
@@ -454,7 +455,7 @@ class LiveAdaptiveLayoutTests(unittest.TestCase):
         self.assertNotIn("mediaPlayer.play()", time_changed)
         self.assertIn("publishAcceptedVideoSize(epoch: epoch)", playing)
         self.assertIn("publishAcceptedVideoSize(epoch: epoch)", added)
-        room = (ROOT / "DouDuo/DouyinLiveRoom.swift").read_text()
+        room = read_source(ROOT / "DouDuo/DouyinLiveRoom.swift")
         layout = room.split("private func resolvedLayout", 1)[1].split("private func layoutTogglePlacement", 1)[0]
         self.assertIn("presentationSize(ready: model.ready, videoSize: model.playbackVideoSize)", layout)
         self.assertNotIn("model.vlc.videoSize", layout)
@@ -466,14 +467,14 @@ class LiveAdaptiveLayoutTests(unittest.TestCase):
         self.assertIn("onVideoSize?(next)", bridge)
 
     def test_toggle_placement_and_override(self):
-        room = (ROOT / "DouDuo/DouyinLiveRoom.swift").read_text()
+        room = read_source(ROOT / "DouDuo/DouyinLiveRoom.swift")
         start = "// MARK: - live-layout-toggle\n"
         end = "// MARK: - live-layout-toggle-end\n"
         if start not in room or end not in room:
             self.fail("live layout toggle calculation is missing")
         toggle = room[room.index(start):room.index(end)]
         keyboard_start = room.index("// MARK: - live-keyboard-layout\n")
-        keyboard = room[keyboard_start:room.index("private struct DYLivePagingKeyboardLock")]
+        keyboard = room[keyboard_start:room.index("struct DYLivePagingKeyboardLock")]
         swift = SOURCE.read_text() + "\n" + keyboard + "\n" + toggle + "\n" + TOGGLE_HARNESS
         with tempfile.TemporaryDirectory(prefix="doudou-live-toggle-") as tmp:
             path = Path(tmp) / "main.swift"
@@ -488,7 +489,7 @@ class LiveAdaptiveLayoutTests(unittest.TestCase):
             self.fail(completed.stdout + completed.stderr)
         self.assertIn("DYLiveLayoutToggle passed", completed.stdout)
 
-        feed = room.split("struct DYLiveFeed: View", 1)[1].split("private struct DYLiveRoomPage", 1)[0]
+        feed = room.split("struct DYLiveFeed: View", 1)[1].split("struct DYLiveRoomPage", 1)[0]
         pages = feed.split("private func pages(", 1)[1].split("private func syncViewport", 1)[0]
         active = feed.split(".onChange(of: active)", 1)[1].split(".task", 1)[0]
         self.assertEqual(feed.count("layoutToggle(placement"), 1, "one toggle overlay")
@@ -501,7 +502,7 @@ class LiveAdaptiveLayoutTests(unittest.TestCase):
         self.assertIn("entered: model.entered", placement)
         self.assertNotIn("model.ready", placement)
         self.assertNotIn("ready", toggle)
-        self.assertIn("DYLiveLayoutToggle.returnTopInset", room.split("private struct DYLiveRoomPage", 1)[1])
+        self.assertIn("DYLiveLayoutToggle.returnTopInset", room.split("struct DYLiveRoomPage", 1)[1])
         self.assertIn('accessibilityIdentifier("live.room.more")', room)
         self.assertIn("live.room.close", room)
         self.assertIn('accessibilityIdentifier("live.chat.input")', room)

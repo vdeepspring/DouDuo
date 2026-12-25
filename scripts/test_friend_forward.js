@@ -1,6 +1,7 @@
 // Synthetic DOM regression for the actual official-panel opener; no API requests or messages.
+const { readSource } = require('./source_files.js');
 const fs = require('fs'), vm = require('vm'), assert = require('assert');
-const source = fs.readFileSync('DouDuo/DouyinMessages.swift', 'utf8');
+const source = readSource('DouDuo/DouyinMessages.swift');
 const js = source.match(/static let openPanelJS = #"""\n([\s\S]*?)\n\s*"""#/)[1];
 function fixture({host='www.douyin.com',path='/video/7705789488781932361',entry=true,text=null,hover=true}={}) {
   const counts={hover:0,click:0,send:0,fetch:0,style:0}, styles=new Map();

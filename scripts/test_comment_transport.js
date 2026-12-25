@@ -1,6 +1,7 @@
 // Executes production embedded JS with local XHR seams; no real network.
+const { readSource } = require('./source_files.js');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
-const read=f=>fs.readFileSync(path.join(__dirname,'../DouDuo',f),'utf8');
+const read=f=>readSource(path.join(__dirname,'../DouDuo',f));
 const extras=read('DouyinExtras.swift'), feed=read('DouyinFeedView.swift');
 const block=(s,n)=>s.match(new RegExp('(?:private )?static let '+n+' = (?:cmap \\+ )?#"""\\n([\\s\\S]*?)\\n\\s*"""#'))[1];
 const cmap=block(extras,'cmap'),publish=block(extras,'publishJS'),request=block(feed,'requestJS');

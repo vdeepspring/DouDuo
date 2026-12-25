@@ -1,6 +1,7 @@
 // 推荐流直播卡片：cell_room.rawdata（字符串 JSON）→ 直播页条目；视频照常；广告丢弃。
+const { readSource } = require('./source_files.js');
 const fs = require('fs'), path = require('path'), assert = require('assert');
-const s = fs.readFileSync(path.join(__dirname, '..', 'DouDuo', 'DouyinFeedView.swift'), 'utf8');
+const s = readSource(path.join(__dirname, '..', 'DouDuo', 'DouyinFeedView.swift'));
 const cut = (from, to) => { const i = s.indexOf(from); assert(i > 0, from); const j = s.indexOf(to, i); return s.slice(i, j); };
 const unesc = t => t.replace(/\\\\/g, '\\');
 const parse = t => { try { return JSON.parse(t); } catch (e) { return null; } };

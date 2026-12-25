@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """发热监控浮窗：设置里能开关、采样项齐全、不挡手势、不顶高刷新率、日志节流。不联网、不编译。"""
+from source_files import read_source
 from pathlib import Path
 import sys
 
@@ -31,7 +32,7 @@ check("var liveConnections: Int" in stream, "视频连接数")
 check("CAFrameRateRange(minimum: 10, maximum: 10, preferred: 10)" in hud, "浮窗自己不顶高刷新率")
 check("override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { nil }" in hud, "点击穿透")
 check("logCountdown = 5" in hud and "DDHEAT cpu=" in hud, "日志每 5 秒一行")
-feed = (R / "DouyinFeedView.swift").read_text()
+feed = read_source(R / "DouyinFeedView.swift")
 check("DYStreamStore.shared.register(cur, remote: u)" in feed, "当前条也走边下边播，下载跟播放进度")
 cap = (R / "DDFrameRateCap.swift").read_text()
 paging = (R / "DYPagingSpeed.swift").read_text()

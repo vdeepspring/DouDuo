@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """播放期间屏幕常亮：短视频出画 / 直播在前台时关闭自动锁定，暂停、切后台、离开页面时撤销。"""
+from source_files import read_source
 import pathlib, re, sys
 R = pathlib.Path(__file__).resolve().parent.parent / "DouDuo"
-extras = (R / "DouyinExtras.swift").read_text()
+extras = read_source(R / "DouyinExtras.swift")
 player = (R / "ShortVideoPlayer.swift").read_text()
-live = (R / "DouyinLiveRoom.swift").read_text()
+live = read_source(R / "DouyinLiveRoom.swift")
 fails = []
 def check(ok, msg):
     print(("PASS " if ok else "FAIL ") + msg)

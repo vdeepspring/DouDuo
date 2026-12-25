@@ -2,9 +2,10 @@
 // 互动消息「@我的 / 推荐」解析回归：从生产 Swift 抽 noticeListJS / noticeCountJS，用合成数据验证字段。
 // 结构照网页版官方 JS（at{user_info, sub_type, content, aweme, schema_url, comment_status}；interactive_group[{type,group}]）。
 // 只跑本地 JS，不发网络请求。
+const { readSource } = require('./source_files.js');
 const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict'), path = require('node:path');
 const bridge = fs.readFileSync(path.join(__dirname, '../DouDuo/DouyinBridge+More.swift'), 'utf8');
-const msgs = fs.readFileSync(path.join(__dirname, '../DouDuo/DouyinMessages.swift'), 'utf8');
+const msgs = readSource(path.join(__dirname, '../DouDuo/DouyinMessages.swift'));
 const pick = name => { const m = bridge.match(new RegExp('static let ' + name + ' = #"""\\n([\\s\\S]*?)\\n\\s*"""')); assert.ok(m, name); return m[1]; };
 const first = o => (o && o.url_list && o.url_list[0]) || null;
 const parse = t => { try { return JSON.parse(t) } catch (e) { return null } };

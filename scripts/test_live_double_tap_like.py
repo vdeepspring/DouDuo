@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """直播间双击点赞：接口、节流、手势层位置必须满足的约束（静态检查，真机行为另测）。"""
+from source_files import read_source
 import pathlib, re, sys
 root = pathlib.Path(__file__).resolve().parent.parent / 'DouDuo'
 api = (root / 'DYNativeAPI.swift').read_text(encoding='utf-8')
 chat = (root / 'DouyinLiveChat.swift').read_text(encoding='utf-8')
-room = (root / 'DouyinLiveRoom.swift').read_text(encoding='utf-8')
+room = read_source(root / 'DouyinLiveRoom.swift')
 errs = []
 if '"/webcast/room/like/"' not in api: errs.append('没走官网点赞接口 /webcast/room/like/')
 if '("room_id", roomID)' not in api or '("count"' not in api: errs.append('点赞参数 room_id/count 缺失')

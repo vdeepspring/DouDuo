@@ -5,6 +5,7 @@ Run: python3 scripts/test_danmaku_layout.py -v
 No API, simulator, app installation, or third-party Python packages are used.
 Swift sources/binaries/caches live in a temporary directory under the repo root.
 """
+from source_files import read_source
 import collections
 import json
 import math
@@ -107,7 +108,7 @@ default: fatalError("Unknown synthetic test case")
 class DanmakuPolicyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.source = SOURCE.read_text(encoding="utf-8")
+        cls.source = read_source(SOURCE)
         cls.binary = None
         cls.temp = None
 

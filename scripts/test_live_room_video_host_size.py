@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """直播间画面层按画面本身大小摆放：合屏左贴边时右侧不能留下 VLC 留边的黑条。"""
+from source_files import read_source
 from pathlib import Path
 import os, re, subprocess
 
 root = Path(__file__).resolve().parents[1]
-room = (root / "DouDuo/DouyinLiveRoom.swift").read_text()
-feed = room.split("struct DYLiveFeed: View", 1)[1].split("private struct DYLiveRoomPage", 1)[0]
+room = read_source(root / "DouDuo/DouyinLiveRoom.swift")
+feed = room.split("struct DYLiveFeed: View", 1)[1].split("struct DYLiveRoomPage", 1)[0]
 host = feed.split("DYLiveVideoHost(", 1)
 before, after = host[0], host[1].split("if model.rooms.isEmpty", 1)[0]
 assert "DYVideoFit.contentSize(container: videoFrame.size" in before, "画面层尺寸要按画面比例算"

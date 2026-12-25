@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """普通竖屏手机打开评论（底部面板）：横屏视频要移到面板上方，不被盖住。"""
+from source_files import read_source
 from pathlib import Path
 import re
 root = Path(__file__).resolve().parents[1]
@@ -30,5 +31,5 @@ assert 'DYCommentMotion.animation, value: commentFrame != nil' in gallery
 # 评论面板不透明；首页先藏标签栏再关竖排，免得底部闪一条
 assert 'if opaque { self.background(Color.ddBackground, in: shape) }' in duo
 assert 'opaque: true, onClose: onClose' in duo and 'opaque: kind == .comments' in duo
-assert 'hasTabBar: true' in (root / 'DouDuo/DouyinFeedView.swift').read_text()
+assert 'hasTabBar: true' in read_source(root / 'DouDuo/DouyinFeedView.swift')
 print('PASS comment sheet video placement')

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """「更多」里的屏幕方向锁：接线检查。"""
+from source_files import read_source
 import pathlib, re, unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 APP = (ROOT / "DouDuo" / "DouDuoApp.swift").read_text()
 LAND = (ROOT / "DouDuo" / "DYLiveLandscape.swift").read_text()
-FEED = (ROOT / "DouDuo" / "DouyinFeedView.swift").read_text()
+FEED = read_source(ROOT / "DouDuo" / "DouyinFeedView.swift")
 
 
 class OrientationLock(unittest.TestCase):

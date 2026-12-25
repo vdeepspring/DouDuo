@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Cache download order: next video first, long videos never block the next one (1.5.2)."""
+from source_files import read_source
 import subprocess, tempfile, unittest
 from pathlib import Path
 
@@ -93,7 +94,7 @@ print("PASS net policy: wifi/cellular saver x network")
         cache = CACHE
         self.assertIn("let whole = DYNetPolicy.current.whole", cache)
         self.assertIn("let follow = Array(rest.prefix(whole))", cache)
-        self.assertIn("DYNetPolicy.current.preload", (ROOT / "DouDuo/DouyinFeedView.swift").read_text())
+        self.assertIn("DYNetPolicy.current.preload", read_source(ROOT / "DouDuo/DouyinFeedView.swift"))
 
     def test_telemetry_is_release(self):
         tel = (ROOT / "DouDuo/DYPlaybackTelemetry.swift").read_text()

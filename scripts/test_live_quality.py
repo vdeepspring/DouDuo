@@ -6,11 +6,12 @@ FLV 优先顺序、全局清晰度偏好和菜单绑定。不连网，也不创�
 
 Run: python3 scripts/test_live_quality.py -v
 """
+from source_files import read_source
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "DouDuo/DouyinLiveRoom.swift").read_text()
+SOURCE = read_source(ROOT / "DouDuo/DouyinLiveRoom.swift")
 
 
 class UpstreamLiveQualityTests(unittest.TestCase):
@@ -33,14 +34,14 @@ class UpstreamLiveQualityTests(unittest.TestCase):
 
     def test_short_video_background_setting_is_separate(self):
         # 短视频「听书模式（后台播放）」在播放页「更多」表层（设置页不重复），跟直播的后台声音是两个独立开关
-        feed = (ROOT / "DouDuo/DouyinFeedView.swift").read_text()
+        feed = read_source(ROOT / "DouDuo/DouyinFeedView.swift")
         # 长按视频的菜单里直接切 bgPlay
         self.assertIn('DYMoreAction(id: "douyin.quick.bgplay", title: "后台播放", icon: "headphones",', feed)
         self.assertIn("isOn: bgPlay, group: 1) { bgPlay.toggle() }", feed)
         self.assertIn('@AppStorage("douyin_bg_play_v1") private var bgPlay', feed)
         settings = (ROOT / "DouDuo/DYSettingsScreen.swift").read_text()
         self.assertNotIn('"douyin_bg_play_v1"', settings)
-        live = SOURCE.split("private struct DYLiveRoomPage", 1)[1].split("private struct DYLiveCategories", 1)[0]
+        live = SOURCE.split("struct DYLiveRoomPage", 1)[1].split("struct DYLiveCategories", 1)[0]
         self.assertIn('Toggle("后台播放"', live)
         self.assertNotIn("听书", live)
         self.assertIn("douyin_live_background_sound_v1", SOURCE)

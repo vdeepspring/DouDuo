@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """「信息」入口红点：通知未读 + 私信会话未读，停在视频页也定时刷新。只读源码检查。"""
+from source_files import read_source
 from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = (ROOT / "DouDuo/DYRecommendFeedHost.swift").read_text()
-FEED = (ROOT / "DouDuo/DouyinFeedView.swift").read_text()
-MSG = (ROOT / "DouDuo/DouyinMessages.swift").read_text()
+FEED = read_source(ROOT / "DouDuo/DouyinFeedView.swift")
+MSG = read_source(ROOT / "DouDuo/DouyinMessages.swift")
 
 
 class NoticeEntryBadge(unittest.TestCase):

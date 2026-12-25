@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """唯一一套界面：画面摆放的几何（编译真代码跑）、接入点，旧界面模式没有残留。"""
+from source_files import read_source
 import pathlib, re, subprocess, sys, tempfile
 R = pathlib.Path(__file__).resolve().parent.parent / "DouDuo"
 col = (R / "DYSideColumn.swift").read_text()
-feed = (R / "DouyinFeedView.swift").read_text()
+feed = read_source(R / "DouyinFeedView.swift")
 chrome = (R / "DYConceptChrome.swift").read_text()
 fails = []
 def check(ok, msg):

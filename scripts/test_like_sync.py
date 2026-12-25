@@ -2,15 +2,16 @@
 """Verify production Swift digg evaluation, DouyinBridge.digg state machine,
 and DYLikeSyncState reconciliation + UI wiring across feed modes.
 """
+from source_files import read_source
 import pathlib
 import subprocess
 import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[1]
-feed = (root / "DouDuo/DouyinFeedView.swift").read_text()
-extras = (root / "DouDuo/DouyinExtras.swift").read_text()
+feed = read_source(root / "DouDuo/DouyinFeedView.swift")
+extras = read_source(root / "DouDuo/DouyinExtras.swift")
 native_js = (root / "DouDuo/DYNativeJS.swift").read_text()
-messages = (root / "DouDuo/DouyinMessages.swift").read_text()
+messages = read_source(root / "DouDuo/DouyinMessages.swift")
 library = (root / "DouDuo/DouyinBridge+Library.swift").read_text()
 feed_host = (root / "DouDuo/DYRecommendFeedHost.swift").read_text()
 

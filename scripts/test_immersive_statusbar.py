@@ -1,8 +1,9 @@
 """沉浸模式隐藏状态栏（时间 / 信号）：根视图按 DDStatusBarPolicy.hidden 藏，首页要上报沉浸状态。"""
+from source_files import read_source
 import pathlib, re
 root = pathlib.Path(__file__).resolve().parent.parent / "DouDuo"
 app = (root / "DouDuoApp.swift").read_text()
-feed = (root / "DouyinFeedView.swift").read_text()
+feed = read_source(root / "DouyinFeedView.swift")
 assert ".statusBarHidden(statusBar.hidden)" in app, "根视图要按合并后的 hidden 藏状态栏"
 m = re.search(r"final class DDStatusBarPolicy: ObservableObject \{(.*?)\n\}", app, re.S)
 assert m, "缺 DDStatusBarPolicy"

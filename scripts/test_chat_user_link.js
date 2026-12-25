@@ -1,4 +1,5 @@
 // 私信网页点头像/昵称 → 原生作者主页：执行生产脚本 ddUserLinkHookJS，断言三条跳转路径都被拦下改发 ddMsg。
+const { readSource } = require('./source_files.js');
 const fs = require('fs'), vm = require('vm'), assert = require('assert');
 const source = fs.readFileSync('DouDuo/DouyinWebView.swift', 'utf8');
 const js = source.match(/private let ddUserLinkHookJS = #"""\n([\s\S]*?)\n"""#/)[1];
@@ -66,7 +67,7 @@ test('Swift 导航层兜底 + 只装在私信网页', () => {
   assert.match(source, /if let onUserLink, action\.targetFrame\?\.isMainFrame != false, let sec = Self\.userSecUid/);
   const chatBlock = source.slice(source.indexOf('        if isChat {'), source.indexOf('cfg.userContentController.add(DDAppMessageHandler'));
   assert.ok(chatBlock.includes('ddUserLinkHookJS'), 'hook 必须在 isChat 块里');
-  const msgs = fs.readFileSync('DouDuo/DouyinMessages.swift', 'utf8');
+  const msgs = readSource('DouDuo/DouyinMessages.swift');
   assert.match(msgs, /chatModel\.onUserLink = /);
   assert.match(msgs, /case "user":/);
 });

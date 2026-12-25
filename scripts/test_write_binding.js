@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // A write sent before the page binds it to the login gets the login revoked. Runs the real snippet on a fake clock.
+const { readSource } = require('./source_files.js');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const read = f => fs.readFileSync(path.join(__dirname, '../DouDuo', f), 'utf8');
+const read = f => readSource(path.join(__dirname, '../DouDuo', f));
 const feed = read('DouyinFeedView.swift');
 const start = feed.indexOf('static let bindingJS = #"""');
 const snippet = feed.slice(feed.indexOf('\n', start), feed.indexOf('"""#', start));

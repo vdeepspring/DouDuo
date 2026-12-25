@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """预热播放器挂起的请求不能被当成泄漏掐掉：掐掉后播放器不再要数据，划过去播完预热几秒就卡死。"""
+from source_files import read_source
 from pathlib import Path
 root = Path(__file__).resolve().parents[1] / "DouDuo"
 cache = (root / "DYStreamCache.swift").read_text()
-feed = (root / "DouyinFeedView.swift").read_text()
+feed = read_source(root / "DouyinFeedView.swift")
 plan = (root / "DYStreamPlan.swift").read_text()
 assert "parks >= 4" not in cache, "不能按 park 次数结束：当前条每 0.25 秒叫醒一次，不到 1 秒就够 4 次"
 i = cache.index("req.finishLoading(with: URLError(.cancelled))")

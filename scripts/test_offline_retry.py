@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """空推荐被锁在离线态时，重试和回到前台必须退出锁再拉，不能直接调用 loadMore。"""
+from source_files import read_source
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = (ROOT / "DouDuo/DYRecommendFeedHost.swift").read_text()
-FEED = (ROOT / "DouDuo/DouyinFeedView.swift").read_text()
+FEED = read_source(ROOT / "DouDuo/DouyinFeedView.swift")
 APP = (ROOT / "DouDuo/DouDuoApp.swift").read_text()
 OFF = (ROOT / "DouDuo/DYOfflineDownloads.swift").read_text()
 

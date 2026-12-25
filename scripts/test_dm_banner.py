@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Compile the production banner policy. The card is not a verified incoming message."""
+from source_files import read_source
 from pathlib import Path
 import os
 import subprocess
@@ -151,7 +152,7 @@ precondition(DYDMDirectCommit.undo(opened: false, allowed: false) == false)
 precondition(DYDMDirectCommit.accept(opened: false, allowed: true) == false, "a not-ready result cannot commit")
 print("PASS DM banner policy: gates, refresh, timer token, alias, generic fallback, motion, direct route")
 '''
-feed = (root / "DouDuo/DouyinFeedView.swift").read_text()
+feed = read_source(root / "DouDuo/DouyinFeedView.swift")
 if feed.count("DYDMBannerModifier(messagesVisible: showMessages, openMessages:") != 1:
     raise SystemExit("home must wire the banner tap path")
 nav = probe[probe.index("func noteProvisionalNavigation()"):probe.index("func noteDidFinish()")]

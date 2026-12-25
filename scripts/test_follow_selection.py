@@ -4,13 +4,14 @@
 Run: python3 scripts/test_follow_selection.py -v
 不联网、不开模拟器。
 """
+from source_files import read_source
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FEED = (ROOT / "DouDuo/DouyinFeedView.swift").read_text()
+FEED = read_source(ROOT / "DouDuo/DouyinFeedView.swift")
 START = "// MARK: - follow-selection\n"
 END = "// MARK: - follow-selection-end\n"
 

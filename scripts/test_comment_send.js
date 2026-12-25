@@ -1,5 +1,6 @@
 // Executes the actual embedded Swift JS. All network/DOM seams below are local mocks.
 // Live E2E evidence is recorded separately from simulator /webcast/room/chat/ responses.
+const { readSource } = require('./source_files.js');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
 const source=fs.readFileSync(path.join(__dirname,'../DouDuo/DouyinLiveChat.swift'),'utf8');
 const send=source.match(/static let sendJS = #"""\n([\s\S]*?)\n\s*"""#/)[1];
@@ -41,7 +42,7 @@ async function run({input=true,disabled=false,button=false,slate=true,reply={sta
   await test('composer readiness: '+name,async()=>{assert(readiness,'missing composer readiness check');assert.equal(runState(box,text).ready,want);});
  }
  await test('composer readiness: login wall is named, not just "not ready"',async()=>{assert.equal(runState(null,'需先登录，才能开始聊天').wall,'login');});
- const extras=fs.readFileSync(path.join(__dirname,'../DouDuo/DouyinExtras.swift'),'utf8');
+ const extras=readSource(path.join(__dirname,'../DouDuo/DouyinExtras.swift'));
  const cmap=extras.match(/private static let cmap = #"""\n([\s\S]*?)\n\s*"""#/)[1];
  const publish=extras.match(/static let publishJS = cmap \+ #"""\n([\s\S]*?)\n\s*"""#/)[1];
  for(const [name,payload,kind] of [['empty HTTP200','', 'empty'],['HTML HTTP200','<html>验证</html>','html'],['unrecognized JSON','{"unexpected":true}','json'],['real anonymous GET null-comment shape','{"comment":null,"status_code":0}','json']]){

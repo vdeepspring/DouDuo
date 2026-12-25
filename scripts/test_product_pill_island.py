@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """左下角小黄车横屏贴左缘时要避开灵动岛：相交就整行往屏内让。不联网、不编译。"""
+from source_files import read_source
 from pathlib import Path
 import sys
 root = Path(__file__).resolve().parents[1] / "DouDuo"
-feed = (root / "DouyinFeedView.swift").read_text()
+feed = read_source(root / "DouyinFeedView.swift")
 lay = (root / "DouyinDuoLayout.swift").read_text()
 row = feed.split("if let product = item.product {")[1].split("HStack(spacing: 10) {")[0]
 ok = all([

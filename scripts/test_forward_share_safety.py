@@ -2,10 +2,11 @@
 """转发视频只能是人的手指点网页自己的按钮。程序化发送会让抖音作废登录：
 2.2.0.6 真机两次、2026-12-11 私信直发一次、3.1.2.x 后台代发（合并上游 3.0.3 时带回来的）又一次。
 只读源码，不联网、不发消息。"""
+from source_files import read_source
 from pathlib import Path
 import re
 R = Path(__file__).resolve().parents[1] / "DouDuo"
-src = {p.name: p.read_text() for p in R.glob("*.swift")}
+src = {p.name: read_source(p) for p in R.glob("*.swift")}
 code = {n: "\n".join(l for l in t.splitlines() if not l.strip().startswith("//")) for n, t in src.items()}
 every, msg, tap = "\n".join(code.values()), src["DouyinMessages.swift"], src["DYForwardTapSend.swift"]
 comp, cm, feed = src["DYForwardCompose.swift"], src["DYChatComposerModel.swift"], src["DYFeedLifecycle.swift"]

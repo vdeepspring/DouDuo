@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """图文动态图提前下载：选哪几段、换备用地址、不存坏文件。本地起服务器，真跑 DYLiveClipStore。"""
+from source_files import read_source
 import http.server, pathlib, socketserver, subprocess, sys, tempfile, threading
 R = pathlib.Path(__file__).resolve().parent.parent / "DouDuo"
 G = (R / "DYGalleryMusic.swift").read_text()
-F = (R / "DouyinFeedView.swift").read_text()
+F = read_source(R / "DouyinFeedView.swift")
 assert "DYLiveClipStore.shared.prefetch(DYLiveClipStore.upcoming(" in F, "预热器没有提前下动态图"
 assert "liveClips: DYLiveClipStore.clips(item.liveVideos, alts: item.liveVideoAlts)" in F, "动态图没传给图集"
 assert G.count("prefetchClips()") >= 4, "打开、划到、翻页都要备后面几张"

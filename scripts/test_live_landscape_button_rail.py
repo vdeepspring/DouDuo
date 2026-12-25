@@ -4,12 +4,13 @@
 Run: python3 scripts/test_live_landscape_button_rail.py -v
 不联网、不开模拟器，只检查源码约束。
 """
+from source_files import read_source
 import re
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "DouDuo/DouyinLiveRoom.swift").read_text()
+SOURCE = read_source(ROOT / "DouDuo/DouyinLiveRoom.swift")
 
 
 class LandscapeButtonRailTests(unittest.TestCase):

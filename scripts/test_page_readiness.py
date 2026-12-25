@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Exercise DouyinBridge navigation callbacks without WebKit, network or wall-clock delays."""
+from source_files import read_source
 from pathlib import Path
 import subprocess
 import tempfile
 
-feed = (Path(__file__).resolve().parents[1] / "DouDuo/DouyinFeedView.swift").read_text()
+feed = read_source(Path(__file__).resolve().parents[1] / "DouDuo/DouyinFeedView.swift")
 start = feed.index("    func webView(_ webView: WKWebView, didCommit navigation:")
 end = feed.index("    #if DEBUG\n    private static var hookProbeStarted", start)
 pending = feed.index("    private func markSignPending()")

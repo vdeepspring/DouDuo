@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """沉浸模式灵动岛彩虹进度圈：直板机套灵动岛、Duo 外屏套前摄；刘海屏不画。不联网、不编译。"""
+from source_files import read_source
 from pathlib import Path
 import sys
 R = Path(__file__).resolve().parents[1] / "DouDuo"
 ring = (R / "DYIslandRing.swift").read_text()
 chrome = (R / "DYConceptChrome.swift").read_text()
-feed = (R / "DouyinFeedView.swift").read_text()
+feed = read_source(R / "DouyinFeedView.swift")
 player = (R / "ShortVideoPlayer.swift").read_text()
 fails = 0
 def check(ok, msg):

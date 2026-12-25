@@ -1,11 +1,12 @@
 // 管理类写操作的请求形状，以及聊天里删除单条消息的页面脚本。
 // 全在本地假环境里跑，不碰抖音。
+const { readSource } = require('./source_files.js');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const assert = require('assert');
 
-const read = f => fs.readFileSync(path.join(__dirname, '../DouDuo', f), 'utf8');
+const read = f => readSource(path.join(__dirname, '../DouDuo', f));
 const manage = read('DouyinBridge+Manage.swift');
 const extras = read('DouyinExtras.swift');
 const chat = read('DYChatMessageBridge.swift');

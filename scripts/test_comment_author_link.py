@@ -1,10 +1,11 @@
 # 评论区头像 / 昵称跳转作者主页的静态检查：确认接线完整、匿名与待发送评论不会被包成可点的入口。
+from source_files import read_source
 import pathlib
 import re
 import sys
 
 root = pathlib.Path(__file__).resolve().parent.parent
-src = (root / "DouDuo" / "DouyinFeedView.swift").read_text(encoding="utf-8")
+src = read_source(root / "DouDuo" / "DouyinFeedView.swift")
 
 failures = []
 
@@ -42,7 +43,7 @@ check("没有新增开关（不引入新的 AppStorage 键）",
       not re.search(r"@AppStorage\([^)]*(comment|avatar|author)[^)]*\)", src, re.I))
 
 # 列表播放器（我的作品、作者作品、搜索、历史、消息里打开的视频）也要接上，否则点头像没反应
-ext = (root / "DouDuo" / "DouyinExtras.swift").read_text(encoding="utf-8")
+ext = read_source(root / "DouDuo" / "DouyinExtras.swift")
 lp = re.search(r"struct DYListPlayer: View \{.*?\n\}\n", ext, re.S)
 lp = lp.group(0) if lp else ""
 check("列表播放器注入了评论作者回调", ".environment(\\.dyOpenCommentAuthor" in lp)

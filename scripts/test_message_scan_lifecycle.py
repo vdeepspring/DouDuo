@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Execute production scan/lock/cache lifecycle against a cancellable local web stub."""
+from source_files import read_source
 from pathlib import Path
 import tempfile, subprocess, os
-source=(Path(__file__).resolve().parents[1]/'DouDuo/DouyinMessages.swift').read_text()
+source=read_source(Path(__file__).resolve().parents[1]/'DouDuo/DouyinMessages.swift')
 a=source.index('@MainActor\nenum DYChatOpener')
 b=source.index('    /// 打开一个会话',a)
 code='''import Foundation

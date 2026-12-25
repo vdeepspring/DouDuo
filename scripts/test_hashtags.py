@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Execute production hashtag parsing, persistence and recommendation filtering in Swift."""
+from source_files import read_source
 import os
 from pathlib import Path
 import subprocess
@@ -10,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class HashtagTests(unittest.TestCase):
     def test_swift_filter_and_feed_ingress(self):
-        source = (ROOT / 'DouDuo/DouyinFeedView.swift').read_text()
+        source = read_source(ROOT / 'DouDuo/DouyinFeedView.swift')
         model = source[source.index('struct DYAweme:'):source.index('/// 点赞/收藏的结果')]
         feed = source[source.index('@MainActor\nfinal class DYFeedModel'):source.index('private struct DYFeedHostFrameKey')]
         stubs = r'''
@@ -125,10 +126,10 @@ private extension Double {
             subprocess.run([str(d/'verify')], check=True)
 
     def test_observed_search_login_response(self):
-        source = (ROOT / 'DouDuo/DouyinExtras.swift').read_text()
-        feed = (ROOT / 'DouDuo/DouyinFeedView.swift').read_text()
+        source = read_source(ROOT / 'DouDuo/DouyinExtras.swift')
+        feed = read_source(ROOT / 'DouDuo/DouyinFeedView.swift')
         # Use exactly the production decoder and response validation method.
-        page = next(line for line in source.splitlines() if line.startswith('private struct DYListPage:'))
+        page = next(line for line in source.splitlines() if line.startswith('struct DYListPage:'))
         method = source[source.index('    private func list('):source.index('    func selfSecUid()')].replace('private func list', 'func list')
         error = feed[feed.index('enum DYError:'):feed.index('// MARK: - 签名代理')]
         harness = r'''
@@ -199,6 +200,6 @@ a.text_extra = undefined; a.cha_list = undefined;
 if (vm.runInNewContext(js+'\nmapA(a)',{a,URLSearchParams}).hashtagNames.length) throw new Error('missing metadata');
 console.log('PASS bridge mapper and absent metadata');
 '''
-        subprocess.run(['node','-e',script,str(ROOT/'DouDuo/DouyinFeedView.swift')],check=True)
+        subprocess.run(['node','-e',script,str(ROOT/'DouDuo/DouyinBridge.swift')],check=True)
 
 if __name__ == '__main__': unittest.main()

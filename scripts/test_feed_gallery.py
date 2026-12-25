@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """推荐流里的图文：只留多图、有人赞的；起点要杂；隔几条插一条，不动当前条和已备好的两条。"""
+from source_files import read_source
 from pathlib import Path
 import re, subprocess, tempfile
 
 ROOT = Path(__file__).resolve().parents[1] / "DouDuo"
-FEED = (ROOT / "DouyinFeedView.swift").read_text()
+FEED = read_source(ROOT / "DouyinFeedView.swift")
 HOST = (ROOT / "DYRecommendFeedHost.swift").read_text()
 LIFE = (ROOT / "DYFeedLifecycle.swift").read_text()
 API = (ROOT / "DouyinBridge+Gallery.swift").read_text()

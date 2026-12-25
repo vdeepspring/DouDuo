@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """横屏收起标签栏时按钮列怎么摆；按钮列的玻璃底。"""
+from source_files import read_source
 import pathlib, sys
 R = pathlib.Path(__file__).resolve().parent.parent / "DouDuo"
-feed = (R / "DouyinFeedView.swift").read_text()
+feed = read_source(R / "DouyinFeedView.swift")
 fails = []
 def check(ok, msg):
     print(("PASS " if ok else "FAIL ") + msg)

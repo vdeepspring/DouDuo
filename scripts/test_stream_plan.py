@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """边下边播的纯计算（DYStreamPlan）：区间合并、允许下载范围、下一段请求、MP4 盒子定位。
 MP4 头用真机抓到的抖音样本结构（ftyp 28 + moov 706578，moov 在前）。"""
+from source_files import read_source
 import pathlib, subprocess, tempfile, unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -8,7 +9,7 @@ PLAN = (ROOT / "DouDuo" / "DYStreamPlan.swift").read_text()
 STREAM = (ROOT / "DouDuo" / "DYStreamCache.swift").read_text()
 CACHE = (ROOT / "DouDuo" / "DouyinVideoCache.swift").read_text()
 PLAYER = (ROOT / "DouDuo" / "ShortVideoPlayer.swift").read_text()
-FEED = (ROOT / "DouDuo" / "DouyinFeedView.swift").read_text()
+FEED = read_source(ROOT / "DouDuo" / "DouyinFeedView.swift")
 
 MAIN = r'''
 import Foundation

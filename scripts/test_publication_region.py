@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Compile production region code and execute bounded mock transport + JS/model tests."""
+from source_files import read_source
 import json
 import shutil
 import subprocess
@@ -33,7 +34,7 @@ class PublicationRegionTests(unittest.TestCase):
         raw['poi_info'] = {'city_code':'310100'}
         missing = map_one(raw)
         self.assertIsNone(missing['publicationCityCode'], 'never infer from author or POI')
-        model = SOURCE.read_text().split('struct DYAweme:',1)[1].split('/// 点赞/收藏的结果',1)[0]
+        model = read_source(SOURCE).split('struct DYAweme:',1)[1].split('/// 点赞/收藏的结果',1)[0]
         harness = '''
 import Foundation
 struct DYAweme:''' + model + '''
@@ -63,7 +64,7 @@ print("PASS old sessions preserve metadata and decode missing regions")
         host = (ROOT/'DouDuo/DYRecommendFeedHost.swift').read_text()
         self.assertIn('ahead.prefix(2)',host)
         self.assertIn('DYPublicationRegionClient.shared.prefetch(regionIDs)',host)
-        self.assertEqual(SOURCE.read_text().count('DYWorkMetadataText(item: item, active: isCurrent, compact: !captionExpanded)'),1)
+        self.assertEqual(read_source(SOURCE).count('DYWorkMetadataText(item: item, active: isCurrent, compact: !captionExpanded)'),1)
         self.assertIn('DYWorkMetadataText(item: aweme, active: true)',(ROOT/'DouDuo/DouyinExpandableTitle.swift').read_text())
         # 只确认版本号键存在且是 x.y 或 x.y.z（带不带引号都行），不写死某个版本，升版本时不用再改这条
         import re

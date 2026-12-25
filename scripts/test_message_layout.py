@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """信息页用系统控件：分栏、列表、搜索、工具栏都不自己画；外观跟随系统。只读源码检查。"""
+from source_files import read_source
 from pathlib import Path
 import sys
 R = Path(__file__).resolve().parents[1] / "DouDuo"
 every = "\n".join(p.read_text() for p in R.glob("*.swift"))
-msg = (R / "DouyinMessages.swift").read_text()
+msg = read_source(R / "DouyinMessages.swift")
 screen = msg[msg.index("struct DYMessagesScreen: View"):msg.index("struct DYNoticeCenterScreen: View")]
 fails = []
 def check(ok, m):
@@ -26,7 +27,7 @@ chat, comp, head = ((R / f).read_text() for f in ("DYNativeChatView.swift", "DYC
 check(".scrollEdgeEffectStyle(.soft, for: .vertical)" in chat, "消息滑到标题和输入框附近柔和渐隐")
 check("bubbleRow(m).padding(.leading, 20).padding(.trailing, 12)" in chat and "width: 36, height: 36" in chat and "width: 36, height: 36" in head, "标题头像和消息头像左边对齐、一样大")
 check("GlassEffectContainer(" in comp and comp.count(".glassEffect(.regular.interactive()") == 2, "输入框是系统玻璃，图片单独一颗，按下有反馈")
-check("background(color, ignoresSafeAreaEdges: [.top, .horizontal])" in (R / "DouyinMessages.swift").read_text(), "标题后面只剩背景，消息不跟标题头像重叠")
+check("background(color, ignoresSafeAreaEdges: [.top, .horizontal])" in read_source(R / "DouyinMessages.swift"), "标题后面只剩背景，消息不跟标题头像重叠")
 check(".toolbarTitleDisplayMode(.inlineLarge)" in screen, "大标题和通知按钮同一行")
 check(screen.count("DYMessageSidebarBackground(on: !singleColumn)") == 2, "左栏各页底色一致，跟聊天分开")
 check(screen.count("DYMessageTopFade(color:") == 2, "聊天和会话列表滚动时都不从标题后面透出来")
@@ -35,7 +36,7 @@ check(".frame(height: 36)" in bar and ".ignoresSafeArea(edges: [.bottom, .horizo
 streak = screen[screen.index("row.streak != snapshot.streak"):][:700]
 check("conversations.first(where: { $0.id == id })" in streak, "更新火花不把旧未读写回列表")
 check("DDAppearance.key" not in every and "douyin_appearance_v1" not in every, "没有单独的外观设置，跟随系统")
-feed = (R / "DouyinFeedView.swift").read_text()
+feed = read_source(R / "DouyinFeedView.swift")
 check("private var hidesSystemBar: Bool {\n        guard !showMessages else { return false }" in feed, "首页的隐藏规则不影响信息 / 我的：内屏打开再合上标签栏还在")
 check(".onChange(of: singleColumn) { _, single in if single { refoldChat() } }" in screen and "navigation.isChat && !refoldingChat ? .detail : .sidebar" in screen, "内屏开着聊天合上，外屏有返回键也能右滑返回")
 check("autoLoginShown" not in every and 'Button("去登录") { showLogin = true }' in every, "未登录进「我的」不自动弹登录，点「去登录」才弹")

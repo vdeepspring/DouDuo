@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise production IM CSS/bridge in a disconnected, cookie-free HTML fixture."""
+from source_files import read_source
 import html as html_module
 import json
 import pathlib
@@ -14,7 +15,7 @@ def raw(source, name):
     assert found, name
     return found.group(1)
 
-messages = (ROOT / 'DouDuo/DouyinMessages.swift').read_text()
+messages = read_source(ROOT / 'DouDuo/DouyinMessages.swift')
 bridge = (ROOT / 'DouDuo/DYChatWebBridge.swift').read_text()
 fixture = raw((ROOT / 'DouDuo/DYMessageFixture.swift').read_text(), 'html')
 css = raw(messages, 'chatChromeCSS')

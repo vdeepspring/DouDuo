@@ -4,13 +4,14 @@
 Run: python3 scripts/test_live_playback_gate.py -v
 No network, simulator, or player. The Swift is the app source between the gate markers.
 """
+from source_files import read_source
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "DouDuo/DouyinLiveRoom.swift").read_text()
+SOURCE = read_source(ROOT / "DouDuo/DouyinLiveRoom.swift")
 START = "// MARK: - live-playback-gate\n"
 END = "// MARK: - live-playback-gate-end\n"
 
@@ -276,7 +277,7 @@ class LivePlaybackGateTests(unittest.TestCase):
         background_pause = player.split("func pauseForBackground()", 1)[1].split("func resumeAfterBackground()", 1)[0]
         self.assertIn(".pause()", background_pause)
         self.assertNotIn("setActive(false", background_pause)
-        messages = (ROOT / "DouDuo/DouyinMessages.swift").read_text()
+        messages = read_source(ROOT / "DouDuo/DouyinMessages.swift")
         # The share card keeps playing.
         share = messages.split("struct DYForwardScreen:", 1)[1].split("struct DYForwardSystemShare:", 1)[0]
         self.assertNotIn("pauseAll", share)

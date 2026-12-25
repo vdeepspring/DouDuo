@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """图文配乐第一个地址连不上就换备用。本地起好坏两种服务器，真跑 DYGalleryAudio（静音）。"""
+from source_files import read_source
 import http.server, math, pathlib, re, socketserver, struct, subprocess, sys, tempfile, threading, time, wave
 R = pathlib.Path(__file__).resolve().parent.parent / "DouDuo"
 G = (R / "DYGalleryMusic.swift").read_text()
-F = (R / "DouyinFeedView.swift").read_text()
+F = read_source(R / "DouyinFeedView.swift")
 assert "musicURLs: item.galleryMusicURLs" in F, "备用地址没传给图集"
 prop = F[F.index("    var galleryMusicURLs: [URL] {"):]
 prop = prop[:prop.index("\n    }\n") + 7]

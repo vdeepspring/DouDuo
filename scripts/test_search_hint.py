@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """点搜索时按当前视频猜词：只放在搜索框暗字里，空着点搜索就搜它；评论区不再显示相关搜索。"""
+from source_files import read_source
 import pathlib, unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1] / "DouDuo"
-EXTRAS = (ROOT / "DouyinExtras.swift").read_text()
+EXTRAS = read_source(ROOT / "DouyinExtras.swift")
 PRES = (ROOT / "DYSearchPresentation.swift").read_text()
 HOST = (ROOT / "DYRecommendFeedHost.swift").read_text()
-FEED = (ROOT / "DouyinFeedView.swift").read_text()
+FEED = read_source(ROOT / "DouyinFeedView.swift")
 
 
 class SearchHint(unittest.TestCase):

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Run the actual Swift OpenDy adapter and JavaScriptCore mapper with a local C stub."""
+from source_files import read_source
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1] / "DouDuo"
-feed = (root / "DouyinFeedView.swift").read_text()
+feed = read_source(root / "DouyinFeedView.swift")
 adapter = (root / "DYOpenDy.swift").read_text().replace("import DDOpenDy", "")
 login = (root / "DYOpenDyLogin.swift").read_text()
 # The SDK drops any cookie outside its own list, so ours must match it.

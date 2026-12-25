@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """图集：手指滑动不算单击；单独打开的视频：返回键停在系统状态栏下面（静音等图标出现时跟着让）。"""
+from source_files import read_source
 from pathlib import Path
 import subprocess, tempfile
 
@@ -7,7 +8,7 @@ R = Path(__file__).resolve().parents[1] / "DouDuo"
 G = (R / "DYGalleryMusic.swift").read_text()
 S = (R / "DYSideColumn.swift").read_text()
 C = (R / "DYConceptChrome.swift").read_text()
-F = (R / "DouyinFeedView.swift").read_text()
+F = read_source(R / "DouyinFeedView.swift")
 
 gallery = G[G.index("struct DYImageGallery: View"):]
 assert ".simultaneousGesture(TapGesture" not in gallery, "系统点按容差太大，会和翻图一起触发"

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """推荐流供货与反馈：循环看完算看完、后台补货会退避、不感兴趣清同作者、重排后预热跟着换。"""
+from source_files import read_source
 from pathlib import Path
 import subprocess, tempfile
 
 ROOT = Path(__file__).resolve().parents[1] / "DouDuo"
-FEED = (ROOT / "DouyinFeedView.swift").read_text()
-EXTRAS = (ROOT / "DouyinExtras.swift").read_text()
+FEED = read_source(ROOT / "DouyinFeedView.swift")
+EXTRAS = read_source(ROOT / "DouyinExtras.swift")
 HOST = (ROOT / "DYRecommendFeedHost.swift").read_text()
 LIFE = (ROOT / "DYFeedLifecycle.swift").read_text()
 PLAYER = (ROOT / "ShortVideoPlayer.swift").read_text()

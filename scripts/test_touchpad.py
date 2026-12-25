@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """半折叠下半屏 评论 ⇄ 触控板。"""
+from source_files import read_source
 import sys, pathlib
 R = pathlib.Path(__file__).resolve().parent.parent / "DouDuo"
 stage = (R / "DYCommentStage.swift").read_text()
 pad = (R / "DYTouchpad.swift").read_text()
 player = (R / "ShortVideoPlayer.swift").read_text()
 host = (R / "DYRecommendFeedHost.swift").read_text()
-feed = (R / "DouyinFeedView.swift").read_text()
+feed = read_source(R / "DouyinFeedView.swift")
 fails = []
 def check(ok, msg):
     print(("PASS " if ok else "FAIL ") + msg)

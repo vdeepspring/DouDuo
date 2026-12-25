@@ -3,6 +3,7 @@
 
 Run: python3 scripts/test_live_ambient_background.py -v
 """
+from source_files import read_source
 import subprocess
 import tempfile
 import unittest
@@ -282,7 +283,7 @@ class LiveAmbientBackgroundTests(unittest.TestCase):
         self.assertNotIn("print(", source)
         self.assertNotIn("repeatForever", source)
         self.assertNotIn("TimelineView", source)
-        room = ROOM.read_text()
+        room = read_source(ROOM)
         self.assertEqual(room.count("DouyinLiveAmbientBackground("), 1)
         self.assertIn('isolationID: "\\(bridge.followSession):\\(room.id)"', room)
         self.assertNotIn("isolationID: room.cover", room)

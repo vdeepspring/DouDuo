@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Exercise the production hide watermark and backward-compatible cache schema offline."""
+from source_files import read_source
 import os
 import pathlib
 import subprocess
 import tempfile
 
 root = pathlib.Path(__file__).resolve().parents[1]
-source = (root / 'DouDuo/DouyinMessages.swift').read_text()
+source = read_source(root / 'DouDuo/DouyinMessages.swift')
 model = source[source.index('struct DYConversationRow:'):source.index('enum DYNoticeGroup:')]
 snapshot = source[source.index('    struct Snapshot:'):source.index('    var snapshot =')]
 tests = r'''

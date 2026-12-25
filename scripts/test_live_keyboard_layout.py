@@ -4,13 +4,14 @@
 Run: python3 scripts/test_live_keyboard_layout.py -v
 不启动模拟器，也不连接直播。
 """
+from source_files import read_source
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "DouDuo/DouyinLiveRoom.swift").read_text()
+SOURCE = read_source(ROOT / "DouDuo/DouyinLiveRoom.swift")
 START = "// MARK: - live-keyboard-layout\n"
 END = "// MARK: - live-keyboard-layout-end\n"
 
@@ -41,7 +42,7 @@ def layout_source() -> str:
     start = SOURCE.index(START)
     end = SOURCE.index(END, start)
     body = SOURCE[start:end]
-    enum_end = body.index("private struct DYLivePagingKeyboardLock")
+    enum_end = body.index("struct DYLivePagingKeyboardLock")
     return body[:enum_end]
 
 
@@ -58,7 +59,7 @@ class LiveKeyboardLayoutTests(unittest.TestCase):
 
     def test_paging_ignores_keyboard_and_keeps_composer(self):
         pages = SOURCE.split("private func pages(", 1)[1].split("private func syncViewport", 1)[0]
-        room = SOURCE.split("private struct DYLiveRoomPage", 1)[1].split("// MARK: - live-close-placement", 1)[0]
+        room = SOURCE.split("struct DYLiveRoomPage", 1)[1].split("// MARK: - live-close-placement", 1)[0]
         self.assertIn(".ignoresSafeArea(.keyboard)", pages)
         self.assertIn(".scrollDismissesKeyboard(.interactively)", pages)
         self.assertIn("keyboardLocksPaging", pages)

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Actual JS mapper and Swift model tests; fixtures are captured public metadata."""
+from source_files import read_source
 import json, os, re, subprocess, tempfile, unittest
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'DouDuo/DouyinFeedView.swift'
+BRIDGE = ROOT / 'DouDuo/DouyinBridge.swift'
 FIXTURE = Path(__file__).parent / 'fixtures/video-metadata.json'
 
 def mapped_samples():
@@ -15,7 +17,7 @@ const rows=JSON.parse(fs.readFileSync(process.argv[2],'utf8')).samples;
 const out=rows.map(a=>vm.runInNewContext(js+'\nmapA(a)',{a,URLSearchParams}));
 console.log(JSON.stringify(out));
 '''
-    p = subprocess.run(['node', '-e', script, str(SOURCE), str(FIXTURE)], capture_output=True, text=True, check=True)
+    p = subprocess.run(['node', '-e', script, str(BRIDGE), str(FIXTURE)], capture_output=True, text=True, check=True)
     return json.loads(p.stdout)
 
 def map_one(a):
@@ -26,7 +28,7 @@ const js=s.match(/static let requestJS = #"""\n([\s\S]*?)\n\s*"""#/)[1];
 const a=JSON.parse(process.argv[2]);
 console.log(JSON.stringify(vm.runInNewContext(js+'\nmapA(a)',{a,URLSearchParams})));
 '''
-    p = subprocess.run(['node', '-e', script, str(SOURCE), json.dumps(a)], capture_output=True, text=True, check=True)
+    p = subprocess.run(['node', '-e', script, str(BRIDGE), json.dumps(a)], capture_output=True, text=True, check=True)
     return json.loads(p.stdout)
 
 
@@ -54,7 +56,7 @@ class MetadataTests(unittest.TestCase):
         self.assertIsNone(mapped[2].get('aiDeclaration'), 'missing label is not an AI verdict')
 
     def test_actual_swift_model_legacy_cache_and_time_formatting(self):
-        src = SOURCE.read_text()
+        src = read_source(SOURCE)
         model = src[src.index('struct DYAweme:'):src.index('/// 点赞/收藏的结果')]
         self.assertIn('var publishedAt:', model, 'model must retain optional timestamp')
         self.assertIn('var aiDeclaration:', model, 'model must retain optional declaration')

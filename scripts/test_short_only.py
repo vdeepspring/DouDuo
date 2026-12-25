@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """只刷短视频 / 竖屏只放竖屏：设置项、键名一致、推荐过滤入口统一生效、切换后立即重筛。"""
+from source_files import read_source
 import re, sys, pathlib
 R = pathlib.Path(__file__).resolve().parent.parent / "DouDuo"
 settings = (R / "DYSettingsScreen.swift").read_text()
 extras = (R / "DYFeedLivePage.swift").read_text()
-feed = (R / "DouyinFeedView.swift").read_text()
+feed = read_source(R / "DouyinFeedView.swift")
 life = (R / "DYFeedLifecycle.swift").read_text()
 fails = []
 def check(ok, msg):

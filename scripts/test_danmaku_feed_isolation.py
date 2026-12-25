@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """弹幕列表不能挂在视频页本身的可观察对象上：拉取时每秒追加一批，
 会让整页（含右侧「更多」菜单、半折叠触控板里的功能栏）重算，展开的菜单滚动位置被重置。"""
+from source_files import read_source
 import pathlib, re, sys
 root = pathlib.Path(__file__).resolve().parent.parent / 'DouDuo'
 model = (root / 'DYDanmakuInput.swift').read_text(encoding='utf-8')
-feed = (root / 'DouyinFeedView.swift').read_text(encoding='utf-8')
+feed = read_source(root / 'DouyinFeedView.swift')
 errs = []
 m = re.search(r'final class DYDanmakuModel: ObservableObject \{(.*?)\n\}\n', model, re.S)
 if not m: errs.append('找不到 DYDanmakuModel')

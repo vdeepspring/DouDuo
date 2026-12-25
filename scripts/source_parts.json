@@ -1,0 +1,49 @@
+{
+  "DouyinFeedView.swift": [
+    "DouyinModels.swift",
+    "DouyinBridge.swift",
+    "DYPreloader.swift",
+    "DYFeedModel.swift",
+    "DouyinFeedView.swift",
+    "DYVideoPage.swift",
+    "DYCommentPanel.swift",
+    "DYFeedModel+Actions.swift",
+    "DYFeedSupport.swift"
+  ],
+  "DouyinMessages.swift": [
+    "DYMessageCache.swift",
+    "DYConversationRow.swift",
+    "DouyinMessages.swift",
+    "DYNoticeScreens.swift",
+    "DYChatOpener.swift",
+    "DYStrangerListScreen.swift",
+    "DYForwardScreen.swift",
+    "DYForwardWebModel.swift",
+    "DYMessageSupport.swift"
+  ],
+  "DouyinLiveRoom.swift": [
+    "DYLiveStreams.swift",
+    "DDLogWriter.swift",
+    "DYLiveModel.swift",
+    "DYLivePlaybackGate.swift",
+    "DouyinLiveRoom.swift",
+    "DYLiveRoomPage.swift",
+    "DYLiveRoomLayout.swift",
+    "DYLiveCategories.swift"
+  ],
+  "DouyinExtras.swift": [
+    "DouyinExtras.swift",
+    "DouyinBridge+Extras.swift",
+    "DDNowPlaying.swift",
+    "DYDanmakuLayer.swift",
+    "DYSaver.swift",
+    "DYGrid.swift",
+    "DYListPlayer.swift",
+    "DYLikeSync.swift",
+    "DYPagedModel.swift",
+    "DYSearchScreen.swift",
+    "DYMineScreen.swift",
+    "DYAuthorScreen.swift",
+    "DYFollowFeed.swift"
+  ]
+}

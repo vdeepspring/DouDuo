@@ -3,13 +3,14 @@
 
 只在本地临时目录读写，不碰网络、不碰账号。
 """
+from source_files import read_source
 from pathlib import Path
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SEEN = (ROOT / "DouDuo/DYSeenHistory.swift").read_text()
-FEED = (ROOT / "DouDuo/DouyinFeedView.swift").read_text()
+FEED = read_source(ROOT / "DouDuo/DouyinFeedView.swift")
 HOST = (ROOT / "DouDuo/DYRecommendFeedHost.swift").read_text()
 APP = (ROOT / "DouDuo/DouDuoApp.swift").read_text()
 SETTINGS = (ROOT / "DouDuo/DYSettingsScreen.swift").read_text()
@@ -27,7 +28,7 @@ assert "清空看过记录" not in SETTINGS, "清空入口去掉"
 key = SEEN.split('UserDefaults.standard.string(forKey: "')[1].split('"')[0]
 assert f'currentKey = "{key}"' in ACCOUNTS, f"账号 key 要与 DYAccountStore 一致: {key}"
 # 关注页不过滤（关注流按时间，过滤会空）
-assert "unseen(" not in (ROOT / "DouDuo/DouyinExtras.swift").read_text()
+assert "unseen(" not in read_source(ROOT / "DouDuo/DouyinExtras.swift")
 
 # --- 运行真实 DYSeenHistory ---
 unseen_fn = FEED[FEED.index("    nonisolated(unsafe) static var isSeen"):FEED.index("        return kept\n    }") + len("        return kept\n    }")]

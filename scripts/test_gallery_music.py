@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Verify DYGalleryAudioGate + coverLevel handling and Messages gallery wiring."""
+from source_files import read_source
 import pathlib
 import re
 import subprocess
@@ -8,8 +9,8 @@ import tempfile
 root = pathlib.Path(__file__).resolve().parents[1]
 gallery = (root / "DouDuo/DYGalleryMusic.swift").read_text()
 player = (root / "DouDuo/ShortVideoPlayer.swift").read_text()
-extras = (root / "DouDuo/DouyinExtras.swift").read_text()
-messages = (root / "DouDuo/DouyinMessages.swift").read_text()
+extras = read_source(root / "DouDuo/DouyinExtras.swift")
+messages = read_source(root / "DouDuo/DouyinMessages.swift")
 
 start = gallery.index("// BEGIN DYGalleryAudioGate")
 end = gallery.index("// END DYGalleryAudioGate")

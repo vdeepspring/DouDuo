@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """陌生人私信：点进去看过返回后未读要清掉（本机先清 + 上报已读），列表刷新不被旧未读盖回。"""
+from source_files import read_source
 import pathlib, sys
 R = pathlib.Path(__file__).resolve().parent.parent / "DouDuo"
-m = (R / "DouyinMessages.swift").read_text()
+m = read_source(R / "DouyinMessages.swift")
 im = (R / "DYNativeIM.swift").read_text()
 fails = []
 def check(ok, msg):

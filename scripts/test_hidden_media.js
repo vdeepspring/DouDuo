@@ -1,8 +1,9 @@
 // Executes the hidden SDK page's real injected script, not a copied implementation.
+const { readSource } = require('./source_files.js');
 const fs = require('fs');
 const vm = require('vm');
 const assert = require('assert/strict');
-const source = fs.readFileSync('DouDuo/DouyinFeedView.swift', 'utf8');
+const source = readSource('DouDuo/DouyinFeedView.swift');
 const script = source.split('private static let noMediaJS = """')[1].split('"""')[0];
 (async () => {
   for (const initialRoot of [null, {}]) {

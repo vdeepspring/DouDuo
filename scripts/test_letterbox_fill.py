@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """黑边填充：封面模糊铺底（只处理一次封面、不取帧）；实时环境光已删。"""
+from source_files import read_source
 import pathlib, sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 R = ROOT / "DouDuo"
 f = (R / "DYLetterboxFill.swift").read_text()
 sv = (R / "ShortVideoPlayer.swift").read_text()
 lp = (R / "DYFeedLivePage.swift").read_text()
-lr = (R / "DouyinLiveRoom.swift").read_text()
-fv = (R / "DouyinFeedView.swift").read_text()
+lr = read_source(R / "DouyinLiveRoom.swift")
+fv = read_source(R / "DouyinFeedView.swift")
 fails = []
 def check(ok, msg):
     print(("PASS " if ok else "FAIL ") + msg)

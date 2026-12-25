@@ -4,6 +4,7 @@
 No network, UIKit, simulator, account writes or send callbacks are executed.
 SwiftUI wrappers and DYAweme below are test adapters, not API responses.
 """
+from source_files import read_source
 from pathlib import Path
 import re
 import subprocess
@@ -11,10 +12,10 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-FEED = (ROOT / "DouDuo/DouyinFeedView.swift").read_text()
+FEED = read_source(ROOT / "DouDuo/DouyinFeedView.swift")
 UPSTREAM_ROOT = FEED[FEED.index("struct DYUpstreamFeedScreen:"):FEED.index("enum DDAppVersion")]
 UPSTREAM_PAGE = FEED[FEED.index("struct DYUpstreamVideoPage:"):FEED.index("enum DYFormat {")]
-EXTRAS = (ROOT / "DouDuo/DouyinExtras.swift").read_text()
+EXTRAS = read_source(ROOT / "DouDuo/DouyinExtras.swift")
 
 
 def block(source, marker):
@@ -49,7 +50,7 @@ class MenuPolicyTests(unittest.TestCase):
         live = block(FEED, "private var liveMoreItems: [DYMoreAction]")
         self.assertIn("publishLiveModule(.followedLive)", live)
         self.assertIn("publishLiveModule(.discover)", live)
-        room = (ROOT / "DouDuo/DouyinLiveRoom.swift").read_text()
+        room = read_source(ROOT / "DouDuo/DouyinLiveRoom.swift")
         preview = room.split("if !model.entered", 1)[1].split("if placement.role", 1)[0]
         self.assertIn("previewChrome(in: geo, pane: shown.interaction)", preview)
         self.assertNotIn("DYRailReservedNudge", preview)
@@ -65,7 +66,7 @@ class MenuPolicyTests(unittest.TestCase):
         self.assertIn("followStripExpanded = false", discover)
         self.assertIn("showDiscover = true", discover)
         self.assertIn("live.follow.strip.close", room)
-        self.assertIn("DYRailReservedNudge()", room.split("private struct DYLiveRoomPage", 1)[1])
+        self.assertIn("DYRailReservedNudge()", room.split("struct DYLiveRoomPage", 1)[1])
         self.assertIn("followStrip", preview)
         self.assertLess(preview.index("railFollowDismiss"), preview.index("followStrip(scrollTail:"))
         strip = preview.split("followStrip(scrollTail:", 1)[1]

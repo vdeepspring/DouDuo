@@ -5,6 +5,7 @@
   回到 App / 关小窗时交回，列表跳到小窗里最后那条。
 真机复测过的两条死路不许再走回去：换内容源到下一条画面层（黑屏）、把画面层换挂别的播放器（卡在上一帧）。
 """
+from source_files import read_source
 from pathlib import Path
 import re, sys
 
@@ -13,7 +14,7 @@ src = (root / "DouDuo/ShortVideoPlayer.swift").read_text()
 pip = (root / "DouDuo/DYAutoPiP.swift").read_text()
 ctl = (root / "DouDuo/DYPictureInPicture.swift").read_text()
 chain = (root / "DouDuo/DYPiPChain.swift").read_text()
-feed = (root / "DouDuo/DouyinFeedView.swift").read_text()
+feed = read_source(root / "DouDuo/DouyinFeedView.swift")
 host = (root / "DouDuo/DYRecommendFeedHost.swift").read_text()
 fail = 0
 def check(ok, msg):

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """聊天分享作品播放器：上下滑切换同会话的视频/图文卡片，详情按需解析，滑到顶部翻更旧消息。"""
+from source_files import read_source
 from pathlib import Path
 import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-messages = (root / "DouDuo/DouyinMessages.swift").read_text()
-extras = (root / "DouDuo/DouyinExtras.swift").read_text()
+messages = read_source(root / "DouDuo/DouyinMessages.swift")
+extras = read_source(root / "DouDuo/DouyinExtras.swift")
 chat = (root / "DouDuo/DYNativeChatView.swift").read_text()
 
 assert "var loadingOlder = false" in extras, "播放状态要有独立的翻旧页标志"
@@ -27,7 +28,7 @@ assert "items[i] = item" in messages and "DYMessagePlay(item: item, items: items
 assert "if p.items.isEmpty" in messages, "拿不到会话列表时退回单条播放"
 assert "DYChatWorkPlayer(bridge: bridge, play: p, chat: nativeChat)" in messages
 
-player = messages.split("private struct DYChatWorkPlayer: View")[1].split("extension DYMessagesScreen")[0]
+player = messages.split("struct DYChatWorkPlayer: View")[1].split("extension DYMessagesScreen")[0]
 assert "loadOlder: { await loadOlderCards() }" in player
 assert "hardStopOnDismiss: true" in player, "关闭仍要彻底收声"
 assert "max(0, i - 1)...min(playback.items.count - 1, i + 1)" in player, "预取相邻 ±1 条详情"
@@ -71,7 +72,7 @@ print("PASS: chat work swipe wiring and playback paging behavior")
 
 # 作品被隐藏时头像仍可进作者主页：卡片带出作者标识，点头像时补 sec_uid
 im = (root / "DouDuo" / "DYNativeIM.swift").read_text(encoding="utf-8")
-extras = (root / "DouDuo" / "DouyinExtras.swift").read_text(encoding="utf-8")
+extras = read_source(root / "DouDuo" / "DouyinExtras.swift")
 search = (root / "DouDuo" / "DYSearchPresentation.swift").read_text(encoding="utf-8")
 assert "var sharedAuthorIDs" in im, "消息要能取出分享卡片里的作者标识"
 assert "message.sharedAuthorIDs" in chat.split("sharedWorkCards")[1], "占位卡片要带上作者标识"

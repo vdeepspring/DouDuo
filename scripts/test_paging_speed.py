@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run pure Swift preference/curve checks and integration wiring checks, without network."""
+from source_files import read_source
 from pathlib import Path
 import subprocess
 import tempfile
@@ -118,9 +119,9 @@ print("motion passed")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('motion passed', result.stdout)
     def test_scope_and_standard_path(self):
-        feed = (ROOT / 'DouDuo/DouyinFeedView.swift').read_text()
-        extras = (ROOT / 'DouDuo/DouyinExtras.swift').read_text()
-        live = (ROOT / 'DouDuo/DouyinLiveRoom.swift').read_text()
+        feed = read_source(ROOT / 'DouDuo/DouyinFeedView.swift')
+        extras = read_source(ROOT / 'DouDuo/DouyinExtras.swift')
+        live = read_source(ROOT / 'DouDuo/DouyinLiveRoom.swift')
         pager = (ROOT / 'DouDuo/DYFeedPager.swift').read_text()
         # 推荐流走 DYFeedPager：桥只挂在这一处
         self.assertEqual(pager.count('.background(DYPagingSpeedBridge('), 1)

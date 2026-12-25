@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Compile production rail geometry; no account interactions or simulated device claims."""
+from source_files import read_source
 import json, pathlib, re, subprocess, tempfile
 root = pathlib.Path(__file__).resolve().parents[1]
 source = (root / 'DouDuo/DouyinDuoLayout.swift').read_text()
@@ -12,7 +13,7 @@ capture = json.loads((root/'scripts/fixtures/rail-alignment-build84.json').read_
 scale = capture['railWidthPixels'] / capture['railWidthPoints']
 corrected = capture['railCenterX'] - optical * scale
 assert abs(corrected-capture['signalCenterX']) <= 1, f'RED: measured build84 residual {corrected-capture["signalCenterX"]:.2f}px'
-feed = (root/'DouDuo/DouyinFeedView.swift').read_text()
+feed = read_source(root/'DouDuo/DouyinFeedView.swift')
 assert 'opticalLeadingInset: theme.media.expandedRailOpticalInset' in (root/'DouDuo/DYFeedLivePage.swift').read_text()
 for key, old in [('actionItemSpacing', 6), ('actionGroupSpacing', 10)]:
     value = re.search(r'let '+key+r': CGFloat = ([0-9.]+)', theme)

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Compile the real DYConversationReadMarks: a read conversation stays read until a newer message arrives."""
+from source_files import read_source
 from pathlib import Path
 import os, subprocess
 root = Path(__file__).resolve().parents[1]
-s = (root/'DouDuo/DouyinMessages.swift').read_text()
+s = read_source(root/'DouDuo/DouyinMessages.swift')
 a = s.index('struct DYConversationReadMarks {'); b = s.index('\nstruct DYConversationRow:', a)
 code = 'import Foundation\n' + s[a:b] + r'''
 var m = DYConversationReadMarks()

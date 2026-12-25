@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """视频标题区（日期行、展开、宽度）和灵动岛彩虹进度圈的线宽。不联网、不编译。"""
+from source_files import read_source
 from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-FEED = (ROOT / "DouDuo" / "DouyinFeedView.swift").read_text()
+FEED = read_source(ROOT / "DouDuo" / "DouyinFeedView.swift")
 
 
 class CaptionAndRing(unittest.TestCase):

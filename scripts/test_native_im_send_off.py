@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """原生发私信必须关：imapi 发送会被风控 KICK 并作废登录。
 转发见 test_forward_share_safety.py；发文字走网页输入框。"""
+from source_files import read_source
 from pathlib import Path
 root = Path(__file__).resolve().parent.parent / "DouDuo"
 sw = (root / "DYNativeSwitchScreen.swift").read_text()
 im = (root / "DYNativeIM.swift").read_text()
-msg = (root / "DouyinMessages.swift").read_text()
+msg = read_source(root / "DouyinMessages.swift")
 checks = [
     ("发文字开关固定关", "case .imText: false" in sw),
     ("转发原生列表仍开", "case .forward, .imText" not in sw and "default: true" in sw),

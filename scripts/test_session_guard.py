@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """登录守护回归：后台网页登出拦截规则 + 「登录被弄丢」判定 + 各后台网页都挂了拦截。
 用 macOS 真 WebKit 编译内容规则并加载页面，验证 logout 请求确实被拦、其它 passport 请求放行。"""
+from source_files import read_source
 import json, os, re, subprocess, sys, tempfile
 from pathlib import Path
 root = Path(__file__).resolve().parent.parent
@@ -21,7 +22,7 @@ for ok_url in ['https://www.douyin.com/passport/token/beat/web/', 'https://www.d
     check(not pat.search(ok_url), 'not blocked: ' + ok_url.split('.com')[1])
 
 # 各后台网页都挂拦截
-src = {f: (root / 'DouDuo' / f).read_text() for f in ['DouyinFeedView.swift', 'DouyinWebView.swift', 'DouyinLiveChat.swift', 'DouyinMessages.swift', 'DouDuoApp.swift', 'DYAccounts.swift', 'DYAppLogin.swift', 'DYRelogin.swift']}
+src = {f: read_source(root / 'DouDuo' / f) for f in ['DouyinFeedView.swift', 'DouyinWebView.swift', 'DouyinLiveChat.swift', 'DouyinMessages.swift', 'DouDuoApp.swift', 'DYAccounts.swift', 'DYAppLogin.swift', 'DYRelogin.swift']}
 check('DYLogoutBlock.install(in: cfg)  // 后台签名页' in src['DouyinFeedView.swift'], 'signing page blocks logout')
 check(re.search(r'if isChat \{\s*//[^\n]*\n\s*DYLogoutBlock.install\(in: cfg\)', src['DouyinWebView.swift']) is not None, 'chat web blocks logout (only chat)')
 check('DYLogoutBlock.install(in: cfg)\n        web = WKWebView' in src['DouyinLiveChat.swift'], 'live chat blocks logout')

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Compile real conversation time parser with a fixed clock; no network/account writes."""
+from source_files import read_source
 from pathlib import Path
 import os, subprocess
 root = Path(__file__).resolve().parents[1]
-s = (root/'DouDuo/DouyinMessages.swift').read_text()
+s = read_source(root/'DouDuo/DouyinMessages.swift')
 a=s.index('extension DYConversationRow {'); b=s.index('\nenum DYNoticeGroup:',a)
 code='import Foundation\nstruct DYConversationStreak: Codable, Equatable {}\n'+s[s.index('struct DYConversationRow:'):b]+r'''
 let cal = Calendar.current

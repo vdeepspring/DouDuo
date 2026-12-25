@@ -3,6 +3,7 @@
 Requires macOS and the installed Xcode Swift compiler. No network, app build,
 SwiftUI presentation, AVKit, or audible playback is exercised.
 """
+from source_files import read_source
 from pathlib import Path
 import argparse
 import subprocess
@@ -301,7 +302,7 @@ def main():
     args = parser.parse_args()
     app = args.source_root / "DouDuo"
     source = (app / "ShortVideoPlayer.swift").read_text()
-    live = (app / "DouyinLiveRoom.swift").read_text()
+    live = read_source(app / "DouyinLiveRoom.swift")
     playback = extract(source, "final class DDPlayback {")
     reason = extract(source, "enum DDPlaybackPauseReason: Equatable {")
     command = extract(live, "enum DYLiveSceneCommand: Equatable {")

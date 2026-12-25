@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """视频上横滑不再拖进度，左滑进作者主页（首页推荐 / 关注全屏打开），右滑不做事；拖进度用底部进度条。"""
+from source_files import read_source
 import sys, pathlib
 R = pathlib.Path(__file__).resolve().parent.parent / "DouDuo"
-feed = (R / "DouyinFeedView.swift").read_text()
-extras = (R / "DouyinExtras.swift").read_text()
+feed = read_source(R / "DouyinFeedView.swift")
+extras = read_source(R / "DouyinExtras.swift")
 fails = []
 def check(ok, msg):
     print(("PASS " if ok else "FAIL ") + msg)
@@ -54,7 +55,7 @@ check("guard underPushedPage else { leavePage(); return }" in player and "DYPush
       and ".environment(\\.dyUnderPushedPage, homeCovered)" in host and "DYPushedPage.shared.flush()" in host
       and "private var homeCovered: Bool { authorCovers || showMessages || messagesCovering }" in host,
       "进作者页不拆首页播放器，返回从停下的地方接着播；没再出现的页补收尾")
-others = extras + (R / "DouyinMessages.swift").read_text() + (R / "DouyinLiveRoom.swift").read_text()
+others = extras + read_source(R / "DouyinMessages.swift") + read_source(R / "DouyinLiveRoom.swift")
 check(not any(f".sheet(item: ${n}" in others for n in ("authorSheet", "chatAuthor", "author)", "liveAuthor")),
       "作品播放器 / 私信 / 通知 / 直播间点头像也不弹卡片")
 author_screen = extras[extras.index("struct DYAuthorScreen: View"):]

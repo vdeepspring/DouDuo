@@ -2,6 +2,7 @@
 // 「一类」网页接口（批量管理 / 收藏夹 / 合集 / 音乐 / 通知 / 翻译 / 关注请求 / 短链）的请求形状回归。
 // 从生产 Swift 抽 JS，在本地假环境里跑：记录发出的请求、回放给定响应。不碰抖音。
 // 期望形状逐个对照网页版 douyin_web 脚本。
+const { readSource } = require('./source_files.js');
 const fs = require('fs'), path = require('path'), vm = require('vm'), assert = require('assert');
 const src = fs.readFileSync(path.join(__dirname, '../DouDuo/DouyinBridge+Library.swift'), 'utf8');
 const more = fs.readFileSync(path.join(__dirname, '../DouDuo/DouyinBridge+More.swift'), 'utf8');
@@ -127,8 +128,8 @@ const bp = b => new URLSearchParams(b);
     assert(r.sent[0].url.startsWith('/aweme/v1/web/series/cancel/collect/multi/?')); assert.equal(bp(r.sent[0].body).get('series_ids'), 's1');
   });
   await test('界面口径：「更多」里不放收藏类，短链在转发面板，收藏成功弹「加入收藏夹」', async () => {
-    const feed = fs.readFileSync(path.join(__dirname, '../DouDuo/DouyinFeedView.swift'), 'utf8');
-    const msgs = fs.readFileSync(path.join(__dirname, '../DouDuo/DouyinMessages.swift'), 'utf8');
+    const feed = readSource(path.join(__dirname, '../DouDuo/DouyinFeedView.swift'));
+    const msgs = readSource(path.join(__dirname, '../DouDuo/DouyinMessages.swift'));
     for (const t of [feed]) { assert(!/douyin\.more\.(folder|music|mix|shortlink)/.test(t), '更多菜单里不该有收藏类/短链'); }
     assert(/id: "shortlink", title: shortLinking \? "生成中…" : "复制短链"/.test(msgs), '转发面板要有复制短链');
     assert(/DYCollectPrompt\.shared\.show\(id, owner: \.feed\)/.test(feed), '推荐页收藏成功要弹加入收藏夹');

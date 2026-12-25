@@ -15,7 +15,11 @@ enum DDPlaybackPauseReason: Equatable {
 /// 短视频是否继续，由「后台播放」决定。直播是否继续出声，由「后台直播声音」决定。
 /// 音频会话只在短视频后台播放和直播都不需要时才交给其他 App。
 /// 当前绑着锁屏控件的播放器实例；首页和离线页可能同时持有同一视频 ID。
-@MainActor enum DDRemoteOwner { static var instance: UUID? }
+@MainActor enum DDRemoteOwner {
+    static var instance: UUID?
+    /// 锁屏控件已经清空、之后没人再绑过：没开后台播放时换条不用每次重清（约 7ms 主线程）
+    static var cleared = false
+}
 
 final class DDPlayback {
     static let shared = DDPlayback()
@@ -2485,13 +2489,15 @@ struct PlayerPage: View {
          c.changePlaybackPositionCommand, c.changePlaybackRateCommand].forEach { $0.removeTarget(nil); $0.isEnabled = false }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         DDRemoteOwner.instance = nil
+        DDRemoteOwner.cleared = true
     }
 
     private func bindRemote() {
         guard canControlPlayback else { return }
-        guard DDPlayback.bgPlay else { clearRemote(); return }
+        guard DDPlayback.bgPlay else { if !DDRemoteOwner.cleared { clearRemote() }; return }
         let c = MPRemoteCommandCenter.shared()
         DDRemoteOwner.instance = playbackID
+        DDRemoteOwner.cleared = false
         let now = { vlc?.current ?? seamAudio.currentMediaTime ?? player?.currentTime().seconds ?? current }
         func on(_ cmd: MPRemoteCommand, _ f: @escaping (MPRemoteCommandEvent) -> Void) {
             cmd.removeTarget(nil); cmd.isEnabled = true

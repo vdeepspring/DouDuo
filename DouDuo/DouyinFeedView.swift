@@ -368,7 +368,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
             }
         }
         .environment(\.dyOpenCommentAuthor, { a in openAuthorPage(a) })
-        .environment(\.dyOpenSettings, { showSettings = true })
+        .environment(\.dyOpenSettings, DYOpenSettingsAction { showSettings = true })
         .sheet(isPresented: $showSettings, onDismiss: {
             DDPlayback.shared.endSettingsCover(settingsCoverID)
             if feed.offlinePlayback { Task { await updateOfflineFeed(true, refresh: true) } }

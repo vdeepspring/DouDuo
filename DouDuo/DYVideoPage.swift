@@ -659,7 +659,7 @@ struct DYUpstreamVideoPage: View {
             })
         }
         if let openSettings, offlinePlayback?.inLibrary != true {
-            out.append(DYMoreAction(id: "douyin.settings", title: "设置", icon: "gearshape", group: 3, action: openSettings))
+            out.append(DYMoreAction(id: "douyin.settings", title: "设置", icon: "gearshape", group: 3, action: openSettings.open))
         }
         return out
     }

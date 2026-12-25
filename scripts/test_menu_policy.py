@@ -128,7 +128,7 @@ class MenuPolicyTests(unittest.TestCase):
                       "DYStorageScreen(", "DYOfflineDownloadScreen(candidateSource:", "DDUpdateChecker.repoURL",
                       "DDAppVersion.display"):
             self.assertIn(token, screen)
-        self.assertEqual(FEED.count(".environment(\\.dyOpenSettings, { showSettings = true })"), 1)
+        self.assertEqual(FEED.count(".environment(\\.dyOpenSettings, DYOpenSettingsAction { showSettings = true })"), 1)
         self.assertEqual(FEED.count("DYSettingsScreen(onCacheCleared: { focusCurrent() },"), 1)
         load = block(FEED, "func loadMore(_ bridge:")
         self.assertIn("added += fill(want - added)", load)

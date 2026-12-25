@@ -322,5 +322,12 @@ struct DDAboutScreen: View {
 }
 
 extension EnvironmentValues {
-    @Entry var dyOpenSettings: (() -> Void)? = nil
+    @Entry var dyOpenSettings: DYOpenSettingsAction? = nil
+}
+
+/// 「打开设置」。裸闭包放进环境，首页每次重算都算「变了」，所有视频页跟着重算；
+/// 包一层并永远相等，就只在有 / 没有之间变化时才通知。动作只改宿主的 @State，用旧的那份也一样。
+struct DYOpenSettingsAction: Equatable {
+    let open: () -> Void
+    static func == (a: Self, b: Self) -> Bool { true }
 }

@@ -241,7 +241,7 @@ struct DYListPlayer: View {
                 DYLiveModel.log("DDSHAREPLAY close hard-stop")
             }
         }
-        .environment(\.dyOpenSettings, { if !offlineLibrary { showSettings = true } })
+        .environment(\.dyOpenSettings, DYOpenSettingsAction { if !offlineLibrary { showSettings = true } })
         // 评论区点头像 / 昵称：先收评论（底部弹层是全屏覆盖），等它退场再开作者主页，否则主页弹不出来
         .environment(\.dyOpenCommentAuthor, { a in
             guard requireConnection() else { return }

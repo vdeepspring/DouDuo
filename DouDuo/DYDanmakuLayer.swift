@@ -151,9 +151,14 @@ struct DYDanmakuClock {
 /// 轨道按「前一条尾巴已经完全进屏 + 间距」分配，整条视频一次排好（布局只在弹幕列表 / 屏幕宽变化时重算）；
 /// 某个时刻所有轨道都满就丢掉这一条（抖音也是这样）。
 /// 位置用 TimelineView(.animation) 逐帧算（跟屏幕刷新率走，ProMotion 上 120Hz），不靠 SwiftUI 补间动画。
+/// 播放页持有、只由弹幕层在 body 里读的时钟（见 PlayerPage.dmClock）
+@Observable @MainActor final class DYDanmakuClockBox {
+    var clock = DYDanmakuClock()
+}
+
 struct DYDanmakuLayer: View {
     let items: [DYDanmaku]
-    let clock: DYDanmakuClock
+    let clockBox: DYDanmakuClockBox
     let topInset: CGFloat
     /// 这一侧挨着按钮列：字到边上淡掉，不切成半个
     var fadesLeading = false
@@ -193,7 +198,7 @@ struct DYDanmakuLayer: View {
                                                 density: density)
             // 字号变大后轨道变高：按新行高重算这块区域能放几条轨道
             let lanes = min(density.maxLanes, Int(max(0, (region.bottom - region.top) / DYDanmakuStyle.laneHeight)))
-            DYDanmakuLiveSurface(items: renderItems, clock: clock, regionTop: region.top,
+            DYDanmakuLiveSurface(items: renderItems, clock: clockBox.clock, regionTop: region.top,
                                  regionHeight: max(0, region.bottom - region.top), lanes: lanes,
                                  density: density, deduplicate: deduplicate,
                                  fontSize: CGFloat(fontSizeSetting), opacity: CGFloat(opacitySetting),

@@ -537,7 +537,12 @@ struct PlayerPage: View {
     private func rateText(_ r: Double) -> String {
         r == r.rounded() ? String(format: "%.0f×", r) : String(format: "%g×", r)
     }
-    @State private var dmClock = DYDanmakuClock()
+    /// 每 0.25 秒校准一次，只有弹幕层读：放进可观察对象，免得整个播放页跟着每秒重算四次
+    @State private var dmClockBox = DYDanmakuClockBox()
+    private var dmClock: DYDanmakuClock {
+        get { dmClockBox.clock }
+        nonmutating set { dmClockBox.clock = newValue }
+    }
     @State private var timeToken: Any?
     @State private var stallGuard: NSKeyValueObservation?
     /// 等待原因变化也要听：从「评估缓冲速率」变成「怕卡」时 timeControlStatus 不变（一直是 waiting），只听它会漏掉
@@ -732,7 +737,7 @@ struct PlayerPage: View {
             // 沉浸只藏菜单和按钮，弹幕照常显示；弹幕层不吃点击（allowsHitTesting(false)），放开不会挡手势和按钮。
             // 被作者页 / 信息 / 我的盖着时也留着：暂停时切走再回来，屏上的弹幕还在原处
             if (isActive || underPushedPage) && !touchpadEngaged && (!danmaku.isEmpty || dmStress) {
-                DYDanmakuLayer(items: danmaku, clock: dmClock, topInset: topInset,
+                DYDanmakuLayer(items: danmaku, clockBox: dmClockBox, topInset: topInset,
                                fadesLeading: danmakuInsets.leading > 0, fadesTrailing: danmakuInsets.trailing > 0)
                     // 单列侧栏：弹幕只在画面这一侧滚，不进时间 / 按钮那一列
                     .modifier(DDClipIf(on: true))

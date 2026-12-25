@@ -117,16 +117,6 @@ extension DYMessagesScreen {
     }
 }
 
-/// 当前窗口是否处于分屏（窗口比整块屏幕窄）。只用来决定信息/我的页侧栏放哪边。
-enum DYWindowSplit {
-    @MainActor static var isSplit: Bool {
-        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first(where: { $0.activationState == .foregroundActive })
-                ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
-              let window = scene.windows.first(where: \.isKeyWindow) ?? scene.windows.first else { return false }
-        return window.bounds.width < scene.screen.bounds.width - 1
-    }
-}
-
 /// 分享「更多」里的搜索框：UIKit UITextField，出现后主动 becomeFirstResponder（弹键盘），点它也一定能编辑。
 /// 每一步都记日志（DDFWDSEARCH），万一还不出键盘能看出卡在哪。
 struct DYForwardSearchField: UIViewRepresentable {

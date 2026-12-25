@@ -86,15 +86,6 @@ enum DYChatWebBridge {
         guard result as? Bool == true else { throw BridgeError.unavailable }
     }
 
-    static func closeOptions(_ web: WKWebView, id: String) async {
-        _ = try? await web.callAsyncJavaScript(helpersJS + """
-        if (window.__ddNativeChatID === id && document.querySelector('[class*="conversationConversationInfoopen"]')) {
-            invoke(infoToggle());
-        }
-        window.__ddChatOptions = null;
-        """, arguments: ["id": id], contentWorld: .page)
-    }
-
     static func change(_ row: DYConversationRow, action: Action, web: WKWebView) async throws {
         let result = try await web.callAsyncJavaScript(helpersJS + conversationActionJS,
             arguments: ["id": row.id, "name": row.name, "avatar": row.avatar ?? "",

@@ -299,7 +299,12 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
                 return
             }
             if let img = await ImageCache.shared.load(url) {
-                uiImage = img
+                // UIImage(data:) 是懒解码，直接交出去会在主线程解码、卡一下；先在后台解好再上屏
+                let ready = await img.byPreparingForDisplay() ?? img
+                let cost = ready.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
+                ImageCache.shared.storeMemory(ready, for: url, cost: cost)
+                guard !Task.isCancelled else { return }
+                uiImage = ready
             } else {
                 failed = true
             }

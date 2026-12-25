@@ -42,6 +42,21 @@ class AccountSnapshotTests(unittest.TestCase):
         self.assertTrue("extrasAccount" in remove or ("forget(" in remove and "extrasAccount" in forget),
                         "移除账号连快照一起删")
 
+    def test_never_mixes_accounts(self):
+        src = STORE.read_text()
+        body = lambda name: src.split(f"func {name}(", 1)[1].split("\n    }\n", 1)[0]
+        switch = body("switchTo")
+        self.assertLess(switch.index("return false"), switch.index("clearDouyinSession"), "目标登录过期时不能先清掉当前账号")
+        self.assertIn(".matching(session: session)", switch, "切换不带回旧的原生登录")
+        self.assertIn(".matching(session:", body("restoreCurrentIfPossible"), "自动恢复也不带回旧的原生登录")
+        self.assertIn(".matching(session: session)", body("saveExtras"), "存快照时去掉旧的原生登录")
+        self.assertIn("now == session", body("remember"), "读资料期间换了账号就不存")
+        self.assertIn("== session else", body("refreshCurrentSnapshot"), "登录换了人时不能存到原账号名下")
+        out = body("signOut")
+        self.assertLess(out.index("refreshCurrentSnapshot"), out.index("let leaving"), "退出前先核对是谁")
+        callers = "".join(p.read_text() for p in (ROOT / "DouDuo").glob("*.swift"))
+        self.assertNotRegex(callers, r"\.remember\(\w+\)", "记账号必须带上读资料前的 sessionid")
+
 
 if __name__ == "__main__":
     unittest.main()

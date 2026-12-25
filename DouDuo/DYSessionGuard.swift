@@ -64,6 +64,10 @@ final class DYSessionWatch: NSObject, WKHTTPCookieStoreObserver {
         Task {
             let initial = await DYLoginState.sessionValue()
             last = .some(initial)
+            // 旧版切换账号时带回来的原生登录跟网页登录不是同一份：作废，不然读接口一直用旧的
+            if let initial, let jar = DYCookieJar.shared.value("sessionid"), !jar.isEmpty, jar != initial {
+                DYCookieJar.dropNativeSession(reason: "stale-at-launch")
+            }
             // 冷启动时 sessionid 已经不在（进程被杀前 WebKit 没把它留住）：基线直接是 nil，
             // 后面的 isLoss 永远不成立，Keychain 快照也就没人去用。记录里还有当前账号时在这里自愈一次。
             if Self.shouldRestoreAtLaunch(session: initial, hasCurrentAccount: DYAccountStore.shared.currentID != nil) {

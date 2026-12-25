@@ -123,9 +123,10 @@ private struct DYCommentRecoveryScreen: View {
         busy = true
         defer { busy = false }
         bridge.reload()
+        let session = await DYLoginState.sessionValue()
         if let user = try? await bridge.selfProfile() {
             onVerified(true)
-            await DYAccountStore.shared.remember(user)
+            await DYAccountStore.shared.remember(user, session: session)
             message = "已实际读取账号资料；这不代表评论权限已恢复。草稿保留，请先检查目标评论，不要连续重发。"
         } else {
             onVerified(false)

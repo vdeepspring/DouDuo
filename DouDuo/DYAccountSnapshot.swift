@@ -46,6 +46,15 @@ struct DYAccountLoginExtras: Codable, Equatable {
         return out
     }
 
+    /// 原生登录那一份只在跟网页 cookie 是同一次登录时才算数。
+    /// 以前用原生方式登录、后来在网页里重新登录过的账号，快照里会一直留着旧的那份；切回来时原生请求优先用它，
+    /// 就成了拿旧登录、旧密钥发请求。
+    func matching(session: String?) -> DYAccountLoginExtras {
+        guard nativeJar != nil || nativeTicket != nil || nativeKey != nil else { return self }
+        if let session, !session.isEmpty, nativeJar?["sessionid"] == session { return self }
+        return DYAccountLoginExtras(webStorage: webStorage)
+    }
+
     /// 日志用：只给条数和 8 位短哈希，不记任何原文
     var logSummary: String {
         let joined = webStorage.keys.sorted().map { "\($0)=\(webStorage[$0] ?? "")" }.joined(separator: "&")
@@ -104,6 +113,10 @@ enum DYAccountSnapshotTests {
         var newerNative = native; newerNative.nativeKey = "k2"
         let m2 = old.merging(newer: newerNative)
         check(m2.nativeKey == "k2" && m2.webStorage == web, "只读到原生部分时网页部分沿用")
+
+        check(native.matching(session: "s1") == native, "同一次登录：原生部分留着")
+        check(old.matching(session: "s2") == DYAccountLoginExtras(webStorage: web), "后来重新登录过：旧的原生部分不带回来，网页密钥留着")
+        check(!native.matching(session: nil).hasNativeLogin && !native.matching(session: "").hasNativeLogin, "没有网页登录可核对时不带回原生部分")
 
         let coded = try? JSONDecoder().decode(DYAccountLoginExtras.self, from: JSONEncoder().encode(old))
         check(coded == old, "能存能读回")

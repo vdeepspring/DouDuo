@@ -30,6 +30,8 @@ final class DYAccountStore: ObservableObject {
     private static let autoRestoreCooldown: TimeInterval = 60 * 60
     private static var lastAutoRestore = Date.distantPast
     private var autoSaveStarted = false
+    /// 正在切换 / 退出：cookie 换到一半，这时不能存快照
+    private var changing = false
 
     init() {
         if let d = UserDefaults.standard.data(forKey: Self.listKey),
@@ -51,7 +53,11 @@ final class DYAccountStore: ObservableObject {
                                        "secure": true, "httpOnly": true, "expires": Date().addingTimeInterval(86400).timeIntervalSince1970]]
             if let d = try? JSONSerialization.data(withJSONObject: c) { Self.keychainSet(d, account: uid) }
             // 每个假账号一份假的安全 SDK 密钥：切换后看 webRestored 条数 / 签名页 DDKEYS 的 sdkN 是否跟着换
-            let extras = DYAccountLoginExtras(webStorage: ["security-sdk/dd_fake_\(uid)": "fake-\(uid)"])
+            // 乙再带一份对不上的旧原生登录：切过去日志里应是 native=0
+            var extras = DYAccountLoginExtras(webStorage: ["security-sdk/dd_fake_\(uid)": "fake-\(uid)"])
+            if uid == "1002" {
+                extras.nativeJar = ["sessionid": "fake-old"]; extras.nativeTicket = Data("{\"ticket\":\"t\",\"tsSign\":\"s\"}".utf8); extras.nativeKey = "k"
+            }
             if let d = try? JSONEncoder().encode(extras) { Self.keychainSet(d, account: Self.extrasAccount(uid)) }
             accounts.append(DYSavedAccount(id: uid, name: name, avatar: nil, secUid: "sec\(uid)", savedAt: Date()))
         }
@@ -65,17 +71,20 @@ final class DYAccountStore: ObservableObject {
 
     // MARK: 登录后记账号
 
-    /// 当前登录的人：把这份登录 cookie 存起来（同一个 uid 覆盖）
-    func remember(_ user: DYUser) async {
-        guard !user.uid.isEmpty else { return }
+    /// 当前登录的人：把这份登录 cookie 存起来（同一个 uid 覆盖）。
+    /// `session` 是读这份资料之前的 sessionid。读资料要一两秒，期间换了账号的话，手里的资料是上一个人的、
+    /// cookie 已经是下一个人的，存下去就串号了，所以对不上就不存。
+    func remember(_ user: DYUser, session: String?) async {
+        guard !user.uid.isEmpty, !changing else { return }
         let cookies = await Self.douyinCookies()
-        guard cookies.contains(where: { $0.name == "sessionid" && !$0.value.isEmpty }) else { return }
-        guard let blob = Self.encode(cookies) else { return }
+        guard let now = Self.loginSession(cookies), let blob = Self.encode(cookies), !changing else { return }
+        guard now == session else { DYLiveModel.log("DDACCOUNT remember skipped: session changed"); return }
         Self.keychainSet(blob, account: user.uid)
         await Self.saveExtras(uid: user.uid, cookies: cookies)
         let entry = DYSavedAccount(id: user.uid, name: user.name, avatar: user.avatar, secUid: user.secUid, savedAt: Date())
         if let i = accounts.firstIndex(where: { $0.id == user.uid }) { accounts[i] = entry } else { accounts.append(entry) }
-        currentID = user.uid
+        // 存快照这一会儿里可能刚好点了切换：账号照样留在列表里，但当前账号以切换的为准
+        if await DYLoginState.sessionValue() == session, !changing { currentID = user.uid }
         persist()
         DYLiveModel.log("DDACCOUNT remember uid=…\(user.uid.suffix(4)) n=\(accounts.count) cookies=\(cookies.count)")
     }
@@ -85,19 +94,26 @@ final class DYAccountStore: ObservableObject {
     /// 切到存着的账号：整份登录快照换回去——cookie、网页安全 SDK 的密钥、原生扫码登录的 cookie 罐 / 票据 / 私钥。
     /// 只换 cookie 不够：登录绑着设备密钥，对不上的话写操作失败、严重时抖音直接作废登录（见 DYAccountLoginExtras）。
     func switchTo(_ account: DYSavedAccount) async -> Bool {
-        guard let blob = Self.keychainGet(account: account.id), let cookies = Self.decode(blob), !cookies.isEmpty else {
-            DYLiveModel.log("DDACCOUNT switch missing uid=…\(account.id.suffix(4))")
+        // 存着的登录没了或已过期：现在这个账号不动，直接告诉用户切不过去
+        guard let blob = Self.keychainGet(account: account.id),
+              let cookies = Self.decode(blob)?.filter({ $0.expiresDate.map { $0 > Date() } ?? true }),
+              let session = Self.loginSession(cookies) else {
+            DYLiveModel.log("DDACCOUNT switch missing-or-expired uid=…\(account.id.suffix(4))")
             return false
         }
         // 先把当前账号的最新快照存一下（抖音会续期 cookie / 票据，别拿旧的覆盖）
         await refreshCurrentSnapshot()
-        let extras = Self.loadExtras(account.id)
+        changing = true
+        defer { changing = false }
+        let extras = Self.loadExtras(account.id).matching(session: session)
         await Self.clearDouyinSession()
         Self.clearNativeLogin()
         let store = WKWebsiteDataStore.default().httpCookieStore
         for c in cookies { await store.setCookie(c) }
         if extras.hasNativeLogin { Self.importNativeLogin(extras) }
-        let restored = await Self.restoreWebStorage(extras.webStorage)
+        var restored = await Self.restoreWebStorage(extras.webStorage)
+        // 密钥没写回去就用新登录，写操作会失败，再试一次
+        if restored == nil { restored = await Self.restoreWebStorage(extras.webStorage) }
         currentID = account.id
         persist()
         Self.clearAccountCaches()
@@ -112,9 +128,12 @@ final class DYAccountStore: ObservableObject {
     /// - forget = true（「退出当前账号」）：连同本机存的登录信息、消息缓存一起删掉，账号从列表移除
     /// - forget = false（添加账号 / 重新登录前）：只清本机登录态，账号留在列表里可以切回来
     func signOut(forget: Bool = false) async {
+        // 退出当前账号也要先核对：刚换人登录还没记下来时，currentID 还是上一个人，会删错账号
+        await refreshCurrentSnapshot()
+        changing = true
+        defer { changing = false }
         let leaving = currentID
         let scope = DYMessageCache.scope(of: await Self.douyinCookies())
-        if !forget { await refreshCurrentSnapshot() }
         await Self.clearDouyinSession()
         // 原生扫码登录那一份也要清：不清的话原生请求仍按上一个账号发
         Self.clearNativeLogin()
@@ -149,11 +168,18 @@ final class DYAccountStore: ObservableObject {
         keychainDelete(account: id + "#opendy")
     }
 
-    /// 当前账号的 cookie 刷新一份进 Keychain（只有当前 sessionid 属于记录的那个账号才存）
+    /// 当前账号的 cookie 刷新一份进 Keychain（只有当前 sessionid 属于记录的那个账号才存）。
+    /// sessionid 跟存着的不一样（刚重新登录，或换了个人登录还没记下来）就先问清楚是谁，再存到那个人名下。
     private func refreshCurrentSnapshot() async {
-        guard let id = currentID, accounts.contains(where: { $0.id == id }) else { return }
+        guard !changing, currentID == nil || accounts.contains(where: { $0.id == currentID }) else { return }
         let cookies = await Self.douyinCookies()
-        guard cookies.contains(where: { $0.name == "sessionid" && !$0.value.isEmpty }), let blob = Self.encode(cookies) else { return }
+        guard let session = Self.loginSession(cookies), let blob = Self.encode(cookies), !changing else { return }
+        guard let id = currentID,
+              Self.keychainGet(account: id, quiet: true).flatMap(Self.decode).flatMap(Self.loginSession) == session else {
+            if let me = try? await DouyinBridge.primary?.selfProfile() { await remember(me, session: session) }
+            else { DYLiveModel.log("DDACCOUNT snapshot skipped: unknown session owner") }
+            return
+        }
         Self.keychainSet(blob, account: id)
         await Self.saveExtras(uid: id, cookies: cookies)
     }
@@ -165,7 +191,7 @@ final class DYAccountStore: ObservableObject {
         autoSaveStarted = true
         Task { @MainActor [weak self] in
             while let self {
-                if UIApplication.shared.applicationState == .active { await self.refreshCurrentSnapshot() }
+                if UIApplication.shared.applicationState == .active, !DYSessionWatch.shared.loginScreenOpen { await self.refreshCurrentSnapshot() }
                 try? await Task.sleep(for: .seconds(5 * 60))
             }
         }
@@ -188,9 +214,11 @@ final class DYAccountStore: ObservableObject {
         Self.lastAutoRestore = now
         let store = WKWebsiteDataStore.default().httpCookieStore
         for c in cookies { await store.setCookie(c) }
-        let extras = Self.loadExtras(id)
+        let extras = Self.loadExtras(id).matching(session: Self.loginSession(cookies))
         if extras.hasNativeLogin { Self.importNativeLogin(extras) }
         _ = await Self.restoreWebStorage(extras.webStorage)
+        DYNativeCookies.invalidate()
+        DYTicketStore.invalidate()
         let value = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
             .first { $0.name == "sessionid" && $0.domain.hasSuffix("douyin.com") && !$0.value.isEmpty }?.value
         DYLiveModel.log("DDACCOUNT auto-restore uid=…\(id.suffix(4)) \(extras.logSummary) session=\(value == nil ? "fail" : "ok")")
@@ -213,7 +241,7 @@ final class DYAccountStore: ObservableObject {
            let raw = try? await web.callAsyncJavaScript(DYWebStorageScript.read, contentWorld: .page) as? [String: Any] {
             out.webStorage = DYAccountLoginExtras.filterWebStorage(raw)
         }
-        let session = cookies.first { $0.name == "sessionid" }?.value
+        let session = loginSession(cookies)
         if let st = DYNativeTicket.exportState(), let jarSession = DYCookieJar.shared.value("sessionid"), jarSession == session {
             out.nativeJar = DYCookieJar.shared.cookies
             out.nativeTicket = st.ticket
@@ -223,7 +251,11 @@ final class DYAccountStore: ObservableObject {
     }
 
     private static func saveExtras(uid: String, cookies: [HTTPCookie]) async {
-        let merged = loadExtras(uid).merging(newer: await captureExtras(cookies: cookies))
+        let session = loginSession(cookies)
+        let captured = await captureExtras(cookies: cookies)
+        // 读网页密钥期间换了账号：读到的可能是下一个人的，不存
+        guard await DYLoginState.sessionValue() == session else { return }
+        let merged = loadExtras(uid).merging(newer: captured).matching(session: session)
         guard let d = try? JSONEncoder().encode(merged) else { return }
         keychainSet(d, account: extrasAccount(uid))
         DYLiveModel.log("DDACCOUNT extras saved uid=…\(uid.suffix(4)) \(merged.logSummary)")
@@ -261,6 +293,11 @@ final class DYAccountStore: ObservableObject {
 
     static func douyinCookies() async -> [HTTPCookie] {
         await WKWebsiteDataStore.default().httpCookieStore.allCookies().filter { isDouyin($0.domain) }
+    }
+
+    /// 这批 cookie 是哪次登录，口径同 DYLoginState
+    private static func loginSession(_ cookies: [HTTPCookie]) -> String? {
+        cookies.first { $0.name == "sessionid" && $0.domain.hasSuffix("douyin.com") && !$0.value.isEmpty }?.value
     }
 
     private static func isDouyin(_ domain: String) -> Bool {
@@ -408,6 +445,7 @@ struct DYAccountsScreen: View {
                             .accessibilityIdentifier("douyin.account.signout")
                     }
                 }
+                .disabled(working != nil)
                 if let failed { Section { Text(failed).foregroundStyle(.red).font(.footnote) } }
             }
             #if DEBUG

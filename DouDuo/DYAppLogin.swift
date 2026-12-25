@@ -183,12 +183,13 @@ private final class DYLoginController: UIViewController, WKNavigationDelegate, W
         if fresh { DYOpenDyLogin.shared.approve(session) }
         // 之前原生扫码留下的会话必须作废，后续请求才会按这次网页登录的 cookie / 签名走
         if session != DYCookieJar.shared.value("sessionid") { DYCookieJar.dropNativeSession(reason: "web-login") }
+        if fresh { DYNativeIM.shared.resetForAccountChange() }   // 可能换了个人登录
         DYNativeCookies.invalidate()
         DYAccountStore.sessionDidChange()
         // 登录成功当场存一份快照，之后 cookie 被清才恢复得了
         Task { @MainActor in
             if let me = try? await DouyinBridge.primary?.selfProfile() {
-                await DYAccountStore.shared.remember(me)
+                await DYAccountStore.shared.remember(me, session: session)
             } else {
                 DYLiveModel.log("DDAPPLOGIN remember skipped: profile unavailable")
             }

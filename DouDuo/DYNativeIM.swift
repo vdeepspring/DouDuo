@@ -384,6 +384,7 @@ final class DYNativeIM {
         selfUID = 0
         conversations = [:]
         identityCache = nil
+        followFresh = []   // 关注关系是上一个人的，重新查
     }
 
     /// 在隐藏网页（www.douyin.com）里发一个 XHR：网页安全 SDK 会像官方页面一样自动补票据签名、a_bogus、msToken。

@@ -34,6 +34,7 @@ struct DYMineScreen: View {
     /// App 内登录页（DYAppLoginScreen）：只在点「去登录」或添加账号时打开，不自动弹
     @State private var showLogin = false
     @State private var showAccounts = false
+    @ObservedObject private var accountStore = DYAccountStore.shared
     /// 发布作品：开抖音创作者中心的上传页（DYUploadScreen），关掉后刷新作品列表
     @State private var showUpload = false
     /// 批量管理（作品 / 喜欢 / 收藏）：多选后删除、改可见范围、取消喜欢 / 收藏、放进收藏夹
@@ -128,13 +129,16 @@ struct DYMineScreen: View {
         }
         #endif
         let previous = user
+        let session = await DYLoginState.sessionValue()
         do {
             let u = try await bridge.selfProfile()
+            // 读资料期间换了账号：这份是上一个人的，不能显示也不能存，accountChanged 会重新读
+            guard await DYLoginState.sessionValue() == session else { return }
             user = u; userErr = nil
             Self.cachedUser = u
             // 作品 / 喜欢列表按 sec_uid 拉：以刚读到的当前账号为准
             bridge.selfSecCache = u.secUid
-            await DYAccountStore.shared.remember(u)   // 登录过的账号存起来，之后可直接切换
+            await DYAccountStore.shared.remember(u, session: session)   // 登录过的账号存起来，之后可直接切换
         } catch {
             // 有缓存资料时网络抖一下不顶掉页面
             if user == nil { userErr = error.localizedDescription }
@@ -227,6 +231,9 @@ struct DYMineScreen: View {
                 open = DYListTarget(title: "评论布局回归", items: [item], start: 0, model: nil)
                 return
             }
+            #endif
+            #if DEBUG
+            accountStore.seedFakeAccountsIfNeeded()
             #endif
             DYLiveModel.log("DDMINE appear cachedUser=\(user != nil) lists=\(models.count)")
             await loadSelf()
@@ -591,6 +598,11 @@ struct DYMineScreen: View {
                 Text(e.contains("未登录") ? "还没登录抖音" : e).foregroundStyle(Color.primary.opacity(0.8)).font(.subheadline)
                 Button("去登录") { showLogin = true }.buttonStyle(.borderedProminent).tint(.pink)
                     .accessibilityIdentifier("douyin.mine.login")
+                // 切到的账号登录已失效时，名字旁的切换入口不在，没有这个就切不回别的账号
+                if !accountStore.accounts.isEmpty {
+                    Button("切换账号") { showAccounts = true }.font(.subheadline)
+                        .accessibilityIdentifier("douyin.mine.accounts")
+                }
             }
             .frame(maxWidth: .infinity).padding(.vertical, 12)
         } else {

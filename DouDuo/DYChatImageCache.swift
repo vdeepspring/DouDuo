@@ -27,12 +27,6 @@ final class DYChatImageCache {
             io.async { continuation.resume(returning: DYStorageFiles.resetCacheDirectory(directory)) }
         }
     }
-    private lazy var session: URLSession = {
-        let cfg = URLSessionConfiguration.default
-        cfg.httpMaximumConnectionsPerHost = 4
-        cfg.requestCachePolicy = .returnCacheDataElseLoad
-        return URLSession(configuration: cfg)
-    }()
 
     private init() {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -111,8 +105,8 @@ final class DYChatImageCache {
 
 /// 网页里 ddimg:// 的响应者
 final class DYChatImageSchemeHandler: NSObject, WKURLSchemeHandler {
-    private nonisolated(unsafe) static var hits = 0
-    private nonisolated(unsafe) static var misses = 0
+    /// 还等着回图的任务。网页中途取消后再往里回数据，WebKit 会直接抛异常闪退
+    private var live = Set<ObjectIdentifier>()
     private let queue = DispatchQueue(label: "chat-image-loader", qos: .utility)
 
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
@@ -124,7 +118,7 @@ final class DYChatImageSchemeHandler: NSObject, WKURLSchemeHandler {
             task.didFailWithError(URLError(.badURL))
             return
         }
-        Self.misses += 1
+        live.insert(ObjectIdentifier(task))
         var req = URLRequest(url: URL(string: original) ?? url)
         req.setValue("https://www.douyin.com/", forHTTPHeaderField: "Referer")
         req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1",
@@ -134,7 +128,6 @@ final class DYChatImageSchemeHandler: NSObject, WKURLSchemeHandler {
         queue.async {
             // 磁盘读（以及回写修改时间）放到队列：原来在主线程同步读，聊天页滚动时每张图都卡一下
             if let cached = DYChatImageCache.shared.cachedData(for: key) {
-                Self.hits += 1
                 DispatchQueue.main.async {
                     self.respond(task, url: url, data: cached, fromCache: true)
                 }
@@ -151,6 +144,7 @@ final class DYChatImageSchemeHandler: NSObject, WKURLSchemeHandler {
             sem.wait()
             DispatchQueue.main.async {
                 guard let data = payload, code == 200, !data.isEmpty else {
+                    guard self.live.remove(ObjectIdentifier(task)) != nil else { return }
                     task.didFailWithError(URLError(.resourceUnavailable))
                     return
                 }
@@ -160,9 +154,10 @@ final class DYChatImageSchemeHandler: NSObject, WKURLSchemeHandler {
         }
     }
 
-    func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
+    func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) { live.remove(ObjectIdentifier(task)) }
 
     private func respond(_ task: WKURLSchemeTask, url: URL, data: Data, fromCache: Bool) {
+        guard live.remove(ObjectIdentifier(task)) != nil else { return }
         let mime: String
         switch data.prefix(4) {
         case let d where d.starts(with: [0xFF, 0xD8, 0xFF, 0xDB]): mime = "image/jpeg"

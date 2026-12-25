@@ -94,8 +94,6 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
     private var showSearch: Bool { searchSession != nil }
     @State var lastFeedPull = Date.distantPast
     @State private var showMine = false
-    /// 顶栏「我的」按钮用的账号头像
-    @State private var myUser: DYUser?
     /// 作者主页。点头像 = 内外屏都是从右侧推入的整页；
     /// 视频上左滑 = 内屏等宽屏开右侧 1/3 栏、视频照播，外屏等窄屏也是整页
     @State private var authorFullTarget: DYAweme.Author?
@@ -319,7 +317,7 @@ struct DYUpstreamFeedScreen: DYRecommendFeedHost {
         // 签名网页放在导航外面：推入作者页时首页会被系统移走，网页跟着走就取不到数据了
         .background(DouyinBridgeHost(bridge: bridge).frame(width: 1, height: 1).allowsHitTesting(false))
         .modifier(DYFeedLifecycle(host: self, feed: feed, live: live, handoffID: handoffID, settingsCoverID: settingsCoverID,
-                                  onLaunch: { Task { myUser = try? await bridge.selfProfile() } },
+                                  onLaunch: { Task { _ = try? await bridge.selfProfile() } },
                                   debugOpen: debugOpen))
     }
 

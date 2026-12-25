@@ -2,7 +2,8 @@ import AVFoundation
 import Foundation
 import Synchronization
 
-/// 浏览会话保存在 Application Support，不随视频缓存清理或系统回收而丢失。
+#if DEBUG
+/// 当前浏览到哪条，写进 Application Support 的 feed-session.json。App 自己不读，只给折叠屏回归脚本核对。
 struct DYFeedSession: Codable {
     var items: [DYAweme]
     var currentID: String
@@ -12,12 +13,6 @@ struct DYFeedSession: Codable {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("feed-session.json")
-    }
-    static func load() -> DYFeedSession? {
-        guard let data = try? Data(contentsOf: url),
-              let session = try? JSONDecoder().decode(Self.self, from: data),
-              session.items.contains(where: { $0.id == session.currentID }) else { return nil }
-        return session
     }
     private static let saveQueue = DispatchQueue(label: "douduo.feed.session", qos: .utility)
     private static let pendingLock = NSLock()
@@ -45,6 +40,7 @@ struct DYFeedSession: Codable {
         catch { DYLiveModel.log("DDSESSION 保存失败 \(error.localizedDescription)") }
     }
 }
+#endif
 
 actor DYVideoCache {
     static let shared = DYVideoCache()

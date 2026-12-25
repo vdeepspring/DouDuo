@@ -664,7 +664,9 @@ extension DYRecommendFeedHost {
             positions[id] = max(0, DDNowPlaying.time)
         }
         feed.noteCurrent(id, positions: positions)   // 切换界面模式后另一套根视图接手（main f76e636）
+        #if DEBUG
         DYFeedSession(items: feed.items, currentID: id, positions: positions).saveInBackground()
+        #endif
     }
 
     func showToast(_ s: String) { feed.showToast(s) }

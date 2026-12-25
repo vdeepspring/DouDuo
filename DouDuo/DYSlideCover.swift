@@ -5,11 +5,13 @@ import UIKit
 /// 作者主页、作者页里点开的作品都走这里；首页点头像走 DYPagePush（系统导航，方向一样）
 extension View {
     /// 页面里要关掉自己时调用给进去的 close，不要用环境里的 dismiss：环境值是从外面整份带进来的，会关错页
+    /// slidesFirst：搭起来要一百多毫秒的重页面（视频播放页）给一个底色，先让这张底滑起来再装内容，
+    /// 不然点下去要等整页搭完才动
     func dySlideCover<Item: Identifiable, Page: View>(
-        item: Binding<Item?>, onDismiss: (() -> Void)? = nil,
+        item: Binding<Item?>, slidesFirst: UIColor? = nil, onDismiss: (() -> Void)? = nil,
         @ViewBuilder page: @escaping (Item, _ close: @escaping () -> Void) -> Page
     ) -> some View {
-        background(DYSlidePresenter(item: item, onDismiss: onDismiss, page: page).allowsHitTesting(false).accessibilityHidden(true))
+        background(DYSlidePresenter(item: item, slidesFirst: slidesFirst, onDismiss: onDismiss, page: page).allowsHitTesting(false).accessibilityHidden(true))
     }
 }
 
@@ -21,6 +23,7 @@ struct DYSlideBackBlockedKey: PreferenceKey {
 
 private struct DYSlidePresenter<Item: Identifiable, Page: View>: UIViewControllerRepresentable {
     @Binding var item: Item?
+    let slidesFirst: UIColor?
     let onDismiss: (() -> Void)?
     let page: (Item, @escaping () -> Void) -> Page
 
@@ -42,6 +45,7 @@ private struct DYSlidePresenter<Item: Identifiable, Page: View>: UIViewControlle
                 AnyView(page(target, close).modifier(DYSlideEnvironment(outer: env)))
             })
         }
+        c.slidesFirst = slidesFirst
         c.onGone = { id in
             if let now = item, AnyHashable(now.id) == id { item = nil }
             onDismiss?()
@@ -59,6 +63,7 @@ private struct DYSlidePresenter<Item: Identifiable, Page: View>: UIViewControlle
         weak var anchor: UIViewController?
         var wanted: (id: AnyHashable, make: (@escaping () -> Void) -> AnyView)?
         var onGone: (AnyHashable) -> Void = { _ in }
+        var slidesFirst: UIColor?
         private(set) var shown: DYSlideHost?
         private var shownID: AnyHashable?
         private var retrying = false
@@ -74,6 +79,7 @@ private struct DYSlidePresenter<Item: Identifiable, Page: View>: UIViewControlle
             guard anchor.viewIfLoaded?.window != nil, anchor.presentedViewController == nil,
                   anchor.transitionCoordinator == nil else { return retry() }
             let host = DYSlideHost(page: AnyView(EmptyView()))
+            if let slidesFirst { host.holdContent(over: slidesFirst) }
             host.show(wanted.make { [weak host] in host?.close() })
             host.onGone = { [weak self] in self?.gone() }
             shown = host
@@ -126,6 +132,9 @@ final class DYSlideHost: UIHostingController<AnyView>, UIViewControllerTransitio
     private var backBlocked = false
     private var closing = false
     private var edge: DYEdgeBackDrag?
+    /// 等滑入开始才装的内容；holding 为真时 show 只记下最新的一份
+    private var held: AnyView?
+    private var holding = false
 
     init(page: AnyView) {
         super.init(rootView: AnyView(EmptyView()))
@@ -136,7 +145,23 @@ final class DYSlideHost: UIHostingController<AnyView>, UIViewControllerTransitio
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
+    /// 先只有一张底色，滑入动画交出去之后再装内容
+    func holdContent(over color: UIColor) {
+        holding = true
+        view.backgroundColor = color
+        // 系统万一没走滑入（没调动画），也不能一直空着
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.releaseContent() }
+    }
+
+    private func releaseContent() {
+        guard holding else { return }
+        holding = false
+        if let held { show(held) }
+        held = nil
+    }
+
     func show(_ page: AnyView) {
+        guard !holding else { held = page; return }
         rootView = AnyView(page.onPreferenceChange(DYSlideBackBlockedKey.self) { [weak self] blocked in
             MainActor.assumeIsolated { self?.backBlocked = blocked }
         })
@@ -182,7 +207,16 @@ final class DYSlideHost: UIHostingController<AnyView>, UIViewControllerTransitio
 
     func animationController(forPresented presented: UIViewController, presenting: UIViewController,
                              source: UIViewController) -> UIViewControllerAnimatedTransitioning? {
-        DYSlideTransition(presenting: true)
+        let t = DYSlideTransition(presenting: true)
+        t.onStart = { [weak self] in
+            // 先把动画提交给系统，再占主线程搭页面：滑动由系统播，不受影响
+            DispatchQueue.main.async {
+                CATransaction.flush()
+                DYOpenProbe.slide()
+                self?.releaseContent()
+            }
+        }
+        return t
     }
 
     func animationController(forDismissed dismissed: UIViewController) -> UIViewControllerAnimatedTransitioning? {
@@ -264,6 +298,7 @@ final class DYSlideHost: UIHostingController<AnyView>, UIViewControllerTransitio
     private var under: UIView?
     private var width: CGFloat = 1
     var onEnd: ((Bool) -> Void)?
+    var onStart: (() -> Void)?
 
     init(presenting: Bool) { self.presenting = presenting }
 
@@ -273,6 +308,7 @@ final class DYSlideHost: UIHostingController<AnyView>, UIViewControllerTransitio
         setUp(context)
         place(presenting ? width : 0)
         run(to: presenting ? 0 : width, velocity: 0, done: true)
+        onStart?()
     }
 
     func startInteractiveTransition(_ context: UIViewControllerContextTransitioning) {
@@ -341,6 +377,7 @@ final class DYSlideHost: UIHostingController<AnyView>, UIViewControllerTransitio
         for v in [top, under] { v?.transform = .identity }
         top?.layer.cornerRadius = 0
         top?.layer.masksToBounds = false
+        if presenting { DYOpenProbe.slid() }
         onEnd?(done)
         context?.completeTransition(done)
         context = nil

@@ -1089,7 +1089,7 @@ struct PlayerPage: View {
                 // 画面层真正有帧可显示（isReadyForDisplay）就撤掉封面：预加载 / 本地缓存的视频滑过来就是真画面，
                 // 不再「先闪一下封面再播」
                 ZStack {
-                    VideoSurface(player: player, fillWidth: fills, prefersFill: fillWidth, onReady: { if !firstFrame { firstFrame = true }; layerReady = true; DYReadiness.mark(id) },
+                    VideoSurface(player: player, fillWidth: fills, prefersFill: fillWidth, onReady: { if !firstFrame { firstFrame = true }; layerReady = true; DYOpenProbe.frame(id); DYReadiness.mark(id) },
                                  smooth: smooth, smoothRunning: isActive && hdPlayer == nil && nextPlayer == nil,
                                  pictureInPicture: pictureInPicture,
                                  pictureInPictureEnabled: DYAutoPiP.shortVideoWantsAutomaticPiP(
@@ -2209,6 +2209,7 @@ struct PlayerPage: View {
             }
         }
         hdPlayer?.pause()
+        if player != nil { DYStreamStore.shared.setResting(id, true) }
         #if DEBUG
         ddWrite("DDBG pauseForBackground id=\(id) vlc=\(vlc != nil) av=\(player != nil) rate=\(player?.rate ?? -9) t=\(String(format: "%.1f", player?.currentTime().seconds ?? -1)) active=\(isActive)")
         #endif
@@ -2222,6 +2223,7 @@ struct PlayerPage: View {
         // The registration closure can outlive the view value from onAppear.
         // Read the live state so a previously visible clip cannot resume.
         guard canControlPlayback else { return }
+        DYStreamStore.shared.setResting(id, false)
         if pictureInPicture.active {
             userPaused = (player?.rate ?? 0) == 0
             isPlaying = !userPaused

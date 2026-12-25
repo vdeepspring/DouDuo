@@ -30,7 +30,10 @@ struct DYListErrorRow: View {
 }
 
 /// 网格里此刻在屏上的格子。只记账不触发重画，不然滚动时每进出一格都要重算整个网格
-private final class DYVisibleCells { var ids: Set<String> = [] }
+private final class DYVisibleCells {
+    var ids: Set<String> = []
+    var settle: Task<Void, Never>?
+}
 
 struct DYGrid: View {
     let items: [DYAweme]
@@ -45,6 +48,8 @@ struct DYGrid: View {
     var onRemove: ((DYAweme) -> Void)? = nil
     /// 作者主页：刚刚看过的那条（同抖音：格子上标「刚刚看过」，不在屏上时底部给一键定位）
     var focusID: String? = nil
+    /// 滚动停稳后报一次屏幕上看得到的作品（从上到下），用来提前下开头
+    var onVisible: (([DYAweme]) -> Void)? = nil
     /// 传了就支持下拉刷新（系统下拉转圈，等它返回才收起）
     var onRefresh: (() async -> Void)? = nil
     /// 批量管理：非 nil 时进入多选，点格子切换勾选，不再打开播放
@@ -82,6 +87,7 @@ struct DYGrid: View {
             .id(a.id)
             .onAppear {
                 visible.ids.insert(a.id)
+                reportVisible()
                 if a.id == focusID { focusVisible = true }
             }
             .onDisappear {
@@ -95,6 +101,16 @@ struct DYGrid: View {
             }
         } else {
             button
+        }
+    }
+
+    /// 还在滚就一直往后推，停下 0.4 秒没有新格子进来才报
+    private func reportVisible() {
+        guard let onVisible else { return }
+        visible.settle?.cancel()
+        visible.settle = Task { @MainActor [visible, items] in
+            do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+            onVisible(items.filter { visible.ids.contains($0.id) })
         }
     }
 

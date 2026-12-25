@@ -37,6 +37,7 @@ struct DYAuthorScreen: View {
     @State private var blockBusy = false
     @State private var confirmBlock = false
     @State private var player: DYAuthorPlay?
+    @State private var warmer = DYWorkWarmer()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -86,9 +87,11 @@ struct DYAuthorScreen: View {
                 Text(followMsg).font(.dyNote).foregroundStyle(.orange)
             }
             DYGrid(items: posts, hasMore: hasMore, loading: loading || !postsSettled, error: postErr, onLoadMore: { requestMore() }, onOpen: { i in
+                DYOpenProbe.tap(posts[i].id, warm: DYWorkWarmer.state(posts[i]))
+                warmer.open(posts[i])
                 onWorkPresentationChange?(true)
                 player = DYAuthorPlay(playback: DYListPlayback(items: posts, start: i))
-            }, focusID: recentID)
+            }, focusID: recentID, onVisible: { warmer.warm($0) })
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityIdentifier("douyin.author.works")
         }
@@ -124,10 +127,13 @@ struct DYAuthorScreen: View {
         } message: {
             Text(blocked ? "解除拉黑后，对方可以搜索到你，可以给你发私信" : "拉黑后，对方将无法搜索到你，也不能给你发私信")
         }
-        .dySlideCover(item: $player, onDismiss: {
+        .onDisappear { warmer.stop() }
+        .dySlideCover(item: $player, slidesFirst: .black, onDismiss: {
             onWorkPresentationChange?(false)
             // 从主页点开作品看完回来：「刚刚看过」换成最后停留的那条
             let last = DDNowPlaying.id
+            DYStreamStore.shared.deactivate(last)
+            warmer.resume()
             if !last.isEmpty, posts.contains(where: { $0.id == last }) { recentID = last }
         }) { p, closePlayer in
             DYListPlayer(bridge: bridge, title: author.name.isEmpty ? "作品" : author.name, playback: p.playback,
@@ -301,6 +307,67 @@ struct DYAuthorScreen: View {
         } catch {
             followMsg = error.localizedDescription
         }
+    }
+}
+
+/// 作品网格的预取：停稳后把屏幕上看得到的几条的开头先下好，点开就有画面。
+/// 只在 Wi-Fi 下提前下；用流量时不提前下，点下去那一刻才开始
+@MainActor
+final class DYWorkWarmer {
+    /// 外屏一屏 9 格，内屏竖拿更多：最多备 12 条，免得一页作品就占满流量和缓存
+    private static let limit = 12
+    /// 够播两三秒，后面的点开后再下
+    private static let headBytes: Int64 = 1024 * 1024
+    private var task: Task<Void, Never>?
+    private var visible: [DYAweme] = []
+
+    func warm(_ visible: [DYAweme]) {
+        self.visible = visible
+        task?.cancel()
+        guard !DYNetPath.shared.cellular, ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue else { return }
+        let list = visible.prefix(Self.limit).compactMap { a in Self.remote(a).map { (a, $0) } }
+        guard !list.isEmpty else { return }
+        task = Task(priority: .utility) {
+            // 两路并排，再多会跟正在播的抢
+            await withTaskGroup(of: Void.self) { group in
+                for lane in 0..<2 {
+                    group.addTask {
+                        for (i, one) in list.enumerated() where i % 2 == lane {
+                            guard !Task.isCancelled else { return }
+                            await DYStreamLoader.shared.fillHead(one.0, remote: one.1, media: Self.headBytes)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 看完一条回到主页：接着把没下完的备好（下好的会直接跳过）
+    func resume() { warm(visible) }
+
+    func stop() { task?.cancel(); task = nil }
+
+    /// 点开了：别的先停，马上开始下这条，不等播放页搭好
+    func open(_ item: DYAweme) {
+        stop()
+        guard let url = Self.remote(item) else { return }
+        DYStreamStore.shared.register(item, remote: url)
+        DYStreamStore.shared.activate(item.id)
+    }
+
+    /// 要联网下的地址；图文、已经整条缓存好的不用管
+    private static func remote(_ a: DYAweme) -> URL? {
+        guard DYStream.enabled, a.images.isEmpty, DYVideoCache.localURL(a.id) == nil,
+              let url = a.play.flatMap(URL.init(string:)), !url.isFileURL else { return nil }
+        return url
+    }
+
+    /// 日志用：点下去时这条备好了没有
+    static func state(_ a: DYAweme) -> String {
+        guard remote(a) != nil else { return "local" }
+        guard let e = DYStreamStore.shared.entry(forVideo: a.id) else { return "0KB" }
+        e.lock.lock(); defer { e.lock.unlock() }
+        return "\(DYStreamPlan.contiguous(from: 0, in: e.ranges) / 1024)KB"
     }
 }
 

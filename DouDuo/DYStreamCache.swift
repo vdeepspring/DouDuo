@@ -310,6 +310,8 @@ final class DYStreamStore: @unchecked Sendable {
     private var buffered: [String: Double] = [:]
     /// 当前条播放位置最后一次推进的时间：一直不动 = 还没起播 / 卡住等数据
     private var advancedAt = Date.distantPast
+    /// 被作者页等盖住、停着的当前条：位置不动是因为没在播，不是卡住。照常只备正常前瞻那一段
+    private var restingID: String?
     /// 本次运行网络总下载量（日志对比用）
     private(set) var sessionBytes: Int64 = 0
 
@@ -343,7 +345,7 @@ final class DYStreamStore: @unchecked Sendable {
         let previous = currentID
         let moved = previous != id || abs((playhead[id] ?? -1) - seconds) > 0.05
         currentID = id; playhead[id] = seconds
-        if moved { advancedAt = Date() }
+        if moved { advancedAt = Date(); restingID = nil }
         let leaving = previous != id ? entries.values.filter { $0.id == previous } : []
         lock.unlock()
         DYStreamLoader.shared.bump()
@@ -358,6 +360,7 @@ final class DYStreamStore: @unchecked Sendable {
         lock.lock()
         let previous = currentID
         let changed = previous != id
+        restingID = nil
         // 上一条到切走都没再跟 ddstream 要字节 = 预热已缓冲够（或走本地整条），记一笔 src=buffered
         let unmet = changed ? ttfbArmed : nil
         if changed { currentID = id; advancedAt = Date(); if playhead[id] == nil { playhead[id] = seconds }; ttfbArmed = (id, Date()) }
@@ -367,6 +370,30 @@ final class DYStreamStore: @unchecked Sendable {
         if changed { DYStreamLoader.shared.bump(); scheduleTrim() }
         logLeave(leaving)
         if let e = entry(forVideo: id) { DYStreamLoader.shared.pump(e) }
+    }
+
+    /// 盖住停播 / 恢复播放时报一声。以前停着也算「卡住等数据」，一路放开下载（首页那条停着下了 25MB），
+    /// 跟作者页里点开的视频抢网速。位置一动、换条也会自动解除
+    func setResting(_ id: String, _ on: Bool) {
+        lock.lock()
+        if on { if currentID == id { restingID = id } }
+        else if restingID == id { restingID = nil; advancedAt = Date() }
+        lock.unlock()
+        DYStreamLoader.shared.bump()
+    }
+    func isResting(_ id: String) -> Bool { lock.lock(); defer { lock.unlock() }; return restingID == id }
+
+    /// 视频页关掉了，底下没有别的视频接着播：不再算当前条。
+    /// 以前关掉后它还占着，位置不动被当成「卡住等数据」一直放开下载（看 4 秒下了 50MB），跟下一条抢网速。
+    /// 已经换成别的条在播就什么都不做
+    func deactivate(_ id: String) {
+        lock.lock()
+        let was = currentID == id
+        if was { currentID = nil }
+        lock.unlock()
+        guard was else { return }
+        DYStreamLoader.shared.bump()
+        if let e = entry(forVideo: id) { logLeave([e]) }
     }
 
     /// DDTTFB 测量：页面接管（activate）时刻 → 播放器第一次从 ddstream 拿到字节
@@ -404,7 +431,7 @@ final class DYStreamStore: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         // 划到后先给 1.5 秒正常起播；过了还没动才算「饿」（模拟器实测：一划到就算饿，
         // 起播前播放器猛要数据，每条都多下 2–4MB，省流量只剩 16%）
-        return currentID == id && Date().timeIntervalSince(advancedAt) > 1.5
+        return currentID == id && restingID != id && Date().timeIntervalSince(advancedAt) > 1.5
     }
 
     /// 这条视频最近用的那份缓存（高清 / 省流量各一份时取最近用的）
@@ -451,7 +478,7 @@ final class DYStreamStore: @unchecked Sendable {
         guard let shape else { return nil }
         let current = isCurrent(e.id), cellular = DYNetPath.shared.cellular
         let base = DYStreamPlan.horizon(shape: shape, playhead: position(e.id), current: current, cellular: cellular)
-        guard current else { return base }
+        guard current, !isResting(e.id) else { return base }
         lock.lock(); let ahead = buffered[e.id]; lock.unlock()
         let out = DYStreamPlan.topUp(base: base, fedEnd: fed, buffered: ahead, shape: shape, cellular: cellular)
         #if DEBUG
@@ -766,7 +793,8 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
 
     /// 只把开头（预热范围：Wi-Fi 约 6 秒）下好。整条预下之前先跑这个，保证后面一两条划到就能起播。
     /// 看直播时直播流也在抢网速，直播后面那条划到时常常只缓冲了 0.8–1 秒。
-    func fillHead(_ item: DYAweme, remote: URL) async {
+    /// media：画面数据最多下多少（不含文件头；长视频的文件头本身就有一两 MB）
+    func fillHead(_ item: DYAweme, remote: URL, media: Int64 = .max) async {
         let key = DYStreamStore.shared.register(item, remote: remote)
         guard let e = DYStreamStore.shared.entry(key) else { return }
         do { try await ensureInfo(e) } catch { return }
@@ -775,7 +803,7 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
             guard let horizon = DYStreamStore.shared.horizon(e) else { return }
             e.lock.lock()
             guard let total = e.total else { e.lock.unlock(); return }
-            let limit = min(total, horizon)
+            let limit = min(total, horizon, media == .max ? .max : (e.mediaStart ?? 0) + media)
             let need = DYStreamPlan.contiguous(from: 0, in: e.ranges)
             if need >= limit { e.lock.unlock(); return }
             var end = min(limit, need + DYStreamPlan.chunkBytes)
@@ -923,6 +951,7 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
                 let servingCurrent = DYStreamStore.shared.isCurrent(e.id)
                 let servingPriority = DYStreamStore.shared.priority(e.id)
                 let playerBuffered = DYStreamStore.shared.bufferedSeconds(e.id)
+                let resting = DYStreamStore.shared.isResting(e.id)
                 e.lock.lock()
                 if e.inflight.contains(where: { $0.contains(cursor) }) {
                     e.lock.unlock()
@@ -951,7 +980,7 @@ final class DYStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked 
                 // 被前瞻拦下、park 2 秒再开跳读窗口，日志里就是反复 DDSTREAMPARK。
                 // 播放器真在等这段数据时，先给 1MB（蜂窝 256KB），下一段等播放位置推进再给。
                 // 缓冲还够的时候不放：以前每次都给 1MB，播放器一直往后要，几秒就把整条长视频下完
-                if fetch == nil, cursor < total, !e.ranges.contains(where: { $0.contains(cursor) }),
+                if fetch == nil, !resting, cursor < total, !e.ranges.contains(where: { $0.contains(cursor) }),
                    servingCurrent, DYStreamPlan.allowsOnDemandStep(starving: starving, buffered: playerBuffered) {
                     let step: Int64 = DYNetPath.shared.cellular ? 256 * 1024 : 1024 * 1024
                     allowed = max(allowed, min(total, cursor + step))

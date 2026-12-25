@@ -68,6 +68,62 @@ enum DYSwipeProbe {
     }
 }
 
+/// 正式包也写：从网格点开一条作品，到开始滑入、滑完、出画面各用多久，这段时间主线程最长停了多久。
+/// DDOPENT slide=点下去到滑入动画交给系统 end=滑完 frame=出画面（毫秒），maxGap = 最长一帧间隔
+@MainActor
+enum DYOpenProbe {
+    private static var tapAt: CFTimeInterval = 0
+    private static var slideAt: CFTimeInterval = 0
+    private static var endAt: CFTimeInterval = 0
+    private static var frameAt: CFTimeInterval = 0
+    private static var id = ""
+    private static var warm = "-"
+    private static var link: CADisplayLink?
+    private static var last: CFTimeInterval = 0
+    private static var gaps: [String] = []
+    private static var maxGap: CFTimeInterval = 0
+    private static var generation = 0
+    private static let target = Tick()
+
+    static func tap(_ vid: String, warm w: String = "-") {
+        id = vid; warm = w; tapAt = CACurrentMediaTime(); slideAt = 0; endAt = 0; frameAt = 0
+        last = tapAt; gaps = []; maxGap = 0
+        generation += 1
+        let g = generation
+        link?.invalidate()
+        let l = CADisplayLink(target: target, selector: #selector(Tick.tick(_:)))
+        l.preferredFrameRateRange = DDFrameRateCap.probe
+        l.add(to: .main, forMode: .common)
+        link = l
+        // 6 秒还没出画面也记一笔
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { if g == generation { finish() } }
+    }
+    static func slide() { if tapAt > 0, slideAt == 0 { slideAt = CACurrentMediaTime() } }
+    static func slid() { if tapAt > 0, endAt == 0 { endAt = CACurrentMediaTime(); done() } }
+    static func frame(_ vid: String) { if tapAt > 0, frameAt == 0, vid == id { frameAt = CACurrentMediaTime(); done() } }
+
+    private static func done() { if endAt > 0, frameAt > 0 { finish() } }
+
+    fileprivate static func tick(_ now: CFTimeInterval) {
+        let gap = now - last
+        last = now
+        maxGap = max(maxGap, gap)
+        if gap > 0.034 { gaps.append("\(Int((now - gap - tapAt) * 1000))+\(Int(gap * 1000))") }
+    }
+
+    private static func finish() {
+        guard tapAt > 0 else { return }
+        link?.invalidate(); link = nil
+        func ms(_ t: CFTimeInterval) -> String { t > 0 ? String(Int((t - tapAt) * 1000)) : "-" }
+        DYLiveModel.log("DDOPENT \(id.suffix(6)) warm=\(warm) slide=\(ms(slideAt)) end=\(ms(endAt)) frame=\(ms(frameAt)) maxGap=\(Int(maxGap * 1000))ms gaps=\(gaps.joined(separator: ","))")
+        tapAt = 0
+    }
+
+    private final class Tick: NSObject {
+        @objc func tick(_ l: CADisplayLink) { MainActor.assumeIsolated { DYOpenProbe.tick(CACurrentMediaTime()) } }
+    }
+}
+
 import AVFoundation
 import UIKit
 import os

@@ -2,7 +2,13 @@
 # 下载 VLCKit 二进制（VideoLAN 官方 MobileVLCKit 3.7.5 / libvlc 3.0.24，解压后约 1GB，放到 Vendor/VLCKit/）
 set -e
 cd "$(dirname "$0")/../Vendor/VLCKit"
-[ -d VLCKit-all.xcframework ] && { echo "已存在 VLCKit-all.xcframework"; exit 0; }
+WANT=3.0.24
+if [ -d VLCKit-all.xcframework ]; then
+  # 目录不进 git，换文件夹时容易留下旧版：已存在也要核对 libvlc 版本，不对就报错，不自动删
+  HAVE=$(strings -a VLCKit-all.xcframework/ios-arm64*/MobileVLCKit.framework/MobileVLCKit | grep -E '^3\.0\.[0-9]+$' | sort -u | tr '\n' ' ')
+  [ "$HAVE" = "$WANT " ] && { echo "已存在 VLCKit-all.xcframework（libvlc $WANT）"; exit 0; }
+  echo "❌ VLCKit-all.xcframework 是 libvlc ${HAVE:-未知}，需要 $WANT：先把它挪走，再重跑本脚本" >&2; exit 1
+fi
 URL=https://download.videolan.org/pub/cocoapods/prod/MobileVLCKit-3.7.5-a213fd11-6de05adc.tar.xz
 SUM=a76f7a6cfcde4209b56f943e6e18400659d8a7a93ff482f8b1d059468d11e6be
 if [ -f vlckit.tar.xz ]; then :; elif command -v aria2c >/dev/null 2>&1; then

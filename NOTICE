@@ -15,9 +15,9 @@ DouyinTV — https://github.com/Amor5207/douyin-tv  (GPL-3.0)
                               net/Abogus.java and util/Sm3.java.
   DouDuo/DYTicketGuard.swift  bd-ticket-guard request-signature format,
                               following net/TicketGuard.java.
-  DouDuo/DYPassport.swift     native QR-code login flow (passport), ported
-  DouDuo/DYNativeLogin.swift  from the DouyinApi passport login, including
-                              SMS code login and SMS second-step verification.
+  DouDuo/DYPassport.swift     session storage left from the native login flow,
+                              which was ported from the DouyinApi passport
+                              login. The login flow itself has been removed.
   DouDuo/DYDtrait.swift       device-trait parameter, following Dtrait.java.
   DouDuo/DYNativeAPI.swift    common request parameters for native-login
                               sessions, following DouyinApi base().
@@ -36,5 +36,18 @@ OpenDy from MyDouyin — https://github.com/margbug01/MyDouyin
   Copyright 2026 margbug01. Apache License 2.0.
   Vendor/OpenDy/{adapters,internal,sdk,go.mod} are from opendy at
   8a01f1b85741296c4b733eff7deaac3daaa5c744. DouDuo adds the iOS bridge,
-  build script and tests. See Vendor/OpenDy/Notices for the notices and
-  licenses of MyDouyin and the Go runtime.
+  build script and tests. DouDuo/DYAppLogin.swift (login page) is ported from
+  its WebLoginViewController, and part of DouDuo/DouyinBridge.swift from
+  MyDouyin 151a02a9; both were modified for this app. See
+  Vendor/OpenDy/Notices for the notices and licenses of MyDouyin and the Go
+  runtime.
+
+VLCKit (MobileVLCKit 3.7.5) — https://code.videolan.org/videolan/VLCKit
+  Copyright (C) VideoLAN and the VLCKit authors.
+  GNU Lesser General Public License v2.1 or later. Official VideoLAN
+  binary downloaded by scripts/fetch-vlckit.sh, which only removes the unused
+  armv7 slices; it is not stored in this repository.
+
+province-city-china 9.0.0 — https://github.com/uiwjs/province-city-china  (MIT)
+  Copyright (c) 2019 wabg. DouDuo/DouyinPublicationRegions.json is generated
+  from its data. Full license: DouDuo/ProvinceCityChina-MIT.txt.

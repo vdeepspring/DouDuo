@@ -15,8 +15,9 @@ auth = (root.parent / "Vendor/OpenDy/sdk/auth.go").read_text()
 wanted = set(re.findall(r'^\t"([\w-]+)":\s+true,', auth, re.M))
 names = login[login.index("static let names = ["):]
 assert wanted and wanted == set(re.findall(r'"([\w-]+)"', names[:names.index("]\n")])), "cookie list differs from the SDK"
-# A phone lost every login of the old page that OpenDy got, so it must ask DYOpenDyLogin, which knows them apart.
+# Both OpenDy and its login manager must stay strictly isolated from the main App's shared WebKit cookies.
 assert not re.search(r"DYNativeCookies|WKWebsiteDataStore|DYLoginState|httpCookieStore|DYNative\.", adapter), "OpenDy must not read the login itself"
+assert not re.search(r"DYNativeCookies|WKWebsiteDataStore|DYLoginState|httpCookieStore", login), "OpenDyLogin must not touch main WebKit cookies"
 model = feed[feed.index("struct DYAweme:"):feed.index("/// 点赞/收藏的结果")]
 
 def js(name):
@@ -35,12 +36,6 @@ fixture = r'''
 enum DYLiveModel { static func log(_ message: String) {} }
 enum DYNative {
     @MainActor static func account(_ cookies: [String: String]) async -> String { answer }
-}
-enum DYNativeCookies {
-    nonisolated(unsafe) static var map: [String: String] = [:]
-    nonisolated(unsafe) static var loads = 0
-    @MainActor static func load(maxAge: TimeInterval) async -> (header: String, map: [String: String]) { loads += 1; return ("", map) }
-    @MainActor static func setCookies(_ values: [String: String]) async { for (k, v) in values { map[k] = v } }
 }
 nonisolated(unsafe) var headers: [String] = []
 nonisolated(unsafe) var answer = "account:777"
@@ -77,6 +72,11 @@ func DDOpenDyRequest(_ path: String, _ generation: String, _ header: String, _ a
 
 @main struct Run {
     @MainActor static func main() async throws {
+        var mem: Data? = nil
+        let memStore = DYOpenDyLogin.Store(load: { mem }, save: { mem = $0 }, delete: { mem = nil })
+        let own = DYOpenDyLogin.shared
+        own.useStore(memStore)
+
         let b = DouyinBridge()
         let defaults = UserDefaults.standard
         defer { defaults.removeObject(forKey: DYOpenDy.preferenceKey) }
@@ -93,7 +93,7 @@ func DDOpenDyRequest(_ path: String, _ generation: String, _ header: String, _ a
                 let rows = try await DYOpenDy.read(action, id: "22")
                 precondition(rows == nil, why)
             }
-            precondition(headers.isEmpty && DYNativeCookies.loads == 0, "while off OpenDy sends nothing and does not read the login: " + why)
+            precondition(headers.isEmpty, "while off OpenDy sends nothing: " + why)
         }
         try await silent("off unless the user turned it on")
         defaults.set(true, forKey: oldKey)
@@ -115,7 +115,7 @@ func DDOpenDyRequest(_ path: String, _ generation: String, _ header: String, _ a
                                         "https://p3.example.org/c~tplv-sr:q84.webp?from=_vvic"], "skip H.266 images, prefer unwatermarked")
         precondition(rows[2].liveVideos == ["", "https://example.org/clip2"], "live clips stay aligned after dropping a photo")
         precondition(rows[3].live?.roomID == "55")
-        precondition(headers == ["next "], "without its own login OpenDy asks as a guest")
+        precondition(headers == ["next "], "without dedicated login OpenDy asks as a guest")
         _ = try await get(seed: "22")
         _ = try await get()
         precondition(b.calls == 3, "restricted response must pause SDK and return to web")
@@ -129,10 +129,6 @@ func DDOpenDyRequest(_ path: String, _ generation: String, _ header: String, _ a
         print("PASS OpenDy is off by default and silent while off")
         print("PASS OpenDy video, live, gallery, filtering, fallback and cooldown")
 
-        let own = DYOpenDyLogin.shared
-        let sessions = "douduo_opendy_sessions_v1"
-        defaults.removeObject(forKey: sessions)
-        defer { defaults.removeObject(forKey: sessions) }
         func asked() async throws -> String {
             DYOpenDy.reset()  // no cooldown left from the empty page above
             headers = []
@@ -143,48 +139,37 @@ func DDOpenDyRequest(_ path: String, _ generation: String, _ header: String, _ a
                    ("odin_tt", "o1", ".douyin.com"), ("unrelated", "x", ".douyin.com"), ("sessionid", "bad", ".example.org")].map {
             HTTPCookie(properties: [.name: $0.0, .value: $0.1, .domain: $0.2, .path: "/"])!
         }
-        DYNativeCookies.map = DYOpenDyLogin.pick(jar)
-        precondition(DYNativeCookies.map == ["sessionid": "one", "ttwid": "root", "odin_tt": "o1", "unrelated": "x"])
-        let old = try await asked()
-        precondition(old == "next " && own.stale, "a login from the old page must not be sent")
-        own.approve("one")
+        let picked = DYOpenDyLogin.pick(jar)
+        precondition(picked == ["sessionid": "one", "ttwid": "root", "odin_tt": "o1", "unrelated": "x"])
+        precondition(!own.signedIn && (try await asked()) == "next ", "must stay guest until dedicated login is saved")
+
+        own.save(cookies: picked, uid: "777")
+        precondition(own.signedIn && own.uid == "777" && mem != nil)
         let sent = try await asked()
-        precondition(sent == "next sessionid=one; odin_tt=o1; ttwid=root" && !own.stale, sent)
-        precondition(defaults.stringArray(forKey: sessions)?.contains("one") == false, "only a digest is kept")
+        precondition(sent == "next sessionid=one; odin_tt=o1; ttwid=root", sent)
 
-        // Switching accounts goes by the login in use.
-        DYNativeCookies.map["sessionid"] = "two"
-        let other = try await asked()
-        precondition(other == "next ")
-        DYNativeCookies.map["sessionid"] = "one"
-
-        // Douyin stops recognizing it: say so once, go on as a guest until the next login.
-        var told = 0
-        let watch = own.expired.sink { told += 1 }
-        answer = "error"; own.verify(DYNativeCookies.map, now: true)
-        try await Task.sleep(for: .milliseconds(200))
-        precondition(own.allows("one"), "a network error is not a lost login")
-        answer = "login"; own.verify(DYNativeCookies.map, now: true)
-        try await Task.sleep(for: .milliseconds(2600))
-        precondition(!own.allows("one") && told == 1)
-        let lost = try await asked()
-        precondition(lost == "next ", "a lost login must not be sent again")
-        own.approve("three")
-        precondition(own.allows("three") && !own.allows("") && !own.allows("one"))
-
-        // Server rotates sessionid via Set-Cookie: approve and persist the new value.
-        DYNativeCookies.map["sessionid"] = "three"
-        hops = #"[{"status":200,"set":[{"name":"sessionid","value":"four"},{"name":"ttwid","value":"root2"}]}]"#
+        // Server rotates sessionid via Set-Cookie: persist in dedicated store and send rotated value next time.
+        hops = #"[{"status":200,"set":[{"name":"sessionid","value":"two"},{"name":"ttwid","value":"root2"}]}]"#
         answer = "account:777"
         _ = try await asked()
         hops = "[]"
-        precondition(DYNativeCookies.map["sessionid"] == "four" && DYNativeCookies.map["ttwid"] == "root2", "renewed cookies must be persisted")
-        precondition(own.allows("four"), "renewed sessionid must be approved")
         let rotated = try await asked()
-        precondition(rotated == "next sessionid=four; odin_tt=o1; ttwid=root2", rotated)
+        precondition(rotated == "next sessionid=two; odin_tt=o1; ttwid=root2", rotated)
 
+        // Douyin stops recognizing dedicated login: notify once, clear dedicated store, and fall back to guest.
+        var told = 0
+        let watch = own.expired.sink { told += 1 }
+        let cur = await own.cookies()
+        answer = "error"; own.verify(cur, now: true)
+        try await Task.sleep(for: .milliseconds(200))
+        precondition(own.signedIn, "a network error is not a lost login")
+        answer = "login"; own.verify(cur, now: true)
+        try await Task.sleep(for: .milliseconds(2600))
+        precondition(!own.signedIn && told == 1 && mem == nil)
+        let lost = try await asked()
+        precondition(lost == "next ", "a lost login must not be sent again")
         watch.cancel()
-        print("PASS OpenDy only gets a login from the current page")
+        print("PASS OpenDy dedicated isolated login, rotation, and expiration")
     }
 }
 '''

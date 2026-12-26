@@ -179,8 +179,6 @@ private final class DYLoginController: UIViewController, WKNavigationDelegate, W
             if manual { tell("抖音没有认可这次登录，请在页面里重新登录") }
             return
         }
-        // 只有在这个页面上新登录的才交给 App 推荐
-        if fresh { DYOpenDyLogin.shared.approve(session) }
         // 之前原生扫码留下的会话必须作废，后续请求才会按这次网页登录的 cookie / 签名走
         if session != DYCookieJar.shared.value("sessionid") { DYCookieJar.dropNativeSession(reason: "web-login") }
         if fresh { DYNativeIM.shared.resetForAccountChange() }   // 可能换了个人登录

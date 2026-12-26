@@ -70,8 +70,12 @@ enum DDUpdateChecker {
         return DDUpdate(version: ver, tag: tag)
     }
 
-    /// 远端版本比本机新？
+    /// 旧编号：跟着原版走的 3.1.2.x（四段）。2026-12-26 起改用自己的编号，从 1.0.0 开始（三段）
+    static func isLegacy(_ version: String) -> Bool { version.hasPrefix("3.1.2.") }
+
+    /// 远端版本比本机新？旧编号数字更大但其实更旧，不能算更新
     static func isNewer(_ remote: String, than local: String) -> Bool {
+        if isLegacy(remote) != isLegacy(local) { return isLegacy(local) }
         func parts(_ s: String) -> [Int] {
             s.split(separator: ".").map { Int($0.prefix(while: \.isNumber)) ?? 0 }
         }

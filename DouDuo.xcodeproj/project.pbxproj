@@ -220,6 +220,7 @@
 		E8947411A4BBD5F7E9876ECB /* DYDanmakuEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4F1DFA94B73649EE84FAC2B /* DYDanmakuEngine.swift */; };
 		E8BB6046987F1FD8511EE7BF /* DYGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67AB82499CD8B7F5F199EF0B /* DYGrid.swift */; };
 		E9728813E651A9C9593C6E99 /* DYSmoothOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = C79480EAEC724F1714EC1E17 /* DYSmoothOverlay.swift */; };
+		EA9DDB860BB299EB75D34AD2 /* DDUpdateVersionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD385371034527F90E97060F /* DDUpdateVersionTests.swift */; };
 		EBAD0704B8441D3D1B94EDF2 /* DYAutoPiP.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC3A384734E6ED3D8281B959 /* DYAutoPiP.swift */; };
 		ECBBEEBFD407D53112CF9166 /* DouyinLiveAmbientBackground.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AE40E01B71513061E9C456E /* DouyinLiveAmbientBackground.swift */; };
 		ED973DD86BA6E69D19EE7DD1 /* DYConversationCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45F438BF3690CFD4BD6A0051 /* DYConversationCell.swift */; };
@@ -229,6 +230,7 @@
 		F2A516AE009611ED4909FF1A /* DYHashtagFilterPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE7F74B5B2FF22F2F5AEFC10 /* DYHashtagFilterPresentation.swift */; };
 		F38BBB6700D585AA9F93B57E /* DYAutoPiPTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 826A85382E0E897BD45EC59D /* DYAutoPiPTests.swift */; };
 		F48005038963386EC4E3A7F0 /* DYForwardCompose.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1172CA3BD3E88F1B0C316895 /* DYForwardCompose.swift */; };
+		F5ED8AC70F9F5688A31531C9 /* UpdateChecker.swift in Sources */ = {isa = PBXBuildFile; fileRef = D33BFCEEAF50CAF105B25611 /* UpdateChecker.swift */; };
 		F69CEFF9EAFD8354E341D666 /* DouyinBridge+Manage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08636BF6411C55BA2DE2DDEA /* DouyinBridge+Manage.swift */; };
 		F8501118351B1716CB9A7564 /* DYVideoFit.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCC4748DC1421B4B7A0885D8 /* DYVideoFit.swift */; };
 		F85B575F940150B1F53ECDD4 /* DouyinBridge+Extras.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1F899BC8ABF8886A572ED90 /* DouyinBridge+Extras.swift */; };
@@ -475,6 +477,7 @@
 		FB43F1FB3E9969E7DCF9C01A /* FollowLiveLogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FollowLiveLogic.swift; sourceTree = "<group>"; };
 		FD32AA7E05533FF5BC3286EB /* DYUploadScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DYUploadScreen.swift; sourceTree = "<group>"; };
 		FD34350433D4912F2B0CC499 /* DYAppLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DYAppLogin.swift; sourceTree = "<group>"; };
+		FD385371034527F90E97060F /* DDUpdateVersionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DDUpdateVersionTests.swift; sourceTree = "<group>"; };
 		FEB305D03FD029B1282B94AB /* DouyinEmojiStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DouyinEmojiStore.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -771,6 +774,7 @@
 		C3A93D27F71AB542E8D01EFD /* DouDuoTests */ = {
 			isa = PBXGroup;
 			children = (
+				FD385371034527F90E97060F /* DDUpdateVersionTests.swift */,
 				826A85382E0E897BD45EC59D /* DYAutoPiPTests.swift */,
 				8EBC24E22E6E1F086E8D31C5 /* DYShareLinkTests.swift */,
 				6DFB5A2263DBFF0B8E1A5D44 /* DYVideoFitTests.swift */,
@@ -1149,6 +1153,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				EA9DDB860BB299EB75D34AD2 /* DDUpdateVersionTests.swift in Sources */,
 				97E2286F23BFC8D8B9BCD853 /* DYAutoPiP.swift in Sources */,
 				F38BBB6700D585AA9F93B57E /* DYAutoPiPTests.swift in Sources */,
 				569D81BEE56DC1F6C9118BD4 /* DYKeyStateProbe.swift in Sources */,
@@ -1156,6 +1161,7 @@
 				048E8F57A5AF2A24EAF5087C /* DYShareLinkTests.swift in Sources */,
 				F8501118351B1716CB9A7564 /* DYVideoFit.swift in Sources */,
 				72274C424DA9E9816C13B520 /* DYVideoFitTests.swift in Sources */,
+				F5ED8AC70F9F5688A31531C9 /* UpdateChecker.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1307,7 +1313,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 212;
+				CURRENT_PROJECT_VERSION = 213;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = "";
 				ENABLE_NS_ASSERTIONS = NO;
@@ -1321,7 +1327,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 27.1;
-				MARKETING_VERSION = 3.1.2.28;
+				MARKETING_VERSION = 1.0.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				OTHER_CFLAGS = "$(inherited) -ffile-prefix-map=$(HOME)=~ -ffile-prefix-map=$(SRCROOT)=.";
@@ -1401,7 +1407,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 212;
+				CURRENT_PROJECT_VERSION = 213;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -1421,7 +1427,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 27.1;
-				MARKETING_VERSION = 3.1.2.28;
+				MARKETING_VERSION = 1.0.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

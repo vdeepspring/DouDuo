@@ -9,8 +9,8 @@ packages:
     path: Vendor/VLCKit
 settings:
   base:
-    MARKETING_VERSION: 3.1.2.28
-    CURRENT_PROJECT_VERSION: "212"
+    MARKETING_VERSION: 1.0.0
+    CURRENT_PROJECT_VERSION: "213"
     SWIFT_VERSION: "5.0"
     # 编译产物里只留相对路径（#file / 断言 / 调试信息），不写入本机目录
     OTHER_SWIFT_FLAGS: "$(inherited) -file-prefix-map $(HOME)=~ -debug-prefix-map $(HOME)=~ -file-prefix-map $(SRCROOT)=."
@@ -80,6 +80,7 @@ targets:
       - path: DouDuo/DYVideoFit.swift
       - path: DouDuo/DYShareLinkParse.swift
       - path: DouDuo/DYKeyStateProbe.swift
+      - path: DouDuo/UpdateChecker.swift
       - path: DouDuoTests
     settings:
       base:

@@ -51,6 +51,16 @@ final class DYOpenDyLogin: ObservableObject {
         return allowed ? map : [:]
     }
 
+    /// 服务端通过 Set-Cookie 换发了新认证 Cookie 时，放行新 sessionid 并写回共享 Cookie 存储
+    func applyRenewed(_ renewed: [String: String]) async {
+        let filtered = renewed.filter { Self.names.contains($0.key) && !$0.value.isEmpty }
+        guard !filtered.isEmpty else { return }
+        if let newSession = filtered["sessionid"], !newSession.isEmpty {
+            approve(newSession)
+        }
+        await DYNativeCookies.setCookies(filtered)
+    }
+
     /// 登录失效后推荐照样能翻，只是不再按账号推荐，看回包发现不了，要单独问。
     /// 刚登录时几秒一次，稳定后十分钟一次；`now` 表示回包已经不对劲，马上问。
     func verify(_ cookies: [String: String], now: Bool) {

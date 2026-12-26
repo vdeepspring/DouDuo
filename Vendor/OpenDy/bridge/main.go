@@ -29,13 +29,13 @@ type source struct {
 var app source
 
 // emptyPages is how many pages in a row may bring nothing before the caller turns to the web feed.
-const emptyPages = 8
+const emptyPages = 3
 
 func (s *source) open(path string) error {
 	if s.client != nil {
 		return nil
 	}
-	options := sdk.Options{Transport: httptransport.NewWithClient(&http.Client{Timeout: 60 * time.Second, Transport: trace}), RetryAttempts: 2}
+	options := sdk.Options{Transport: httptransport.NewWithClient(&http.Client{Timeout: 60 * time.Second, Transport: trace}), RetryAttempts: 1}
 	client, err := adapters.NewClient(path, options)
 	if err != nil {
 		return err

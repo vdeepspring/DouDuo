@@ -32,6 +32,7 @@ func (t *Transport) Do(ctx context.Context, req *sdk.Request) (*sdk.Response, er
 	for k, v := range req.Headers {
 		r.Header.Set(k, v)
 	}
+	start := time.Now()
 	resp, err := t.client.Do(r)
 	if err != nil {
 		return nil, err
@@ -48,7 +49,11 @@ func (t *Transport) Do(ctx context.Context, req *sdk.Request) (*sdk.Response, er
 		}
 	}
 	for _, c := range resp.Cookies() {
-		out.Cookies[c.Name] = c.Value
+		if c.MaxAge >= 0 && (c.Expires.IsZero() || c.Expires.After(start)) {
+			out.Cookies[c.Name] = c.Value
+		} else {
+			out.Cookies[c.Name] = ""
+		}
 	}
 	return out, nil
 }

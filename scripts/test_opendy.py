@@ -40,6 +40,7 @@ enum DYNativeCookies {
     nonisolated(unsafe) static var map: [String: String] = [:]
     nonisolated(unsafe) static var loads = 0
     @MainActor static func load(maxAge: TimeInterval) async -> (header: String, map: [String: String]) { loads += 1; return ("", map) }
+    @MainActor static func setCookies(_ values: [String: String]) async { for (k, v) in values { map[k] = v } }
 }
 nonisolated(unsafe) var headers: [String] = []
 nonisolated(unsafe) var answer = "account:777"
@@ -170,6 +171,18 @@ func DDOpenDyRequest(_ path: String, _ generation: String, _ header: String, _ a
         precondition(lost == "next ", "a lost login must not be sent again")
         own.approve("three")
         precondition(own.allows("three") && !own.allows("") && !own.allows("one"))
+
+        // Server rotates sessionid via Set-Cookie: approve and persist the new value.
+        DYNativeCookies.map["sessionid"] = "three"
+        hops = #"[{"status":200,"set":[{"name":"sessionid","value":"four"},{"name":"ttwid","value":"root2"}]}]"#
+        answer = "account:777"
+        _ = try await asked()
+        hops = "[]"
+        precondition(DYNativeCookies.map["sessionid"] == "four" && DYNativeCookies.map["ttwid"] == "root2", "renewed cookies must be persisted")
+        precondition(own.allows("four"), "renewed sessionid must be approved")
+        let rotated = try await asked()
+        precondition(rotated == "next sessionid=four; odin_tt=o1; ttwid=root2", rotated)
+
         watch.cancel()
         print("PASS OpenDy only gets a login from the current page")
     }

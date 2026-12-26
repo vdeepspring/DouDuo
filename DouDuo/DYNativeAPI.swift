@@ -152,6 +152,25 @@ enum DYNativeCookies {
         let m = await load().map
         return !(m["sessionid"] ?? m["sessionid_ss"] ?? "").isEmpty
     }
+
+    /// 将服务端换发的新 Cookie 写回共享 WebKit 存储并清空缓存
+    static func setCookies(_ values: [String: String]) async {
+        guard !values.isEmpty else { return }
+        let store = WKWebsiteDataStore.default().httpCookieStore
+        for (name, value) in values where !name.isEmpty && !value.isEmpty {
+            let props: [HTTPCookiePropertyKey: Any] = [
+                .name: name,
+                .value: value,
+                .domain: ".douyin.com",
+                .path: "/",
+                .secure: true,
+            ]
+            if let cookie = HTTPCookie(properties: props) {
+                await store.setCookie(cookie)
+            }
+        }
+        invalidate()
+    }
 }
 
 extension DYNative {

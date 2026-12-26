@@ -113,3 +113,52 @@ func TestGuest(t *testing.T) {
 		t.Fatal("unknown action")
 	}
 }
+
+type rotatingTransport struct {
+	fixtureTransport
+	replyCookies []map[string]string
+}
+
+func (rt *rotatingTransport) Do(ctx context.Context, r *sdk.Request) (*sdk.Response, error) {
+	resp, err := rt.fixtureTransport.Do(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	idx := len(rt.calls) - 1
+	if idx < len(rt.replyCookies) {
+		resp.Cookies = rt.replyCookies[idx]
+	}
+	return resp, nil
+}
+
+func TestRenewedSessionCookie(t *testing.T) {
+	store := memstore.New()
+	if err := store.Save(t.Context(), &model.Profile{DeviceID: "1", InstallID: "2"}); err != nil {
+		t.Fatal(err)
+	}
+	rt := &rotatingTransport{
+		replyCookies: []map[string]string{
+			{"sessionid": "rotated", "sid_tt": ""},
+		},
+	}
+	c, err := sdk.NewClient(sdk.Options{Transport: rt, ProfileStore: store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &source{client: c, guest: c}
+	if _, err := s.request(t.Context(), "", "a", "sessionid=initial; sid_tt=keep", "next", ""); err != nil {
+		t.Fatal(err)
+	}
+	// Second call triggers empty-page loop inside the same session; it must carry the rotated sessionid
+	// and keep sid_tt intact (not overwritten with empty string).
+	if _, err := s.request(t.Context(), "", "a", "sessionid=initial; sid_tt=keep", "next", ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(rt.calls) < 2 {
+		t.Fatalf("expected at least 2 calls, got %d", len(rt.calls))
+	}
+	got := rt.calls[1].Headers["Cookie"]
+	if !strings.Contains(got, "sessionid=rotated") || !strings.Contains(got, "sid_tt=keep") {
+		t.Fatalf("expected rotated sessionid and preserved sid_tt, got %q", got)
+	}
+}

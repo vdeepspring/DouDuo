@@ -58,7 +58,21 @@ enum DYOpenDy {
         let changed = hops.flatMap(\.set)
         DYLiveModel.log("DDOPENDY action=\(action.rawValue) n=\(result.items.count) restricted=\(result.restricted) login=\(!session.isEmpty) http=\(hops.map { String($0.status) }.joined(separator: ",")) set=\(changed.map(\.name).joined(separator: ",")) device=default-1")
         if !session.isEmpty {
-            DYOpenDyLogin.shared.verify(cookies, now: result.restricted || changed.contains { $0.name == "sessionid" })
+            var active = cookies
+            var renewed: [String: String] = [:]
+            var sessionCleared = false
+            for item in changed where DYOpenDyLogin.names.contains(item.name) {
+                if let value = item.value, !value.isEmpty {
+                    renewed[item.name] = value
+                } else if item.name == "sessionid" {
+                    sessionCleared = true
+                }
+            }
+            if !renewed.isEmpty {
+                await DYOpenDyLogin.shared.applyRenewed(renewed)
+                for (k, v) in renewed { active[k] = v }
+            }
+            DYOpenDyLogin.shared.verify(active, now: result.restricted || sessionCleared)
         }
         try Task.checkCancellation()
         guard token == generation, enabled else { throw CancellationError() }
@@ -77,7 +91,7 @@ enum DYOpenDy {
     }
 
     private struct Hop: Decodable {
-        struct Item: Decodable { let name: String }
+        struct Item: Decodable { let name: String; let value: String? }
         let status: Int, set: [Item]
     }
 

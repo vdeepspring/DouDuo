@@ -266,6 +266,7 @@ func (c *Client) signedRequest(ctx context.Context, method, origin, path string,
 	}
 	if len(cookies) > 0 {
 		c.updateGuestCookies(ctx, cookies)
+		c.updateSessionCookies(ctx, cookies)
 	}
 	return raw, nil
 }
@@ -362,6 +363,39 @@ func (c *Client) updateGuestCookies(ctx context.Context, cookies map[string]stri
 	after := p.TTReq + "|" + p.StoreRegion + "|" + p.StoreRegionSrc
 	if after != before {
 		_ = c.profileStore.Save(ctx, p)
+	}
+}
+
+func (c *Client) updateSessionCookies(ctx context.Context, cookies map[string]string) {
+	c.sessionMu.Lock()
+	if c.session.Empty() {
+		c.sessionMu.Unlock()
+		return
+	}
+	changed := false
+	for k, v := range cookies {
+		v = strings.TrimSpace(v)
+		if !authCookieNames[k] || v == "" {
+			continue
+		}
+		if c.session.Cookies == nil {
+			c.session.Cookies = make(map[string]string)
+		}
+		if c.session.Cookies[k] != v {
+			c.session.Cookies[k] = v
+			changed = true
+		}
+	}
+	if !changed {
+		c.sessionMu.Unlock()
+		return
+	}
+	c.session.UpdatedAt = c.now().UTC()
+	cp := c.session.Clone()
+	store := c.sessionStore
+	c.sessionMu.Unlock()
+	if store != nil {
+		_ = store.Save(ctx, &cp)
 	}
 }
 
